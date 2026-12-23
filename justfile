@@ -17,3 +17,9 @@ test:
 # Compare speed and memory with bash and dash
 bench: build
     nix shell nixpkgs#dash nixpkgs#hyperfine nixpkgs#time -c bench/run.sh {{ bin }}
+
+# Build the Windows programs into dist/
+windows:
+    scripts/windows.sh build --release -p rsh-run -p rsh-shell
+    mkdir -p dist
+    cp target/windows/x86_64-pc-windows-gnu/release/{rsh,rsh-run}.exe dist/
