@@ -8,9 +8,9 @@ Performance is the top priority, then memory use: measure every change.
 
 - `crates/core`: the language (parser, type checker, bytecode compiler, virtual machine, built-ins).
 - `crates/run`: `rsh-run`, the minimal script runner. Nothing interactive goes in here.
-- `crates/jobs`: `rsh-jobs`, a prototype of Ctrl+Z on Windows. Each program gets its own pseudo-console, and the shell chooses which one is shown and typed into.
+- `crates/shell`: `rsh`, the interactive shell (line editor, completion, `z`, everyday commands).
+- `crates/jobs`: running programs so that Ctrl+Z works. `native` uses Unix job control. `pty` is for Windows: each program gets its own pseudo-console, and the shell chooses which one is shown and typed into.
 - `bench/`: scripts compared with bash and dash.
-- The interactive shell (prompt, completion, `z`) will be its own crate on top of `core`.
 
 ## Rules
 
@@ -26,8 +26,16 @@ Performance is the top priority, then memory use: measure every change.
 - `Some(x)` and `Ok(x)` are stored as plain `x`, so the checker rejects `Option<Option<T>>` and `Result<Result<T>>`. See `value.rs`.
 - Lists and text are shared until changed. Changing one in place must not leave a second copy in a register, or every `push` copies the list.
 
+## Shell
+
+- `line::is_code` decides whether a line is code or a command. A command line is parsed by `core` in its own mode, where `;`, `&&`, `||` and `*` work.
+- Built-in commands never guess: with an option they do not know, the program of the same name runs instead.
+- A built-in must not read the keyboard or a device, as nothing could stop it. See `files::may_block`.
+- Programs copy the signals that the shell blocks, so `native` unblocks them while starting one.
+- Set `RSH_PTY=1` to use the Windows way of running programs on Unix. The tests in `crates/shell/tests` do both.
+
 ## Commands
 
-`just test`, `just build`, `just bench`.
+`just test`, `just build`, `just bench`, `just windows` (builds into `dist/`).
 
-Wine cannot run `rsh-jobs` as it is: its console does not know `--inheritcursor`, which `portable-pty` always asks for.
+Wine cannot run programs from `rsh.exe` as it is: its console does not know `--inheritcursor`, which `portable-pty` always asks for.

@@ -47,4 +47,20 @@ rsh-run --check script.rsh  # only check
 rsh-run -c 'print(1 + 1);'
 ```
 
-`rsh-jobs` is a prototype of Ctrl+Z, `jobs` and `fg` that also works on Windows. Programs keep running in the background; they are not paused.
+## The interactive shell
+
+`rsh` takes both commands and code, and remembers variables and functions from line to line:
+
+```
+~ > let name = "world";
+~ > echo hello {name}
+hello world
+~ > ls *.txt | search notes && echo found
+```
+
+- **Completion**: Tab completes programs, files, options with descriptions from man pages, `git` branches, variables and methods. Without man pages, as on Windows, `learn cargo build` reads the options from `cargo build --help`.
+- **Suggestions**: earlier lines appear in grey as you type; Right takes them. Ctrl+R searches them. Lines that start with a space are not kept.
+- **`z`**: `cd` remembers where you go, and `z proj api` goes back by parts of the name. `mark work` names a directory for `z work`.
+- **Built in**, so that no program has to start: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `search`, `replace` and more. `help` lists them.
+- **Ctrl+Z** leaves a program and `fg` returns to it, on Windows too. There, it keeps running instead of being paused.
+- `~/.config/rsh/config.rsh` (`%APPDATA%\rsh\config.rsh` on Windows) runs at the start: define functions there.
