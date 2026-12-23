@@ -201,7 +201,8 @@ fn text(value: &Value) -> String {
 pub fn reason(error: &std::io::Error) -> String {
     let text = error.to_string();
     let end = text.find(" (os error").unwrap_or(text.len());
-    let mut text = text[..end].to_owned();
+    // Windows ends its messages with a full stop.
+    let mut text = text[..end].trim_end_matches('.').to_owned();
     if let Some(first) = text.get_mut(..1) {
         first.make_ascii_lowercase();
     }

@@ -104,10 +104,7 @@ fn failures_keep_the_old_state() {
         ),
         ("l", "[[1]]"),
         ("new", "unknown variable `new`"),
-        (
-            "read(\"/nope\")",
-            "failed: cannot read `/nope`: no such file or directory",
-        ),
+        ("[1][3]", "failed: no item 3 in a list of 1"),
         ("let x = \"5\".parse_int();", ""),
         ("x", "5"),
         ("Some(3)", "3"),
@@ -174,7 +171,8 @@ fn runs_command_lines() {
         run("echo f(x) https://a/?b=1"),
         words(&[&["echo", "f(x)", "https://a/?b=1"]])
     );
-    assert_eq!(run("ls src/patt*.rs"), words(&[&["ls", "src/patterns.rs"]]));
+    let path = ["src", "patterns.rs"].join(std::path::MAIN_SEPARATOR_STR);
+    assert_eq!(run("ls src/patt*.rs"), words(&[&["ls", &path]]));
     assert_eq!(run("ls *.nope"), Err("no files match `*.nope`".to_owned()));
     assert_eq!(
         run("a &"),

@@ -560,7 +560,7 @@ mod tests {
         bad("cp", &["-r", "@a", "@a/b/c"], "into itself");
         bad("mv", &["@a", "@a/b"], "into itself");
         bad("rm", &["@a"], "use `rm -r`");
-        bad("rm", &["@none"], "no such file");
+        bad("rm", &["@none"], "cannot delete");
         bad("rm", &["-z", "@a"], "does not know the option `-z`");
         assert_eq!(run("cat", &["@a/x"]), Ok("text".to_owned()));
 

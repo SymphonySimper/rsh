@@ -125,6 +125,13 @@ fn run() -> io::Result<i32> {
 
 /// Starts a new row if the last program did not, and shows that it did not.
 fn fresh_row() -> io::Result<()> {
+    if cfg!(windows) {
+        // Asking is cheap there, and consoles differ in how they wrap.
+        if crossterm::cursor::position()?.0 > 0 {
+            println!("\x1b[90m¬\x1b[0m");
+        }
+        return Ok(());
+    }
     let width = crossterm::terminal::size().map_or(80, |(cols, _)| usize::from(cols));
     // The spaces only reach the next row if the cursor was not at the start.
     let spaces = " ".repeat(width.saturating_sub(1));

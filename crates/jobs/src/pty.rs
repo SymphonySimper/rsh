@@ -30,12 +30,15 @@ type Input = Arc<Mutex<Box<dyn Write + Send>>>;
 /// can take a while, so the shell does this while it waits for a command.
 pub struct Spare {
     pair: PtyPair,
+    size: Size,
 }
 
 impl Spare {
     pub fn new() -> Result<Self, String> {
-        let pair = native_pty_system().openpty(pty_size(Size::current()));
-        pair.map(|pair| Self { pair }).map_err(|e| e.to_string())
+        let size = Size::current();
+        let pair = native_pty_system().openpty(pty_size(size));
+        pair.map(|pair| Self { pair, size })
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -56,10 +59,13 @@ impl Job {
         args: &[String],
         env: &BTreeMap<String, String>,
     ) -> Result<Self, Box<dyn Error>> {
-        let Spare { pair } = spare;
+        let Spare { pair, size: old } = spare;
         let size = Size::current();
+        if size != old {
+            // Only cosmetic if it fails: the program sees the old size.
+            let _ = pair.master.resize(pty_size(size));
+        }
         let (col, row) = crossterm::cursor::position().unwrap_or((0, 0));
-        pair.master.resize(pty_size(size))?;
         let path = if program.contains(std::path::is_separator) {
             std::path::absolute(program)?.into()
         } else {

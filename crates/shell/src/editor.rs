@@ -1,6 +1,7 @@
 //! Reads a line from the terminal, with editing, suggestions and completion.
 
 use std::io::{self, Write};
+use std::time::Duration;
 
 use crossterm::cursor::{MoveRight, MoveToColumn, MoveUp};
 use crossterm::event::{
@@ -97,7 +98,13 @@ enum Done {
 impl Editor<'_> {
     fn run(&mut self, helper: &mut dyn Helper) -> io::Result<Read> {
         self.draw()?;
+        let mut changed = false;
         loop {
+            // Draw once for keys that arrive together.
+            if changed && !event::poll(Duration::ZERO)? {
+                self.draw()?;
+                changed = false;
+            }
             let done = match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key, helper)?,
                 Event::Paste(text) => {
@@ -111,14 +118,12 @@ impl Editor<'_> {
                     self.row = self.layout(size_now().0).cursor.0;
                     Done::No
                 }
+                // Windows also reports when a key is let go.
                 _ => continue,
             };
             let read = match done {
                 Done::No => {
-                    // Draw once for keys that arrived together.
-                    if !event::poll(std::time::Duration::ZERO)? {
-                        self.draw()?;
-                    }
+                    changed = true;
                     continue;
                 }
                 Done::Accept => Read::Line(self.line.clone()),
@@ -606,7 +611,10 @@ impl Layout {
 
 fn size_now() -> (usize, usize) {
     let (cols, rows) = size().unwrap_or((80, 24));
-    (usize::from(cols).max(4), usize::from(rows).max(3))
+    // The last column stays free: some Windows consoles go to the next row as
+    // soon as it is used, and other terminals only with the next character.
+    let cols = usize::from(cols).saturating_sub(1);
+    (cols.max(4), usize::from(rows).max(3))
 }
 
 /// Shortens text to fit in some columns, without control characters.
