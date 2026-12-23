@@ -1,0 +1,533 @@
+//! Runs scripts and compares what they print, or the errors they give.
+
+use std::cell::RefCell;
+use std::io::{self, Write};
+use std::rc::Rc;
+
+use rsh_core::{Outcome, check, run};
+
+#[derive(Clone, Default)]
+struct Output(Rc<RefCell<Vec<u8>>>);
+
+impl Write for Output {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn execute(src: &str) -> (String, Outcome) {
+    let program = check(src).unwrap_or_else(|diags| {
+        let text: String = diags.iter().map(|d| d.render("test", src)).collect();
+        panic!("{text}");
+    });
+    let out = Output::default();
+    let args = vec!["one".to_owned(), "two".to_owned()];
+    let outcome = run(&program, args, Box::new(out.clone()), false);
+    let text = String::from_utf8(out.0.take()).expect("output is text");
+    (text, outcome)
+}
+
+#[track_caller]
+fn prints(src: &str, expected: &str) {
+    let (text, outcome) = execute(src);
+    assert!(matches!(outcome, Outcome::Done), "{outcome:?}");
+    assert_eq!(text.trim_end(), expected);
+}
+
+/// The script passes its checks but stops with this message.
+#[track_caller]
+fn fails(src: &str, expected: &str) {
+    match execute(src).1 {
+        Outcome::Failed(diag, _) => assert_eq!(diag.message, expected),
+        other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+/// The script is refused with exactly these messages.
+#[track_caller]
+fn refuses(src: &str, expected: &[&str]) {
+    let diags = check(src).err().unwrap_or_default();
+    let found: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn arithmetic() {
+    prints("print(1 + 2 * 3 - 4 / 2);", "5");
+    prints(
+        "print(-7 % 3); print(7.5 / 2.5); print(0xff);",
+        "-1\n3.0\n255",
+    );
+    prints("print(-9223372036854775808);", "-9223372036854775808");
+    prints(
+        "print((1 + 2) * 3); print(2 - -1); print(1_000);",
+        "9\n3\n1000",
+    );
+    fails(
+        "let mut x = 9223372036854775807; x += 1;",
+        "`9223372036854775807 + 1` does not fit in an `int`",
+    );
+    fails("let x = 0; print(1 / x);", "cannot divide by zero");
+}
+
+#[test]
+fn comparisons() {
+    for (a, b) in [(1, 2), (2, 2), (3, 2)] {
+        // Once with the number built in, once from a variable, and as a jump.
+        let src = format!(
+            "let a = {a}; let b = {b}; \
+             print([a < {b}, a <= {b}, a > {b}, a >= {b}, a == {b}, a != {b}]); \
+             print([a < b, a <= b, a > b, a >= b, a == b, a != b]); \
+             let mut s = \"\"; \
+             if a < {b} {{ s += \"1\"; }} if a <= {b} {{ s += \"2\"; }} \
+             if a > {b} {{ s += \"3\"; }} if a >= {b} {{ s += \"4\"; }} \
+             if a == {b} {{ s += \"5\"; }} if a != {b} {{ s += \"6\"; }} \
+             if a < b {{ s += \"1\"; }} if a <= b {{ s += \"2\"; }} \
+             if a > b {{ s += \"3\"; }} if a >= b {{ s += \"4\"; }} \
+             if a == b {{ s += \"5\"; }} if a != b {{ s += \"6\"; }} print(s);"
+        );
+        let list = [a < b, a <= b, a > b, a >= b, a == b, a != b];
+        let digits: String = (1..=6)
+            .zip(list)
+            .filter(|(_, yes)| *yes)
+            .map(|(i, _)| i.to_string())
+            .collect();
+        prints(&src, &format!("{list:?}\n{list:?}\n{digits}{digits}"));
+    }
+    prints(
+        r#"print("a" < "b"); print(1.5 >= 1.5); print([1] == [1]);"#,
+        "true\ntrue\ntrue",
+    );
+}
+
+#[test]
+fn logic_stops_early() {
+    let src = r#"
+        fn say(x: bool) -> bool { print("said {x}"); x }
+        print(say(false) && say(true));
+        print(say(true) || say(false));
+        if say(true) && say(false) || say(true) { print("yes"); }
+        let mut a = true; let b = false;
+        a = b && a; print(a);
+        a = !b || a; print(a);
+    "#;
+    prints(
+        src,
+        "said false\nfalse\nsaid true\ntrue\nsaid true\nsaid false\nsaid true\nyes\nfalse\ntrue",
+    );
+}
+
+#[test]
+fn strings() {
+    prints(
+        r#"let n = 3; print("{n} {"in {n + 1}"} {{x}} \t|");"#,
+        "3 in 4 {x} \t|",
+    );
+    prints(
+        r##"print(r"C:\new{x}"); print(r#"say "hi""#);"##,
+        "C:\\new{x}\nsay \"hi\"",
+    );
+    prints(
+        r#"print("a,b,,c".split(",")); print(" x ".trim());"#,
+        "[\"a\", \"b\", \"\", \"c\"]\nx",
+    );
+    prints(
+        r#"print("héllo".len()); print("ab".repeat(2) + "!");"#,
+        "6\nabab!",
+    );
+    prints(
+        r#"print("k=v".find("=").unwrap_or(-1)); print("x".find("y").is_none());"#,
+        "1\ntrue",
+    );
+    fails(
+        r#"print("ab".repeat(9223372036854775807));"#,
+        "the repeated text is too long",
+    );
+}
+
+#[test]
+fn values_do_not_share_changes() {
+    let src = "
+        struct Box { items: List<int> }
+        let mut a = [1];
+        let b = a;
+        a.push(2);
+        print(\"{a} {b}\");
+        let mut x = Box { items: a };
+        let y = x;
+        x.items.push(3);
+        x.items[0] = x.items[1] + x.items.len();
+        print(\"{x.items} {y.items} {a}\");
+        fn change(mut l: List<int>) -> List<int> { l.push(9); l }
+        print(\"{change(a)} {a}\");
+    ";
+    prints(src, "[1, 2] [1]\n[5, 2, 3] [1, 2] [1, 2]\n[1, 2, 9] [1, 2]");
+}
+
+#[test]
+fn changes_in_place() {
+    let src = "
+        struct In { v: List<List<int>> }
+        struct Out { a: In, n: int }
+        let mut o = Out { a: In { v: [[1], [2]] }, n: 1 };
+        o.a.v[o.a.v.len() - 1].push(o.a.v[0][0]);
+        o.a.v[0][0] += 5;
+        o.n *= 4;
+        print(o);
+        print(o.a.v[1].pop());
+        let last = o.a.v.pop();
+        print(o.a.v.len());
+    ";
+    refuses(src, &["`Option<int>` cannot be shown as text"]);
+    let src = src.replace(".pop());", ".pop().unwrap());");
+    prints(&src, "Out { a: In { v: [[6], [2, 1]] }, n: 4 }\n1\n1");
+}
+
+#[test]
+fn loops() {
+    prints("for i in 0..3 { print(i); }", "0\n1\n2");
+    prints(
+        "for i in 3..=3 { print(i); } for i in 3..3 { print(i); }",
+        "3",
+    );
+    prints(
+        "let mut l = [1, 2]; for x in l { l.push(x); } print(l);",
+        "[1, 2, 1, 2]",
+    );
+    let src = "
+        let mut n = 0;
+        for i in 0..10 { if i % 2 == 0 { continue; } if i > 6 { break; } n += i; }
+        while n > 5 { n -= 1; if n == 7 { break; } }
+        loop { n += 1; if n >= 20 { break; } else { continue; } }
+        print(n);
+    ";
+    prints(src, "20");
+    prints(
+        "let mut l = [3, 2, 1]; while let Some(x) = l.pop() { print(x); }",
+        "1\n2\n3",
+    );
+}
+
+#[test]
+fn matching() {
+    let src = r#"
+        enum Op { Add(int, int), Neg(int), Nop }
+        fn eval(op: Op) -> str {
+            match op {
+                Op::Add(0, x) | Op::Add(x, 0) => "none",
+                Op::Add(a, b) if a == b => "double {a}",
+                Op::Add(a, b) => "{a + b}",
+                Op::Neg(-1 | 1) => "unit",
+                Op::Neg(n) => "{-n}",
+                Op::Nop => "nop",
+            }
+        }
+    "#;
+    refuses(
+        src,
+        &[
+            "a pattern with `|` cannot name values",
+            "a pattern with `|` cannot name values",
+        ],
+    );
+    let src = src.replace(
+        "Op::Add(0, x) | Op::Add(x, 0)",
+        "Op::Add(0, _) | Op::Add(_, 0)",
+    ) + "for op in [Op::Add(0, 4), Op::Add(2, 2), Op::Add(1, 2), Op::Neg(1), Op::Neg(5), Op::Nop] \
+           { print(eval(op)); }";
+    prints(&src, "none\ndouble 2\n3\nunit\n-5\nnop");
+    prints(r#"print(match "b" { "a" => 1, "b" => 2, _ => 3 });"#, "2");
+    prints(
+        "print(match 100000 { 100000 => true, _ => false });",
+        "true",
+    );
+}
+
+#[test]
+fn match_must_cover_everything() {
+    let head = "enum E { A, B(bool), C(Option<E>) } fn f(e: E) -> int { match e ";
+    let missing = |arms: &str, example: &str| {
+        let message = format!("this `match` does not handle `{example}`");
+        refuses(&format!("{head}{{ {arms} }} }}"), &[&message]);
+    };
+    missing("E::A => 1, E::B(_) => 2", "E::C(_)");
+    missing("E::A => 1, E::B(true) => 2, E::C(_) => 3", "E::B(false)");
+    missing("E::A => 1, E::B(_) => 2, E::C(None) => 3", "E::C(Some(_))");
+    missing(
+        "E::A | E::B(_) | E::C(None) => 1, E::C(Some(E::A)) => 2, E::C(Some(E::C(_))) => 4",
+        "E::C(Some(E::B(_)))",
+    );
+    refuses(
+        "print(match 1 { 1 => 2 });",
+        &["this `match` does not handle `_`"],
+    );
+    refuses(
+        "print(match 1 { x if x > 0 => 2 });",
+        &["this `match` does not handle `_`"],
+    );
+}
+
+#[test]
+fn closures() {
+    prints(
+        "let k = 10; let f = |x: int| { let g = |y| x + y + k; g(1) }; print(f(100));",
+        "111",
+    );
+    prints(
+        "fn twice(f: fn(int) -> int, x: int) -> int { f(f(x)) } \
+            fn inc(x: int) -> int { x + 1 } \
+            print(twice(inc, 1)); print(twice(|x| x * x, 3));",
+        "3\n81",
+    );
+    prints(
+        "let k = 2; print([1, 2].map(|x| [x].map(|y| y * k)));",
+        "[[2], [4]]",
+    );
+    prints(
+        "struct S { n: str, v: int } \
+         let l = [S { n: \"b\", v: 1 }, S { n: \"a\", v: 2 }]; \
+         print(l.sorted_by(|s| s.n).map(|s| s.v)); print(l.find(|s| s.v == 2).unwrap().n);",
+        "[2, 1]\na",
+    );
+    prints(
+        "print([1, 2].any(|x| x > 1)); print([1, 2].all(|x| x > 1));",
+        "true\nfalse",
+    );
+    refuses(
+        "let mut n = 0; let f = |x: int| { n += x; };",
+        &["a closure cannot change `n`: it has its own copy"],
+    );
+}
+
+#[test]
+fn errors_are_values() {
+    let src = r#"
+        fn half(n: int) -> Result<int> {
+            if n % 2 != 0 { return Err("{n} is odd"); }
+            Ok(n / 2)
+        }
+        fn quarter(n: int) -> Result<int> { half(half(n)?).context("quarter") }
+        print(quarter(8)?);
+        match quarter(6) { Ok(_) => print("no"), Err(e) => print("{e.message} {e.code}") }
+        print(half(3).unwrap_or(0));
+        print(half(3).ok().is_none());
+        let n = half(5)?;
+        print("not reached {n}");
+    "#;
+    let (text, outcome) = execute(src);
+    assert_eq!(text, "2\nquarter: 3 is odd 1\n0\ntrue\n");
+    assert!(matches!(outcome, Outcome::Failed(d, 1) if d.message == "5 is odd"));
+    fails(
+        "let x: Option<int> = None; x.unwrap();",
+        "unwrapped a `None`",
+    );
+    fails("let l = [1]; print(l[1]);", "no item 1 in a list of 1");
+    fails("let l = [1]; print(l[-1]);", "no item -1 in a list of 1");
+}
+
+#[test]
+fn main_function() {
+    prints(
+        "fn main() -> Result<()> { print(args()); Ok(()) }",
+        "[\"one\", \"two\"]",
+    );
+    assert!(matches!(
+        execute("fn main() { exit(4); }").1,
+        Outcome::Exit(4)
+    ));
+    fails("fn main() -> Result<()> { Err(\"no\") }", "no");
+    refuses("fn main() -> int { 1 }", &["`main` has the wrong type"]);
+    refuses(
+        "fn main() {} print(1);",
+        &["a script with `fn main` cannot have code outside functions"],
+    );
+}
+
+#[test]
+fn endless_recursion_stops() {
+    fails(
+        "fn f(n: int) -> int { f(n + 1) + 1 } print(f(0));",
+        "too many calls inside each other: does this function ever stop?",
+    );
+    fails(
+        "fn f(n: int) -> int { [n].map(|x| f(x)).len() } print(f(0));",
+        "closures are nested too deeply",
+    );
+}
+
+#[test]
+fn refuses_wrong_types() {
+    refuses("let x: int = \"a\";", &["expected `int`, found `str`"]);
+    refuses("print(1 + \"a\");", &["cannot combine `int` and `str`"]);
+    refuses("print(1 + 1.0);", &["cannot combine `int` and `float`"]);
+    refuses("if 1 { }", &["expected `bool`, found `int`"]);
+    refuses("let l = [1, \"a\"];", &["expected `int`, found `str`"]);
+    refuses(
+        "fn f(x: int) {} f(\"a\"); f();",
+        &[
+            "expected `int`, found `str`",
+            "`f` takes 1 argument, but got 0",
+        ],
+    );
+    refuses("fn f() -> int { \"a\" }", &["expected `int`, found `str`"]);
+    refuses(
+        "fn f() -> int { if true { return 1; } }",
+        &["expected `int`, found `()`"],
+    );
+    refuses(
+        "let x = if true { 1 } else { \"a\" };",
+        &["expected `int`, found `str`"],
+    );
+    refuses(
+        "\"abc\".foo(); [1].join(\",\");",
+        &[
+            "`str` has no method `foo`",
+            "`List<int>` has no method `join`",
+        ],
+    );
+    refuses(
+        "struct P { x: int } let p = P { y: 1 };",
+        &["`P` is missing `x`", "`P` has no field `y`"],
+    );
+    refuses(
+        "let f = |x| x; print([f] == [f]);",
+        &["functions cannot be compared"],
+    );
+    refuses(
+        "let x = Some(Some(1));",
+        &["`Option<Option<int>>` is nested, which rsh does not support"],
+    );
+}
+
+#[test]
+fn refuses_unhandled_errors() {
+    let message = "this `Result` is not handled: it may be an error";
+    refuses("rm(\"x\");", &[message]);
+    refuses("$(ls);", &[message]);
+    refuses("fn f() { mkdir(\"x\"); } f();", &[message]);
+    refuses(
+        "print(read(\"x\"));",
+        &["`Result<str>` cannot be shown as text"],
+    );
+    refuses(
+        "let n: int = \"5\".parse_int();",
+        &["expected `int`, found `Result<int>`"],
+    );
+    refuses(
+        "fn f() -> int { \"5\".parse_int()? }",
+        &["`?` on a `Result` cannot return from here"],
+    );
+}
+
+#[test]
+fn refuses_unknown_names() {
+    refuses("let name = 1; print(nmae);", &["unknown variable `nmae`"]);
+    refuses("prnt(1);", &["unknown function `prnt`"]);
+    refuses("let x: Foo = 1;", &["unknown type `Foo`"]);
+    refuses(
+        "fn f() { print(x); } let x = 1; f();",
+        &["unknown variable `x`"],
+    );
+    refuses("let x = 1; x = 2;", &["`x` cannot be changed"]);
+    let diags = check("let name = 1; print(nmae);")
+        .err()
+        .unwrap_or_default();
+    assert_eq!(diags[0].help.as_deref(), Some("did you mean `name`?"));
+}
+
+#[test]
+fn reports_every_mistake_at_once() {
+    refuses(
+        "let a: int = \"x\";\nlet b = a + missing;\nprint(b);\nexit(\"no\");",
+        &[
+            "expected `int`, found `str`",
+            "unknown variable `missing`",
+            "expected `int`, found `str`",
+        ],
+    );
+}
+
+#[test]
+fn syntax_errors() {
+    refuses("let x = 1", &["expected `;`, found the end of the script"]);
+    refuses("print(\"a);", &["this string is never closed"]);
+    refuses("print(\"{}\");", &["`{}` is empty"]);
+    refuses("println!(\"a\");", &["rsh has no macros"]);
+    refuses("print(1 < 2 < 3);", &["comparisons cannot be chained"]);
+    refuses("if true {", &["this `{` is never closed"]);
+    refuses("$(rm *.o)?;", &["`*` does not expand inside `$(...)`"]);
+    refuses("$(echo $HOME)?;", &["`$` does not work inside `$(...)`"]);
+    refuses(
+        "$(make 2> log)?;",
+        &["numbered redirects are not supported"],
+    );
+    refuses("$(a || b)?;", &["`||` does not work inside `$(...)`"]);
+    let deep = format!("print({}1{});", "(".repeat(5000), ")".repeat(5000));
+    refuses(&deep, &["this is nested too deeply"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn commands() {
+    prints(
+        r#"let x = "a b; $c"; print($(printf "[%s]" {x} pre-{x})?);"#,
+        "[a b; $c][pre-a b; $c]",
+    );
+    prints(
+        r#"print($(printf "[%s]" {..["a", "b c"]} "")?);"#,
+        "[a][b c][]",
+    );
+    prints(r#"print($(printf "b\\na\\n" | sort)?);"#, "a\nb");
+    prints(r#"print($(yes | head -n 1)?);"#, "y");
+    prints(
+        r#"set_env("RSH_X", "v"); print($(sh -c 'echo "$RSH_X"')?);"#,
+        "v",
+    );
+    prints(
+        r#"match $(sh -c "exit 7") { Ok(_) => print(0), Err(e) => print(e.code) }"#,
+        "7",
+    );
+    fails("$(false | true)?;", "`false` failed with status 1");
+    fails("$(sh -c 'kill -9 $$')?;", "`sh` was stopped by signal 9");
+    fails(
+        "$(rsh-no-such-program)?;",
+        "program `rsh-no-such-program` not found",
+    );
+    let program = check("$(rsh-no-such-program)?; $(sh)?;").expect("valid");
+    assert_eq!(rsh_core::missing_programs(&program).len(), 1);
+}
+
+#[test]
+fn files() {
+    let dir = std::env::temp_dir().join(format!("rsh-test-{}", std::process::id()));
+    let src = format!(
+        r##"
+        let dir = r#"{}"#;
+        mkdir("{{dir}}/sub/deep")?;
+        cd(dir)?;
+        write("a.txt", "one\n")?;
+        append("a.txt", "two\n")?;
+        print(read("a.txt")?.lines());
+        cp("a.txt", "sub")?;
+        mv("a.txt", "b.txt")?;
+        print(cp("b.txt", "b.txt").is_err());
+        for e in ls(".")? {{ print("{{e.name}} {{e.is_dir}}"); }}
+        print(glob("**/*.txt")?.len());
+        print(rm("sub").is_err());
+        cd("..")?;
+        rm_all(dir)?;
+        print(exists(dir));
+        print(read("nope").is_err());
+        "##,
+        dir.display()
+    );
+    prints(
+        &src,
+        "[\"one\", \"two\"]\ntrue\nb.txt false\nsub true\n2\ntrue\nfalse\ntrue",
+    );
+}

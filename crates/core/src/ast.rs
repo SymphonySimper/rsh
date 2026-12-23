@@ -1,0 +1,223 @@
+//! The syntax tree. Names borrow from the script's text.
+
+use crate::diag::Span;
+
+#[derive(Debug)]
+pub struct Script<'s> {
+    pub functions: Vec<Function<'s>>,
+    pub structs: Vec<Struct<'s>>,
+    pub enums: Vec<Enum<'s>>,
+    pub body: Block<'s>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Name<'s> {
+    pub text: &'s str,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct Function<'s> {
+    pub name: Name<'s>,
+    pub params: Vec<Param<'s>>,
+    pub ret: Option<TypeExpr<'s>>,
+    pub body: Block<'s>,
+}
+
+#[derive(Debug)]
+pub struct Param<'s> {
+    pub name: Name<'s>,
+    pub mutable: bool,
+    /// Only closures may leave this out.
+    pub ty: Option<TypeExpr<'s>>,
+}
+
+#[derive(Debug)]
+pub struct Struct<'s> {
+    pub name: Name<'s>,
+    pub fields: Vec<(Name<'s>, TypeExpr<'s>)>,
+}
+
+#[derive(Debug)]
+pub struct Enum<'s> {
+    pub name: Name<'s>,
+    pub variants: Vec<(Name<'s>, Vec<TypeExpr<'s>>)>,
+}
+
+#[derive(Debug)]
+pub struct TypeExpr<'s> {
+    pub span: Span,
+    pub kind: TypeKind<'s>,
+}
+
+#[derive(Debug)]
+pub enum TypeKind<'s> {
+    Unit,
+    Named(&'s str, Vec<TypeExpr<'s>>),
+    Fn(Vec<TypeExpr<'s>>, Option<Box<TypeExpr<'s>>>),
+}
+
+#[derive(Debug)]
+pub struct Block<'s> {
+    pub span: Span,
+    pub stmts: Vec<Stmt<'s>>,
+    /// The value of the block: a last expression without `;`.
+    pub tail: Option<Box<Expr<'s>>>,
+}
+
+#[derive(Debug)]
+pub enum Stmt<'s> {
+    Let {
+        name: Name<'s>,
+        mutable: bool,
+        ty: Option<TypeExpr<'s>>,
+        value: Expr<'s>,
+    },
+    Expr {
+        expr: Expr<'s>,
+        semicolon: bool,
+    },
+}
+
+#[derive(Debug)]
+pub struct Expr<'s> {
+    pub span: Span,
+    pub kind: ExprKind<'s>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+#[derive(Debug)]
+pub enum ExprKind<'s> {
+    Unit,
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(Vec<StrPart<'s>>),
+    Name(&'s str),
+    List(Vec<Expr<'s>>),
+    Neg(Box<Expr<'s>>),
+    Not(Box<Expr<'s>>),
+    Binary(BinOp, Box<Expr<'s>>, Box<Expr<'s>>),
+    Assign {
+        target: Box<Expr<'s>>,
+        op: Option<BinOp>,
+        value: Box<Expr<'s>>,
+    },
+    Call(Box<Expr<'s>>, Vec<Expr<'s>>),
+    Method(Box<Expr<'s>>, Name<'s>, Vec<Expr<'s>>),
+    Field(Box<Expr<'s>>, Name<'s>),
+    Index(Box<Expr<'s>>, Box<Expr<'s>>),
+    StructLit(Name<'s>, Vec<(Name<'s>, Expr<'s>)>),
+    Variant(Name<'s>, Name<'s>, Vec<Expr<'s>>),
+    Block(Block<'s>),
+    If(Box<Cond<'s>>, Block<'s>, Option<Box<Expr<'s>>>),
+    While(Box<Cond<'s>>, Block<'s>),
+    Loop(Block<'s>),
+    For(Name<'s>, Box<Iter<'s>>, Block<'s>),
+    Match(Box<Expr<'s>>, Vec<Arm<'s>>),
+    Return(Option<Box<Expr<'s>>>),
+    Break,
+    Continue,
+    Closure(Vec<Param<'s>>, Box<Expr<'s>>),
+    Try(Box<Expr<'s>>),
+    Command(Command<'s>),
+}
+
+#[derive(Debug)]
+pub enum Cond<'s> {
+    Expr(Expr<'s>),
+    Let(Pat<'s>, Expr<'s>),
+}
+
+#[derive(Debug)]
+pub enum Iter<'s> {
+    List(Expr<'s>),
+    Range {
+        from: Expr<'s>,
+        to: Expr<'s>,
+        inclusive: bool,
+    },
+}
+
+#[derive(Debug)]
+pub enum StrPart<'s> {
+    Text(String),
+    Expr(Expr<'s>),
+}
+
+#[derive(Debug)]
+pub struct Arm<'s> {
+    pub pat: Pat<'s>,
+    pub guard: Option<Expr<'s>>,
+    pub body: Expr<'s>,
+}
+
+#[derive(Debug)]
+pub struct Pat<'s> {
+    pub span: Span,
+    pub kind: PatKind<'s>,
+}
+
+#[derive(Debug)]
+pub enum PatKind<'s> {
+    Wild,
+    Bind(&'s str),
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    /// `Some(x)`, `None`, `Ok(x)`, `Err(x)` or `Enum::Variant(x)`.
+    Variant(Option<Name<'s>>, Name<'s>, Vec<Pat<'s>>),
+    Or(Vec<Pat<'s>>),
+}
+
+/// The contents of `$(...)`: programs joined by `|`.
+#[derive(Debug)]
+pub struct Command<'s> {
+    pub stages: Vec<Stage<'s>>,
+}
+
+#[derive(Debug, Default)]
+pub struct Stage<'s> {
+    pub words: Vec<Word<'s>>,
+    pub redirects: Vec<(Redirect, Word<'s>)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Redirect {
+    Read,
+    Write,
+    Append,
+}
+
+#[derive(Debug)]
+pub struct Word<'s> {
+    pub span: Span,
+    pub parts: Vec<WordPart<'s>>,
+}
+
+#[derive(Debug)]
+pub enum WordPart<'s> {
+    Text(String),
+    /// A leading `~`.
+    Home,
+    /// `{expr}`: always part of exactly one argument.
+    Expr(Expr<'s>),
+    /// `{..list}`: one argument per item.
+    Splice(Expr<'s>),
+}

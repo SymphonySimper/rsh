@@ -1,0 +1,162 @@
+//! The types of built-in functions and methods.
+
+use crate::bytecode::Builtin as B;
+use crate::types::{Type, Unifier};
+
+pub struct Signature {
+    pub params: Vec<Type>,
+    pub ret: Type,
+    pub id: B,
+}
+
+/// The struct that `ls` returns, always the program's first.
+pub const ENTRY: Type = Type::Struct(0);
+pub const ENTRY_FIELDS: [(&str, Type); 4] = [
+    ("name", Type::Str),
+    ("path", Type::Str),
+    ("size", Type::Int),
+    ("is_dir", Type::Bool),
+];
+
+/// Every built-in function, for "did you mean" suggestions.
+pub const FUNCTIONS: [&str; 22] = [
+    "print", "eprint", "args", "env", "set_env", "input", "exit", "has", "cwd", "cd", "read",
+    "write", "append", "ls", "exists", "is_dir", "mkdir", "rm", "rm_all", "cp", "mv", "glob",
+];
+
+pub fn function(name: &str, types: &mut Unifier) -> Option<Signature> {
+    use Type::{Bool, Int, Never, Str, Unit};
+    let done = || Type::result(Unit);
+    let (params, ret, id) = match name {
+        "print" => (vec![types.fresh()], Unit, B::Print),
+        "eprint" => (vec![types.fresh()], Unit, B::PrintErr),
+        "args" => (vec![], Type::list(Str), B::Args),
+        "env" => (vec![Str], Type::option(Str), B::Env),
+        "set_env" => (vec![Str, Str], Unit, B::SetEnv),
+        "input" => (vec![], Type::option(Str), B::Input),
+        "exit" => (vec![Int], Never, B::Exit),
+        "has" => (vec![Str], Bool, B::Has),
+        "cwd" => (vec![], Type::result(Str), B::Cwd),
+        "cd" => (vec![Str], done(), B::Cd),
+        "read" => (vec![Str], Type::result(Str), B::Read),
+        "write" => (vec![Str, Str], done(), B::Write),
+        "append" => (vec![Str, Str], done(), B::AppendFile),
+        "ls" => (vec![Str], Type::result(Type::list(ENTRY)), B::Ls),
+        "exists" => (vec![Str], Bool, B::Exists),
+        "is_dir" => (vec![Str], Bool, B::IsDir),
+        "mkdir" => (vec![Str], done(), B::Mkdir),
+        "rm" => (vec![Str], done(), B::Rm),
+        "rm_all" => (vec![Str], done(), B::RmAll),
+        "cp" => (vec![Str, Str], done(), B::Cp),
+        "mv" => (vec![Str, Str], done(), B::Mv),
+        "glob" => (vec![Str], Type::result(Type::list(Str)), B::Glob),
+        _ => return None,
+    };
+    Some(Signature { params, ret, id })
+}
+
+/// Looks up a method. `recv` is resolved and is the first parameter.
+pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature> {
+    use Type::{Bool, Float, Int, Str};
+    let (params, ret, id) = match recv {
+        Str => match name {
+            "len" => (vec![], Int, B::StrLen),
+            "is_empty" => (vec![], Bool, B::StrIsEmpty),
+            "trim" => (vec![], Str, B::Trim),
+            "trim_start" => (vec![], Str, B::TrimStart),
+            "trim_end" => (vec![], Str, B::TrimEnd),
+            "to_uppercase" => (vec![], Str, B::Upper),
+            "to_lowercase" => (vec![], Str, B::Lower),
+            "replace" => (vec![Str, Str], Str, B::Replace),
+            "contains" => (vec![Str], Bool, B::StrContains),
+            "starts_with" => (vec![Str], Bool, B::StartsWith),
+            "ends_with" => (vec![Str], Bool, B::EndsWith),
+            "split" => (vec![Str], Type::list(Str), B::Split),
+            "lines" => (vec![], Type::list(Str), B::Lines),
+            "find" => (vec![Str], Type::option(Int), B::StrFind),
+            "strip_prefix" => (vec![Str], Type::option(Str), B::StripPrefix),
+            "strip_suffix" => (vec![Str], Type::option(Str), B::StripSuffix),
+            "repeat" => (vec![Int], Str, B::Repeat),
+            "parse_int" => (vec![], Type::result(Int), B::ParseInt),
+            "parse_float" => (vec![], Type::result(Float), B::ParseFloat),
+            _ => return None,
+        },
+        Type::List(item) => {
+            let item = || Type::clone(item);
+            let test = || Type::func(vec![item()], Bool);
+            match name {
+                "len" => (vec![], Int, B::ListLen),
+                "is_empty" => (vec![], Bool, B::ListIsEmpty),
+                "get" => (vec![Int], Type::option(item()), B::Get),
+                "first" => (vec![], Type::option(item()), B::First),
+                "last" => (vec![], Type::option(item()), B::Last),
+                "contains" => (vec![item()], Bool, B::ListContains),
+                "join" if types.unify(&item(), &Str) => (vec![Str], Str, B::Join),
+                "reversed" => (vec![], recv.clone(), B::Reversed),
+                "sorted" => (vec![], recv.clone(), B::Sorted),
+                "sorted_by" => {
+                    let key = types.fresh();
+                    let by = Type::func(vec![item()], key);
+                    (vec![by], recv.clone(), B::SortedBy)
+                }
+                "map" => {
+                    let out = types.fresh();
+                    let by = Type::func(vec![item()], out.clone());
+                    (vec![by], Type::list(out), B::Map)
+                }
+                "filter" => (vec![test()], recv.clone(), B::Filter),
+                "find" => (vec![test()], Type::option(item()), B::FindItem),
+                "any" => (vec![test()], Bool, B::Any),
+                "all" => (vec![test()], Bool, B::All),
+                _ => return None,
+            }
+        }
+        Type::Option(item) => {
+            let item = || Type::clone(item);
+            match name {
+                "is_some" => (vec![], Bool, B::IsSome),
+                "is_none" => (vec![], Bool, B::IsNone),
+                "unwrap" => (vec![], item(), B::Unwrap),
+                "unwrap_or" => (vec![item()], item(), B::UnwrapOr),
+                "ok_or" => (vec![Str], Type::result(item()), B::OkOr),
+                "map" => {
+                    let out = types.fresh();
+                    let by = Type::func(vec![item()], out.clone());
+                    (vec![by], Type::option(out), B::OptionMap)
+                }
+                _ => return None,
+            }
+        }
+        Type::Result(item) => {
+            let item = || Type::clone(item);
+            match name {
+                "is_ok" => (vec![], Bool, B::IsOk),
+                "is_err" => (vec![], Bool, B::IsErr),
+                "unwrap" => (vec![], item(), B::Unwrap),
+                "unwrap_or" => (vec![item()], item(), B::UnwrapOr),
+                "ok" => (vec![], Type::option(item()), B::ToOption),
+                "context" => (vec![Str], recv.clone(), B::Context),
+                _ => return None,
+            }
+        }
+        Int => match name {
+            "kb" => (vec![], Int, B::Kb),
+            "mb" => (vec![], Int, B::Mb),
+            "gb" => (vec![], Int, B::Gb),
+            "abs" => (vec![], Int, B::AbsInt),
+            "min" => (vec![Int], Int, B::MinInt),
+            "max" => (vec![Int], Int, B::MaxInt),
+            "to_float" => (vec![], Float, B::ToFloat),
+            _ => return None,
+        },
+        Float => match name {
+            "to_int" => (vec![], Int, B::ToInt),
+            "round" => (vec![], Float, B::Round),
+            "floor" => (vec![], Float, B::Floor),
+            "abs" => (vec![], Float, B::AbsFloat),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(Signature { params, ret, id })
+}

@@ -18,3 +18,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+# Tests run thousands of scripts, so a little optimisation pays for itself.
+[profile.test]
+opt-level = 1
