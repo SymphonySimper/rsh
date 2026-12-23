@@ -13,6 +13,7 @@ mod diag;
 mod glob;
 mod lexer;
 mod parser;
+mod paths;
 mod patterns;
 mod session;
 mod signatures;

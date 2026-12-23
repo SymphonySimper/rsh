@@ -13,15 +13,16 @@ pub struct Signature {
 pub const ENTRY: Type = Type::Struct(0);
 pub const ENTRY_FIELDS: [(&str, Type); 4] = [
     ("name", Type::Str),
-    ("path", Type::Str),
+    ("path", Type::Path),
     ("size", Type::Int),
     ("is_dir", Type::Bool),
 ];
 
 /// Every built-in function, for "did you mean" suggestions.
-pub const FUNCTIONS: [&str; 22] = [
+pub const FUNCTIONS: [&str; 26] = [
     "print", "eprint", "args", "env", "set_env", "input", "exit", "has", "cwd", "cd", "read",
     "write", "append", "ls", "exists", "is_dir", "mkdir", "rm", "rm_all", "cp", "mv", "glob",
+    "path", "home", "temp_dir", "symlink",
 ];
 
 /// The methods of a type, for completion.
@@ -48,6 +49,31 @@ pub fn method_names(ty: &Type) -> &'static [&'static str] {
             "trim",
             "trim_end",
             "trim_start",
+        ],
+        Type::Path => &[
+            "absolute",
+            "check_portable",
+            "exists",
+            "extension",
+            "is_absolute",
+            "is_dir",
+            "is_file",
+            "is_symlink",
+            "name",
+            "normalize",
+            "parent",
+            "parts",
+            "read_link",
+            "relative_to",
+            "resolve",
+            "size",
+            "starts_with",
+            "stem",
+            "to_str",
+            "to_unix",
+            "to_windows",
+            "with_extension",
+            "with_name",
         ],
         Type::List(_) => &[
             "all",
@@ -78,7 +104,7 @@ pub fn method_names(ty: &Type) -> &'static [&'static str] {
 }
 
 pub fn function(name: &str, types: &mut Unifier) -> Option<Signature> {
-    use Type::{Bool, Int, Never, Str, Unit};
+    use Type::{Bool, Int, Never, Path, Str, Unit};
     let done = || Type::result(Unit);
     let (params, ret, id) = match name {
         "print" => (vec![types.fresh()], Unit, B::Print),
@@ -89,7 +115,7 @@ pub fn function(name: &str, types: &mut Unifier) -> Option<Signature> {
         "input" => (vec![], Type::option(Str), B::Input),
         "exit" => (vec![Int], Never, B::Exit),
         "has" => (vec![Str], Bool, B::Has),
-        "cwd" => (vec![], Type::result(Str), B::Cwd),
+        "cwd" => (vec![], Type::result(Path), B::Cwd),
         "cd" => (vec![Str], done(), B::Cd),
         "read" => (vec![Str], Type::result(Str), B::Read),
         "write" => (vec![Str, Str], done(), B::Write),
@@ -102,7 +128,11 @@ pub fn function(name: &str, types: &mut Unifier) -> Option<Signature> {
         "rm_all" => (vec![Str], done(), B::RmAll),
         "cp" => (vec![Str, Str], done(), B::Cp),
         "mv" => (vec![Str, Str], done(), B::Mv),
-        "glob" => (vec![Str], Type::result(Type::list(Str)), B::Glob),
+        "glob" => (vec![Str], Type::result(Type::list(Path)), B::Glob),
+        "path" => (vec![Str], Path, B::Path),
+        "home" => (vec![], Path, B::Home),
+        "temp_dir" => (vec![], Path, B::TempDir),
+        "symlink" => (vec![Str, Str], done(), B::Symlink),
         _ => return None,
     };
     Some(Signature { params, ret, id })
@@ -110,7 +140,7 @@ pub fn function(name: &str, types: &mut Unifier) -> Option<Signature> {
 
 /// Looks up a method. `recv` is resolved and is the first parameter.
 pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature> {
-    use Type::{Bool, Float, Int, Str};
+    use Type::{Bool, Float, Int, Path, Str};
     let (params, ret, id) = match recv {
         Str => match name {
             "len" => (vec![], Int, B::StrLen),
@@ -134,8 +164,35 @@ pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature>
             "parse_float" => (vec![], Type::result(Float), B::ParseFloat),
             _ => return None,
         },
+        Path => match name {
+            "parent" => (vec![], Type::option(Path), B::PathParent),
+            "name" => (vec![], Type::option(Str), B::PathName),
+            "stem" => (vec![], Type::option(Str), B::PathStem),
+            "extension" => (vec![], Type::option(Str), B::PathExtension),
+            "with_name" => (vec![Str], Path, B::PathWithName),
+            "with_extension" => (vec![Str], Path, B::PathWithExtension),
+            "parts" => (vec![], Type::list(Str), B::PathParts),
+            "is_absolute" => (vec![], Bool, B::PathIsAbsolute),
+            "starts_with" => (vec![Str], Bool, B::PathStartsWith),
+            "relative_to" => (vec![Str], Type::result(Path), B::PathRelativeTo),
+            "normalize" => (vec![], Path, B::PathNormalize),
+            "exists" => (vec![], Bool, B::Exists),
+            "is_file" => (vec![], Bool, B::PathIsFile),
+            "is_dir" => (vec![], Bool, B::IsDir),
+            "is_symlink" => (vec![], Bool, B::PathIsSymlink),
+            "absolute" => (vec![], Type::result(Path), B::PathAbsolute),
+            "resolve" => (vec![], Type::result(Path), B::PathResolve),
+            "read_link" => (vec![], Type::result(Path), B::PathReadLink),
+            "size" => (vec![], Type::result(Int), B::PathSize),
+            "check_portable" => (vec![], Type::result(Type::Unit), B::PathCheckPortable),
+            "to_unix" => (vec![], Str, B::PathToUnix),
+            "to_windows" => (vec![], Str, B::PathToWindows),
+            "to_str" => (vec![], Str, B::PathToStr),
+            _ => return None,
+        },
         Type::List(item) => {
-            let item = || Type::clone(item);
+            let inner = item;
+            let item = || Type::clone(inner);
             let test = || Type::func(vec![item()], Bool);
             match name {
                 "len" => (vec![], Int, B::ListLen),
@@ -144,7 +201,9 @@ pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature>
                 "first" => (vec![], Type::option(item()), B::First),
                 "last" => (vec![], Type::option(item()), B::Last),
                 "contains" => (vec![item()], Bool, B::ListContains),
-                "join" if types.unify(&item(), &Str) => (vec![Str], Str, B::Join),
+                "join" if types.resolve(inner) == Path || types.unify(inner, &Str) => {
+                    (vec![Str], Str, B::Join)
+                }
                 "reversed" => (vec![], recv.clone(), B::Reversed),
                 "sorted" => (vec![], recv.clone(), B::Sorted),
                 "sorted_by" => {
@@ -226,6 +285,7 @@ mod tests {
         }
         let kinds = [
             Type::Str,
+            Type::Path,
             Type::list(Type::Str),
             Type::option(Type::Str),
             Type::result(Type::Str),

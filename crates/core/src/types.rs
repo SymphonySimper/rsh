@@ -9,6 +9,8 @@ pub enum Type {
     Int,
     Float,
     Str,
+    /// Text at run time. It can be used as `str`, but not the other way.
+    Path,
     /// The error inside a `Result`.
     Error,
     List(Rc<Type>),

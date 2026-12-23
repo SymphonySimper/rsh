@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use crate::bytecode::Builtin as B;
 use crate::commands::{find_program, reason};
-use crate::glob;
 use crate::value::{Data, Failure, Value};
 use crate::vm::{Halt, Vm, compare, typed};
+use crate::{glob, paths};
 
 /// Runs a built-in with its arguments in the registers from `base`.
 pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
@@ -25,6 +25,24 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         ($result:expr, $($message:tt)*) => {
             match $result {
                 Ok(()) => Value::Unit,
+                Err(e) => vm.failure(format!("{}: {}", format!($($message)*), reason(&e)), 1),
+            }
+        };
+    }
+
+    /// A path made from arguments that may not fit together.
+    macro_rules! made {
+        ($result:expr) => {
+            match $result {
+                Ok(path) => path_value(vm, &path),
+                Err(message) => return vm.panic(message),
+            }
+        };
+    }
+    macro_rules! found {
+        ($result:expr, $($message:tt)*) => {
+            match $result {
+                Ok(path) => path_value(vm, &path),
                 Err(e) => vm.failure(format!("{}: {}", format!($($message)*), reason(&e)), 1),
             }
         };
@@ -173,10 +191,105 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         B::Glob => {
             let pattern = arg!(0, Str);
             match glob::find(&pattern) {
-                Ok(paths) => Value::list(paths.into_iter().map(Value::str).collect()),
+                Ok(paths) => {
+                    let native = |path: String| match path {
+                        path if cfg!(windows) => Value::str(path.replace('/', "\\")),
+                        path => Value::str(path),
+                    };
+                    Value::list(paths.into_iter().map(native).collect())
+                }
                 Err(e) => vm.failure(format!("cannot search `{pattern}`: {}", reason(&e)), 1),
             }
         }
+
+        B::Path => made!(paths::new(&arg!(0, Str))),
+        B::Home => match std::env::home_dir().filter(|home| !home.as_os_str().is_empty()) {
+            Some(home) => path_value(vm, &paths::tidy(&home)),
+            None => return vm.panic("this user has no home directory"),
+        },
+        B::TempDir => path_value(vm, &paths::tidy(&std::env::temp_dir())),
+        B::Symlink => {
+            let (target, link) = (arg!(0, Str), arg!(1, Str));
+            done!(
+                paths::symlink(&target, &link),
+                "cannot make a link at `{link}`"
+            )
+        }
+        B::PathJoin => made!(paths::join(&arg!(0, Str), &arg!(1, Str))),
+        B::PathParent => {
+            let path = arg!(0, Str);
+            paths::parent(&path).map_or(Value::None, |parent| path_value(vm, parent))
+        }
+        B::PathName | B::PathStem | B::PathExtension => {
+            let path = arg!(0, Str);
+            let path = Path::new(path.as_str());
+            let part = match id {
+                B::PathName => path.file_name(),
+                B::PathStem => path.file_stem(),
+                _ => path.extension(),
+            };
+            option(part.and_then(|part| part.to_str()).map(Value::str))
+        }
+        B::PathWithName => made!(paths::with_name(&arg!(0, Str), &arg!(1, Str))),
+        B::PathWithExtension => made!(paths::with_extension(&arg!(0, Str), &arg!(1, Str))),
+        B::PathParts => {
+            let path = arg!(0, Str);
+            let parts = Path::new(path.as_str()).components();
+            let parts = parts.filter_map(|part| part.as_os_str().to_str());
+            Value::list(parts.map(Value::str).collect())
+        }
+        B::PathIsAbsolute => Value::Bool(Path::new(arg!(0, Str).as_str()).is_absolute()),
+        B::PathStartsWith => {
+            let (path, start) = (arg!(0, Str), arg!(1, Str));
+            Value::Bool(Path::new(path.as_str()).starts_with(start.as_str()))
+        }
+        B::PathRelativeTo => match paths::relative_to(&arg!(0, Str), &arg!(1, Str)) {
+            Ok(path) => path_value(vm, &path),
+            Err(message) => vm.failure(message, 1),
+        },
+        B::PathNormalize => {
+            let path = arg!(0, Str);
+            path_value(vm, &paths::normalize(Path::new(path.as_str())))
+        }
+        B::PathIsFile => Value::Bool(Path::new(arg!(0, Str).as_str()).is_file()),
+        B::PathIsSymlink => Value::Bool(Path::new(arg!(0, Str).as_str()).is_symlink()),
+        B::PathAbsolute => {
+            let path = arg!(0, Str);
+            found!(std::path::absolute(path.as_str()), "cannot find `{path}`")
+        }
+        B::PathResolve => {
+            let path = arg!(0, Str);
+            found!(paths::resolve(&path), "cannot find `{path}`")
+        }
+        B::PathReadLink => {
+            let path = arg!(0, Str);
+            found!(
+                fs::read_link(path.as_str()),
+                "cannot read the link `{path}`"
+            )
+        }
+        B::PathSize => {
+            let path = arg!(0, Str);
+            match fs::metadata(path.as_str()) {
+                Ok(info) => Value::Int(info.len() as i64),
+                Err(e) => vm.failure(format!("cannot find `{path}`: {}", reason(&e)), 1),
+            }
+        }
+        B::PathCheckPortable => match paths::check_portable(&arg!(0, Str)) {
+            Ok(()) => Value::Unit,
+            Err(message) => vm.failure(message, 1),
+        },
+        B::PathToUnix => {
+            let path = arg!(0, Str);
+            // Elsewhere a `\\` is part of a name.
+            Value::str(if cfg!(windows) {
+                path.replace('\\', "/")
+            } else {
+                path.to_string()
+            })
+        }
+        B::PathToWindows => Value::str(arg!(0, Str).replace('/', "\\")),
+        B::PathToStr => vm.take(base),
 
         B::StrLen => Value::Int(arg!(0, Str).len() as i64),
         B::StrIsEmpty => Value::Bool(arg!(0, Str).is_empty()),
@@ -414,7 +527,8 @@ fn list_dir(path: &str) -> io::Result<Vec<Value>> {
         let full = if path == "." {
             name.clone()
         } else {
-            entry.path().to_string_lossy().into_owned()
+            // With one kind of separator on Windows, whatever was asked for.
+            paths::tidy(&entry.path()).to_string_lossy().into_owned()
         };
         entries.push((name, full, info));
     }

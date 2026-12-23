@@ -531,3 +531,90 @@ fn files() {
         "[\"one\", \"two\"]\ntrue\nb.txt false\nsub true\n2\ntrue\nfalse\ntrue",
     );
 }
+
+#[test]
+fn paths() {
+    prints(
+        r#"
+        let file = path("src//lib/") / "main.rs";
+        print(file.to_unix());
+        print([file.name(), file.stem(), file.extension()] == [Some("main.rs"), Some("main"), Some("rs")]);
+        print(file.with_extension("txt").with_name("a.md").to_unix());
+        print(file.parts());
+        print(file.to_windows());
+        print(file.starts_with("src"));
+        if let Some(dir) = file.parent() { print(dir.relative_to("src/x")?.to_unix()); }
+        print((path("a") / ".." / "b").normalize());
+        let text: str = file;
+        print(text.len());
+        print(path("con.txt").check_portable().is_err());
+        let all = ["b", "a"].map(|name| path(name));
+        print(all.sorted().join(","));
+        fn show(p: path) -> str { "<{p}>" }
+        print(show(path("x")));
+        "#,
+        "src/lib/main.rs\ntrue\nsrc/lib/a.md\n[\"src\", \"lib\", \"main.rs\"]\n\
+         src\\lib\\main.rs\ntrue\n../lib\nb\n15\ntrue\na,b\n<x>",
+    );
+    fails(
+        "let name = \"\"; rm_all(path(\"a\") / name)?;",
+        "a path cannot be empty",
+    );
+    fails(
+        "let x = \"/b\"; print(path(\"a\") / x);",
+        "`/b` starts at the root, so nothing can be before it",
+    );
+}
+
+#[test]
+fn path_mistakes() {
+    refuses("print(path(\"\"));", &["a path cannot be empty"]);
+    refuses("print(path(\"~/x\"));", &["`~` is only a name here"]);
+    refuses(
+        "print(path(\"a\") / \"/b\");",
+        &["a path that starts at the root cannot be joined to another"],
+    );
+    refuses(
+        "let p: path = \"a\"; print(p);",
+        &["expected `path`, found `str`"],
+    );
+    refuses(
+        "print(path(\"a\") + \"b\");",
+        &["cannot combine `path` and `str`"],
+    );
+    refuses(
+        "print(path(\"a\").ends_with(\"b\"));",
+        &["`path` has no method `ends_with`"],
+    );
+    refuses(
+        "print(\"a\" / \"b\");",
+        &["`str` values cannot be combined like this"],
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn links() {
+    let dir = std::env::temp_dir().join(format!("rsh-links-{}", std::process::id()));
+    std::fs::create_dir(&dir).expect("directory");
+    let src = r#"
+        let dir = path("DIR").resolve()?;
+        write(dir / "real.txt", "12345")?;
+        let link = dir / "link";
+        symlink("real.txt", link)?;
+        symlink("gone", dir / "broken")?;
+        print(link.is_symlink() && link.is_file() && link.size()? == 5);
+        print(link.read_link()?);
+        print(link.resolve()? == dir / "real.txt");
+        print(link.absolute()? == link);
+        let broken = dir / "broken";
+        print(broken.is_symlink() && !broken.exists() && broken.resolve().is_err());
+        for entry in ls(dir)? { print(entry.path.relative_to(dir)?); }
+        print($(ls {dir / "real.txt"})? == (dir / "real.txt").to_str());
+        rm_all(dir)?;
+    "#;
+    prints(
+        &src.replace("DIR", dir.to_str().expect("text")),
+        "true\nreal.txt\ntrue\ntrue\ntrue\nbroken\nlink\nreal.txt\ntrue",
+    );
+}

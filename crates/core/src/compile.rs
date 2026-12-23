@@ -491,6 +491,7 @@ impl<'s> Compiler<'s> {
             "float" => Type::Float,
             "bool" => Type::Bool,
             "str" => Type::Str,
+            "path" => Type::Path,
             "Error" => Type::Error,
             _ => self.named.get(name).cloned().unwrap_or_else(|| {
                 let diag = Diag::new(ty.span, format!("unknown type `{name}`"));
@@ -499,6 +500,7 @@ impl<'s> Compiler<'s> {
                     "i32" | "i64" | "u32" | "u64" | "usize" => diag.help("use `int`"),
                     "f32" | "f64" => diag.help("use `float`"),
                     "Vec" => diag.help("use `List`"),
+                    "Path" | "PathBuf" => diag.help("use `path`"),
                     _ => diag,
                 });
                 Type::Unknown
@@ -520,6 +522,7 @@ impl<'s> Compiler<'s> {
             Type::Int => "int".to_owned(),
             Type::Float => "float".to_owned(),
             Type::Str => "str".to_owned(),
+            Type::Path => "path".to_owned(),
             Type::Error => "Error".to_owned(),
             Type::List(t) => format!("List<{}>", self.show(&t)),
             Type::Option(t) => format!("Option<{}>", self.show(&t)),
@@ -536,7 +539,9 @@ impl<'s> Compiler<'s> {
     }
 
     fn expect(&mut self, span: Span, want: &Type, got: &Type) {
-        if self.types.unify(want, got) {
+        // A path is text already. Text has to be made a path, which checks it.
+        let as_text = self.types.resolve(want) == Type::Str;
+        if as_text && self.types.resolve(got) == Type::Path || self.types.unify(want, got) {
             return;
         }
         let diag = Diag::new(
@@ -555,6 +560,7 @@ impl<'s> Compiler<'s> {
             (Type::Str, Type::Int | Type::Float | Type::Bool) => {
                 diag.help("turn it into text with `\"{value}\"`")
             }
+            (Type::Path, Type::Str) => diag.help("make it a path with `path(...)`"),
             (Type::Float, Type::Int) => diag.help("convert it with `.to_float()`"),
             (Type::Int, Type::Float) => diag.help("convert it with `.to_int()`"),
             _ => diag,
@@ -1279,6 +1285,10 @@ impl<'s> Compiler<'s> {
             return if compares { Type::Bool } else { Type::Int };
         }
 
+        if op == BinOp::Div && self.types.resolve(&left_ty) == Type::Path {
+            return self.join_path(a, right, dst, span);
+        }
+
         let (b, right_ty) = self.operand(right);
         let (l, r) = (self.types.resolve(&left_ty), self.types.resolve(&right_ty));
         if !self.types.unify(&l, &r) {
@@ -1288,6 +1298,13 @@ impl<'s> Compiler<'s> {
             self.diags.push(match (&l, &r) {
                 (Type::Option(_) | Type::Result(_), _) | (_, Type::Option(_) | Type::Result(_)) => {
                     diag.help("use the value inside with `?`, `match` or `unwrap_or`")
+                }
+                (Type::Path, Type::Str) | (Type::Str, Type::Path) if compares => {
+                    diag.help("make the text a path with `path(...)`")
+                }
+                (Type::Path, _) if op == BinOp::Add => diag.help("join paths with `/`"),
+                (Type::Str, Type::Path) if op == BinOp::Div => {
+                    diag.help("start with a path: `path(...) / ...`")
                 }
                 (Type::Str, _) | (_, Type::Str) if !compares => {
                     diag.help("build text with `\"{a}{b}\"`")
@@ -1333,6 +1350,13 @@ impl<'s> Compiler<'s> {
                 self.unclear(left.span);
                 None
             }
+            (BinOp::Div, Type::Str) => {
+                self.diags.push(
+                    Diag::new(span, "`str` values cannot be combined like this")
+                        .help("to join paths, start with one: `path(...) / ...`"),
+                );
+                None
+            }
             _ => {
                 let name = self.show(&ty);
                 let verb = if compares {
@@ -1348,6 +1372,48 @@ impl<'s> Compiler<'s> {
             self.emit(code, span);
         }
         if compares { Type::Bool } else { ty }
+    }
+
+    /// `left / right` for paths.
+    fn join_path(&mut self, left: Reg, right: &Expr<'s>, dst: Reg, span: Span) -> Type {
+        let base = self.alloc(span);
+        self.emit(
+            Op::Copy {
+                dst: base,
+                src: left,
+            },
+            span,
+        );
+        let more = self.alloc(right.span);
+        let ty = self.expr(right, None, more);
+        self.expect(right.span, &Type::Str, &ty);
+        self.check_path(right, true);
+        let id = Builtin::PathJoin;
+        self.emit(Op::Builtin { dst, base, id }, span);
+        Type::Path
+    }
+
+    /// Finds mistakes in a path that is written out.
+    fn check_path(&mut self, expr: &Expr<'s>, joined: bool) {
+        let ExprKind::Str(parts) = &expr.kind else {
+            return;
+        };
+        let text = match parts.first() {
+            None => "",
+            Some(StrPart::Text(text)) => text,
+            Some(StrPart::Expr(_)) => return,
+        };
+        let diag = |message| Diag::new(expr.span, message);
+        self.diags.push(if text.is_empty() {
+            diag("a path cannot be empty").help("the current directory is `path(\".\")`")
+        } else if joined && text.starts_with('/') {
+            diag("a path that starts at the root cannot be joined to another")
+                .help("remove the `/` at the start")
+        } else if text == "~" || text.starts_with("~/") {
+            diag("`~` is only a name here").help("write `home() / \"...\"`")
+        } else {
+            return;
+        });
     }
 
     fn unclear(&mut self, span: Span) {
@@ -1556,6 +1622,9 @@ impl<'s> Compiler<'s> {
             return self.unknown_name(callee.span, name, true);
         };
         let base = self.args(span, name, &builtin.params, args);
+        if let (Builtin::Path, [arg]) = (builtin.id, args) {
+            self.check_path(arg, false);
+        }
         if matches!(builtin.id, Builtin::Print | Builtin::PrintErr)
             && let ([param], [arg]) = (builtin.params.as_slice(), args)
         {
@@ -1652,6 +1721,11 @@ impl<'s> Compiler<'s> {
                             diag.help("use the value inside with `?` or `match`")
                         }
                         (_, "sort") => diag.help("use `sorted()`, which returns a new list"),
+                        (Type::Path, text)
+                            if signatures::method_names(&Type::Str).contains(&text) =>
+                        {
+                            diag.help("a path is not plain text: use `.to_str()` first")
+                        }
                         (_, "to_string" | "to_str") => diag.help("use `\"{value}\"`"),
                         (_, "iter" | "into_iter" | "collect" | "clone") => {
                             diag.help("rsh does not need it: remove it")
@@ -1675,7 +1749,13 @@ impl<'s> Compiler<'s> {
                 let key = self.types.resolve(&key);
                 if !matches!(
                     key,
-                    Type::Int | Type::Float | Type::Str | Type::Bool | Type::Unknown | Type::Var(_)
+                    Type::Int
+                        | Type::Float
+                        | Type::Str
+                        | Type::Path
+                        | Type::Bool
+                        | Type::Unknown
+                        | Type::Var(_)
                 ) {
                     let key = self.show(&key);
                     self.diags.push(
@@ -2369,7 +2449,12 @@ impl<'s> Compiler<'s> {
                     let reg = self.alloc(expr.span);
                     let ty = self.expr(expr, None, reg);
                     match self.types.resolve(&ty) {
-                        Type::Str | Type::Int | Type::Float | Type::Bool | Type::Unknown => {}
+                        Type::Str
+                        | Type::Path
+                        | Type::Int
+                        | Type::Float
+                        | Type::Bool
+                        | Type::Unknown => {}
                         Type::Var(_) => self.unclear(expr.span),
                         Type::List(_) => self.diags.push(
                             Diag::new(expr.span, "a list is not one argument")
@@ -2392,7 +2477,12 @@ impl<'s> Compiler<'s> {
                 WordPart::Splice(expr) => {
                     let reg = self.alloc(expr.span);
                     let ty = self.expr(expr, None, reg);
-                    self.expect(expr.span, &Type::list(Type::Str), &ty);
+                    let ty = self.types.resolve(&ty);
+                    let paths =
+                        matches!(&ty, Type::List(item) if self.types.resolve(item) == Type::Path);
+                    if !paths {
+                        self.expect(expr.span, &Type::list(Type::Str), &ty);
+                    }
                     PlanPart::Splice(reg - base)
                 }
             });
