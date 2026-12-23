@@ -18,6 +18,7 @@ pub struct Name<'s> {
 
 #[derive(Debug)]
 pub struct Function<'s> {
+    pub span: Span,
     pub name: Name<'s>,
     pub params: Vec<Param<'s>>,
     pub ret: Option<TypeExpr<'s>>,
@@ -34,12 +35,14 @@ pub struct Param<'s> {
 
 #[derive(Debug)]
 pub struct Struct<'s> {
+    pub span: Span,
     pub name: Name<'s>,
     pub fields: Vec<(Name<'s>, TypeExpr<'s>)>,
 }
 
 #[derive(Debug)]
 pub struct Enum<'s> {
+    pub span: Span,
     pub name: Name<'s>,
     pub variants: Vec<(Name<'s>, Vec<TypeExpr<'s>>)>,
 }
@@ -208,6 +211,8 @@ pub enum Redirect {
 #[derive(Debug)]
 pub struct Word<'s> {
     pub span: Span,
+    /// Stands for the files it matches. Only at the prompt.
+    pub glob: bool,
     pub parts: Vec<WordPart<'s>>,
 }
 

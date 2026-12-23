@@ -1,0 +1,184 @@
+//! Lines typed one after another at the prompt.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
+
+use rsh_core::{Failed, Host, Outcome, Session, Step};
+
+#[derive(Clone, Default)]
+struct Output(Rc<RefCell<Vec<u8>>>);
+
+impl Write for Output {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Records commands instead of running them.
+#[derive(Default)]
+struct Recorder(Vec<Vec<String>>);
+
+impl Host for Recorder {
+    fn run(&mut self, steps: &[Step], _: &BTreeMap<String, String>) -> Result<(), Failed> {
+        for step in steps {
+            let mut words = vec![step.program.clone()];
+            words.extend(step.args.iter().cloned());
+            self.0.push(words);
+        }
+        Ok(())
+    }
+}
+
+/// Runs lines and returns what each one printed, or its first error.
+fn lines(session: &mut Session, lines: &[&str]) -> Vec<String> {
+    let interrupt = AtomicBool::new(false);
+    let run = |line: &&str| {
+        let out = Output::default();
+        let mut host = Recorder::default();
+        match session.code(line, Box::new(out.clone()), &mut host, &interrupt) {
+            Ok(Outcome::Failed(diag, _)) => format!("failed: {}", diag.message),
+            Ok(_) => String::from_utf8_lossy(&out.0.take()).trim_end().to_owned(),
+            Err(rejected) if rejected.incomplete => "incomplete".to_owned(),
+            Err(rejected) => rejected.diags[0].message.clone(),
+        }
+    };
+    lines.iter().map(run).collect()
+}
+
+#[track_caller]
+fn check(cases: &[(&str, &str)]) {
+    let (input, expected): (Vec<&str>, Vec<&str>) = cases.iter().copied().unzip();
+    assert_eq!(lines(&mut Session::default(), &input), expected);
+}
+
+#[test]
+fn keeps_variables() {
+    check(&[
+        ("let mut l = [1]; let k = 2;", ""),
+        ("l.push(k); l", "[1, 2]"),
+        ("l.map(|x| x * k)", "[2, 4]"),
+        ("l[5]", "failed: no item 5 in a list of 2"),
+        ("let l = \"now text\";", ""),
+        ("l", "now text"),
+        ("k = 3;", "`k` cannot be changed"),
+        ("let mut e = [];", "the type of `e` is not known"),
+        ("let mut e: List<str> = [];", ""),
+        ("e.push(\"a\"); e", "[\"a\"]"),
+        ("e.push(1);", "expected `str`, found `int`"),
+    ]);
+}
+
+#[test]
+fn keeps_functions_and_types() {
+    check(&[
+        ("enum E { A, B(int) }", ""),
+        ("let e = E::B(4);", ""),
+        ("struct P { x: int }", ""),
+        ("let p = P { x: 1 };", ""),
+        ("fn f(p: P) -> int { p.x + 1 }", ""),
+        ("f(p)", "2"),
+        ("fn f(p: P) -> int { p.x + 10 }", ""),
+        ("f(p)", "11"),
+        ("match e { E::A => 0, E::B(n) => n }", "4"),
+        ("p", "P { x: 1 }"),
+        ("struct P { y: int }", "type `P` is already defined"),
+        ("let g = |x: int| x;", "`g` holds a function"),
+    ]);
+}
+
+#[test]
+fn failures_keep_the_old_state() {
+    check(&[
+        ("let mut l = [[1]];", ""),
+        (
+            "l[0].push(2); let new = 1; l[9][0] = 1;",
+            "failed: no item 9 in a list of 1",
+        ),
+        ("l", "[[1]]"),
+        ("new", "unknown variable `new`"),
+        (
+            "read(\"/nope\")",
+            "failed: cannot read `/nope`: no such file or directory",
+        ),
+        ("let x = \"5\".parse_int();", ""),
+        ("x", "5"),
+        ("Some(3)", "3"),
+    ]);
+}
+
+#[test]
+fn notices_unfinished_lines() {
+    for line in ["if true {", "let x = 1 +", "print(\"a", "f(1,", "$(ls"] {
+        assert_eq!(
+            lines(&mut Session::default(), &[line]),
+            ["incomplete"],
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn stops_when_interrupted() {
+    let mut session = Session::default();
+    for line in ["loop {}", "for i in 0..9 {}", "fn f() { f(); } f();"] {
+        let mut host = Recorder::default();
+        let interrupt = AtomicBool::new(true);
+        let result = session.code(line, Box::new(io::sink()), &mut host, &interrupt);
+        assert!(matches!(result, Ok(Outcome::Exit(130))), "{line}");
+    }
+}
+
+#[test]
+fn runs_command_lines() {
+    let mut session = Session::default();
+    lines(&mut session, &["let name = \"a b\"; let n = 2;"]);
+    let mut run = |line: &str| {
+        let mut host = Recorder::default();
+        let interrupt = AtomicBool::new(false);
+        let mut start = Some(0);
+        while let Some(at) = start {
+            let out = Box::new(io::sink());
+            match session.command(line, at, out, &mut host, &interrupt) {
+                Ok((Outcome::Failed(diag, _), _)) => return Err(diag.message),
+                Ok((_, next)) => start = next.map(|(_, at)| at),
+                Err(rejected) => return Err(rejected.diags[0].message.clone()),
+            }
+        }
+        Ok(host.0)
+    };
+    let words = |list: &[&[&str]]| -> Result<Vec<Vec<String>>, String> {
+        let owned = |words: &&[&str]| words.iter().map(|w| (*w).to_owned()).collect();
+        Ok(list.iter().map(owned).collect())
+    };
+    assert_eq!(
+        run("echo {name} x{n + 1} 'q z'"),
+        words(&[&["echo", "a b", "x3", "q z"]])
+    );
+    assert_eq!(
+        run("a && b;c | d"),
+        words(&[&["a"], &["b"], &["c"], &["d"]])
+    );
+    assert_eq!(
+        run(r"dir C:\new\x a\ b"),
+        words(&[&["dir", r"C:\new\x", "a b"]])
+    );
+    assert_eq!(
+        run("echo f(x) https://a/?b=1"),
+        words(&[&["echo", "f(x)", "https://a/?b=1"]])
+    );
+    assert_eq!(run("ls src/patt*.rs"), words(&[&["ls", "src/patterns.rs"]]));
+    assert_eq!(run("ls *.nope"), Err("no files match `*.nope`".to_owned()));
+    assert_eq!(
+        run("a &"),
+        Err("`&` does not work inside `$(...)`".to_owned())
+    );
+    assert_eq!(run("a )"), Err("unmatched `)`".to_owned()));
+}

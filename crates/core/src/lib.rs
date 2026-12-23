@@ -14,6 +14,7 @@ mod glob;
 mod lexer;
 mod parser;
 mod patterns;
+mod session;
 mod signatures;
 mod types;
 mod value;
@@ -21,8 +22,12 @@ mod vm;
 
 use std::io::Write;
 
+pub use ast::Redirect;
 pub use bytecode::Program;
+pub use commands::{Failed, Host, Step, find_program, open, reason, run as run_steps};
 pub use diag::{Diag, Span};
+pub use parser::Link;
+pub use session::{Rejected, Session};
 
 use value::Value;
 use vm::{Halt, Vm};
@@ -70,6 +75,10 @@ pub fn missing_programs(program: &Program) -> Vec<Diag> {
 
 /// Runs a checked script. `live` shows each line of output at once.
 pub fn run(program: &Program, args: Vec<String>, out: Box<dyn Write + '_>, live: bool) -> Outcome {
+    outcome(Vm::new(program, args, out, live).run())
+}
+
+fn outcome(result: Result<Value, Halt>) -> Outcome {
     let failed = |message: String, pos: u32, code| {
         let span = Span {
             start: pos,
@@ -77,7 +86,7 @@ pub fn run(program: &Program, args: Vec<String>, out: Box<dyn Write + '_>, live:
         };
         Outcome::Failed(Diag::new(span, message), code)
     };
-    match Vm::new(program, args, out, live).run() {
+    match result {
         Ok(Value::Err(e)) => failed(e.message.clone(), e.pos, e.code),
         Ok(_) => Outcome::Done,
         Err(Halt::Exit(code)) => Outcome::Exit(code),

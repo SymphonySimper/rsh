@@ -32,6 +32,8 @@ pub struct Diag {
     pub span: Span,
     pub message: String,
     pub help: Option<String>,
+    /// More input could fix this, such as a missing `}`.
+    pub incomplete: bool,
 }
 
 impl Diag {
@@ -40,7 +42,13 @@ impl Diag {
             span,
             message: message.into(),
             help: None,
+            incomplete: false,
         }
+    }
+
+    pub fn incomplete(mut self) -> Self {
+        self.incomplete = true;
+        self
     }
 
     pub fn help(mut self, help: impl Into<String>) -> Self {

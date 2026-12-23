@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::bytecode::{Builtin, Op, Program};
-use crate::commands;
+use crate::commands::{self, Host};
 use crate::value::{Closure, Data, Failure, Value};
 
 /// Calls inside calls before giving up. Each one costs a few registers.
@@ -44,7 +45,13 @@ pub struct Vm<'p> {
     live: bool,
     /// Where in the script the current instruction is.
     pub pos: u32,
+    /// Set from outside to stop the script, as by Ctrl+C.
+    pub interrupt: &'p AtomicBool,
+    pub host: Option<&'p mut dyn Host>,
 }
+
+/// For scripts that nothing interrupts.
+static NEVER: AtomicBool = AtomicBool::new(false);
 
 type Run<T> = Result<T, Halt>;
 
@@ -76,7 +83,14 @@ impl<'p> Vm<'p> {
             out,
             live,
             pos: 0,
+            interrupt: &NEVER,
+            host: None,
         }
+    }
+
+    /// Puts values in the first registers.
+    pub fn load(&mut self, values: Vec<Value>) {
+        self.regs = values;
     }
 
     /// Runs the script's body and returns its result.
@@ -205,8 +219,16 @@ impl<'p> Vm<'p> {
                 reg!($dst) = Value::Float(v);
             }};
         }
+        macro_rules! check_interrupt {
+            () => {
+                if self.interrupt.load(Ordering::Relaxed) {
+                    return Err(Halt::Exit(130));
+                }
+            };
+        }
         macro_rules! enter {
             ($dst:expr, $base:expr, $func:expr) => {{
+                check_interrupt!();
                 if self.calls.len() - floor >= MAX_CALLS {
                     fail!("too many calls inside each other: does this function ever stop?");
                 }
@@ -298,7 +320,12 @@ impl<'p> Vm<'p> {
                 Op::EqImm { dst, a, imm } => reg!(dst) = Value::Bool(int!(a) == imm.into()),
                 Op::NeImm { dst, a, imm } => reg!(dst) = Value::Bool(int!(a) != imm.into()),
 
-                Op::Jump { to } => pc = to as usize,
+                Op::Jump { to } => {
+                    if (to as usize) < pc {
+                        check_interrupt!();
+                    }
+                    pc = to as usize;
+                }
                 Op::JumpIf { cond, to } => {
                     if *typed!(&reg!(cond), Bool) {
                         pc = to as usize;
@@ -370,6 +397,7 @@ impl<'p> Vm<'p> {
                 }
 
                 Op::ForInt { base: at, to } => {
+                    check_interrupt!();
                     let next = int!(at);
                     if next < int!(at + 1) {
                         reg!(at) = Value::Int(next + 1);
@@ -378,6 +406,7 @@ impl<'p> Vm<'p> {
                     }
                 }
                 Op::ForList { base: at, to } => {
+                    check_interrupt!();
                     let next = int!(at + 1);
                     let item = typed!(&reg!(at), List).get(next as usize).cloned();
                     if let Some(item) = item {
@@ -526,10 +555,15 @@ impl<'p> Vm<'p> {
                     let plan = &program.commands[index as usize];
                     let from = base + at as usize;
                     let args = &self.regs[from..from + plan.args as usize];
-                    let value = match commands::run(plan, args, &self.env) {
-                        Ok(text) if plan.capture => Value::str(text),
-                        // Nothing captured, but the script may still ask for it.
-                        Ok(_) => Value::str(""),
+                    let result =
+                        commands::resolve(plan, args).and_then(|steps| match &mut self.host {
+                            Some(host) if !plan.capture => {
+                                host.run(&steps, &self.env).map(|()| String::new())
+                            }
+                            _ => commands::run(&steps, plan.capture, &self.env),
+                        });
+                    let value = match result {
+                        Ok(text) => Value::str(text),
                         Err((message, code)) => self.failure(message, code),
                     };
                     reg!(dst) = value;
@@ -539,6 +573,10 @@ impl<'p> Vm<'p> {
                 Op::TrySome { src } if !matches!(reg!(src), Value::None) => {}
                 Op::Return { src } | Op::TryOk { src } | Op::TrySome { src } => {
                     let value = std::mem::take(&mut reg!(src));
+                    if base == 0 && self.host.is_some() {
+                        // At the prompt, the registers hold its variables.
+                        return Ok(value);
+                    }
                     // Let go of what the call held, so later changes to shared
                     // lists and text do not have to copy them.
                     for slot in &mut self.regs[base..base + func.regs as usize] {

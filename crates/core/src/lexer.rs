@@ -70,7 +70,7 @@ impl<'s> Lexer<'s> {
             } else if rest.starts_with("/*") {
                 let Some(len) = rest.find("*/") else {
                     let span = Span::new(self.pos, self.pos + 2);
-                    return Err(Diag::new(span, "this comment is never closed"));
+                    return Err(Diag::new(span, "this comment is never closed").incomplete());
                 };
                 self.pos += len + 2;
             } else {

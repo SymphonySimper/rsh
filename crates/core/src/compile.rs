@@ -23,6 +23,20 @@ pub fn compile(script: &Script) -> Result<Program, Vec<Diag>> {
     compiler.finish()
 }
 
+/// Checks a line typed at the prompt. It can use and change `variables`, which
+/// must be in the first registers, and shows its last value.
+pub fn compile_line<'s>(
+    script: &Script<'s>,
+    variables: &'s [Variable],
+) -> Result<Program, Vec<Diag>> {
+    let mut compiler = Compiler {
+        given: Some(variables),
+        ..Compiler::default()
+    };
+    compiler.script(script);
+    compiler.finish()
+}
+
 #[derive(Clone)]
 struct Signature {
     index: u16,
@@ -121,6 +135,10 @@ struct Compiler<'s> {
     shapes: Vec<Shape>,
     commands: Vec<CommandPlan>,
     needs: Vec<(String, Span)>,
+
+    /// The variables of earlier lines, at the prompt.
+    given: Option<&'s [Variable]>,
+    variables: Vec<Variable>,
 }
 
 impl<'s> Compiler<'s> {
@@ -132,18 +150,46 @@ impl<'s> Compiler<'s> {
         self.named.insert("Entry", signatures::ENTRY);
 
         // Names first, so that types can refer to each other in any order.
-        for def in &script.structs {
-            let index = self.structs.len() as u16;
-            self.name_type(def.name, Type::Struct(index));
-            self.add_struct(def.name.text, Vec::new());
-        }
-        for def in &script.enums {
-            let index = self.enums.len() as u16;
-            self.name_type(def.name, Type::Enum(index));
-            self.enums.push(EnumInfo {
-                name: def.name.text,
-                variants: Vec::new(),
-            });
+        // Shapes are numbered by position, so that adding a type at the prompt
+        // does not renumber the shapes that values already use.
+        let structs = script.structs.iter().map(|def| (def.span.start, Ok(def)));
+        let enums = script.enums.iter().map(|def| (def.span.start, Err(def)));
+        let mut defs: Vec<_> = structs.chain(enums).collect();
+        defs.sort_by_key(|(start, _)| *start);
+        for (_, def) in defs {
+            match def {
+                Ok(def) => {
+                    let index = self.structs.len() as u16;
+                    self.name_type(def.name, Type::Struct(index));
+                    self.add_struct(def.name.text, Vec::new());
+                }
+                Err(def) => {
+                    let index = self.enums.len() as u16;
+                    self.name_type(def.name, Type::Enum(index));
+                    let mut variants: Vec<VariantInfo> = Vec::new();
+                    for (name, payload) in &def.variants {
+                        if variants.iter().any(|v| v.name == name.text) {
+                            let message = format!("variant `{}` is already defined", name.text);
+                            self.error(name.span, message);
+                        }
+                        let shape = self.shapes.len() as u16;
+                        self.shapes.push(Shape {
+                            name: name.text.to_owned(),
+                            fields: Vec::new(),
+                            len: payload.len() as u16,
+                        });
+                        variants.push(VariantInfo {
+                            name: name.text,
+                            payload: Vec::new(),
+                            shape,
+                        });
+                    }
+                    self.enums.push(EnumInfo {
+                        name: def.name.text,
+                        variants,
+                    });
+                }
+            }
         }
         for (i, def) in script.structs.iter().enumerate() {
             let mut fields: Vec<(&str, Type)> = Vec::new();
@@ -163,25 +209,9 @@ impl<'s> Compiler<'s> {
             info.fields = fields;
         }
         for (i, def) in script.enums.iter().enumerate() {
-            for (name, payload) in &def.variants {
-                if self.enums[i].variants.iter().any(|v| v.name == name.text) {
-                    self.error(
-                        name.span,
-                        format!("variant `{}` is already defined", name.text),
-                    );
-                }
-                let payload: Vec<Type> = payload.iter().map(|ty| self.type_expr(ty)).collect();
-                let shape = self.shapes.len() as u16;
-                self.shapes.push(Shape {
-                    name: name.text.to_owned(),
-                    fields: Vec::new(),
-                    len: payload.len() as u16,
-                });
-                self.enums[i].variants.push(VariantInfo {
-                    name: name.text,
-                    payload,
-                    shape,
-                });
+            for (at, (_, payload)) in def.variants.iter().enumerate() {
+                let payload = payload.iter().map(|ty| self.type_expr(ty)).collect();
+                self.enums[i].variants[at].payload = payload;
             }
         }
 
@@ -221,8 +251,19 @@ impl<'s> Compiler<'s> {
         let body = &script.body;
         let ret = Type::result(Type::Unit);
         self.frames.push(Frame::new(ret));
+        for variable in self.given.unwrap_or_default() {
+            let reg = self.alloc(body.span);
+            self.frame().locals.push(Local {
+                name: &variable.name,
+                reg,
+                ty: variable.ty.clone(),
+                mutable: variable.mutable,
+            });
+        }
         let dst = self.alloc(body.span);
-        if let Some(main) = script.functions.iter().find(|f| f.name.text == "main") {
+        if self.given.is_some() {
+            self.prompt_line(body, dst);
+        } else if let Some(main) = script.functions.iter().find(|f| f.name.text == "main") {
             let signature = self.functions["main"].clone();
             if let Some(Stmt::Expr {
                 expr: Expr { span, .. },
@@ -273,6 +314,79 @@ impl<'s> Compiler<'s> {
         self.funcs[0] = self.end_function();
     }
 
+    /// Like the body of a script, but shows its value and keeps its variables.
+    fn prompt_line(&mut self, body: &Block<'s>, dst: Reg) {
+        for stmt in &body.stmts {
+            self.stmt(stmt);
+        }
+        if let Some(tail) = &body.tail {
+            let ty = self.expr(tail, Some(&Type::result(Type::Unit)), dst);
+            let ty = match self.types.resolve(&ty) {
+                Type::Result(_) => {
+                    let ty = self.try_op(&ty, dst, tail.span);
+                    self.types.resolve(&ty)
+                }
+                ty => ty,
+            };
+            if !matches!(ty, Type::Unit | Type::Never | Type::Unknown | Type::Fn(_)) {
+                let op = Op::Builtin {
+                    dst,
+                    base: dst,
+                    id: Builtin::Print,
+                };
+                self.emit(op, tail.span);
+            }
+        }
+        self.emit(Op::Unit { dst }, body.span);
+        let locals = std::mem::take(&mut self.frame().locals);
+        let given = self.given.unwrap_or_default().len();
+        for (i, local) in locals.iter().enumerate() {
+            if locals[i + 1..].iter().any(|later| later.name == local.name) {
+                continue;
+            }
+            let end = body.span.end;
+            let span = Span {
+                start: end.saturating_sub(1),
+                end,
+            };
+            let ty = match self.settle(&local.ty) {
+                Some(ty) => ty,
+                None => {
+                    self.diags.push(
+                        Diag::new(span, format!("the type of `{}` is not known", local.name)).help(
+                            format!("add it, as in `let {}: List<int> = [];`", local.name),
+                        ),
+                    );
+                    continue;
+                }
+            };
+            if i >= given && self.contains_fn(&ty, 0) {
+                self.diags.push(
+                    Diag::new(span, format!("`{}` holds a function", local.name))
+                        .help("variables with functions do not last at the prompt: use `fn`"),
+                );
+            }
+            self.variables.push(Variable {
+                name: local.name.to_owned(),
+                ty,
+                mutable: local.mutable,
+                reg: local.reg,
+            });
+        }
+    }
+
+    /// Replaces every inferred part of a type with what it turned out to be.
+    /// `None` if nothing decided some part, as in `[]`.
+    fn settle(&self, ty: &Type) -> Option<Type> {
+        Some(match self.types.resolve(ty) {
+            Type::List(t) => Type::list(self.settle(&t)?),
+            Type::Option(t) => Type::option(self.settle(&t)?),
+            Type::Result(t) => Type::result(self.settle(&t)?),
+            Type::Var(_) => return None,
+            ty => ty,
+        })
+    }
+
     fn finish(mut self) -> Result<Program, Vec<Diag>> {
         for (span, ty) in std::mem::take(&mut self.show_later) {
             self.check_shown(span, &ty);
@@ -306,6 +420,7 @@ impl<'s> Compiler<'s> {
             shapes: self.shapes,
             commands: self.commands,
             needs: self.needs,
+            variables: self.variables,
         })
     }
 
@@ -2244,7 +2359,7 @@ impl<'s> Compiler<'s> {
         })
     }
 
-    fn word(&mut self, word: &Word<'s>, base: Reg) -> Vec<PlanPart> {
+    fn word(&mut self, word: &Word<'s>, base: Reg) -> PlanWord {
         let mut parts = Vec::with_capacity(word.parts.len());
         for part in &word.parts {
             parts.push(match part {
@@ -2282,7 +2397,10 @@ impl<'s> Compiler<'s> {
                 }
             });
         }
-        parts
+        PlanWord {
+            parts,
+            glob: word.glob,
+        }
     }
 }
 

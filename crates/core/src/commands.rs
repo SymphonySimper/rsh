@@ -7,25 +7,48 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 
 use crate::ast::Redirect;
-use crate::bytecode::{CommandPlan, PlanPart, StagePlan};
+use crate::bytecode::{CommandPlan, PlanPart, PlanWord, StagePlan};
+use crate::glob;
 use crate::value::Value;
 
 /// A message and an exit status.
-type Failed = (String, i32);
+pub type Failed = (String, i32);
+
+/// One program of a command, ready to start.
+#[derive(Clone, Debug)]
+pub struct Step {
+    pub program: String,
+    pub args: Vec<String>,
+    pub redirects: Vec<(Redirect, String)>,
+}
+
+/// Runs commands whose output the script does not use, in place of the usual
+/// way. The interactive shell needs this for its own commands and for Ctrl+Z.
+pub trait Host {
+    fn run(&mut self, steps: &[Step], env: &BTreeMap<String, String>) -> Result<(), Failed>;
+}
+
+/// Fills in the arguments of a command.
+pub fn resolve(plan: &CommandPlan, args: &[Value]) -> Result<Vec<Step>, Failed> {
+    plan.stages
+        .iter()
+        .map(|stage| prepare(stage, args))
+        .collect()
+}
 
 /// Runs programs joined by pipes. Fails if any of them does.
 pub fn run(
-    plan: &CommandPlan,
-    args: &[Value],
+    steps: &[Step],
+    capture: bool,
     env: &BTreeMap<String, String>,
 ) -> Result<String, Failed> {
-    let mut children: Vec<(String, Child)> = Vec::with_capacity(plan.stages.len());
-    let result = start(plan, args, env, &mut children);
+    let mut children: Vec<(String, Child)> = Vec::with_capacity(steps.len());
+    let result = start(steps, capture, env, &mut children);
 
     // Wait for whatever started, even if a later program did not.
     let mut failed = None;
     let last = children.len().saturating_sub(1);
-    let complete = children.len() == plan.stages.len();
+    let complete = children.len() == steps.len();
     for (i, (name, child)) in children.iter_mut().enumerate() {
         match child.wait() {
             Ok(status) => {
@@ -47,45 +70,32 @@ pub fn run(
 }
 
 fn start(
-    plan: &CommandPlan,
-    args: &[Value],
+    steps: &[Step],
+    capture: bool,
     env: &BTreeMap<String, String>,
     children: &mut Vec<(String, Child)>,
 ) -> Result<String, Failed> {
     let mut input = None;
-    let count = plan.stages.len();
-    for (i, stage) in plan.stages.iter().enumerate() {
-        let (name, mut command) = prepare(stage, args)?;
-        command.envs(env);
-        if let Some(output) = input.take() {
+    for (i, step) in steps.iter().enumerate() {
+        let mut command = step.command(env)?;
+        if let Some(output) = input.take()
+            && !step
+                .redirects
+                .iter()
+                .any(|(kind, _)| *kind == Redirect::Read)
+        {
             command.stdin(Stdio::from(output));
         }
-        if i + 1 < count || plan.capture {
+        let to_file = step
+            .redirects
+            .iter()
+            .any(|(kind, _)| *kind != Redirect::Read);
+        if (i + 1 < steps.len() || capture) && !to_file {
             command.stdout(Stdio::piped());
         }
-        for (kind, word) in &stage.redirects {
-            let path = build(word, args)?;
-            let opened = match kind {
-                Redirect::Read => File::open(&path),
-                Redirect::Write => File::create(&path),
-                Redirect::Append => OpenOptions::new().append(true).create(true).open(&path),
-            };
-            let file = opened.map_err(|e| (format!("cannot open `{path}`: {}", reason(&e)), 1))?;
-            if *kind == Redirect::Read {
-                command.stdin(file);
-            } else {
-                command.stdout(file);
-            }
-        }
-        let mut child = command.spawn().map_err(|e| {
-            if e.kind() == ErrorKind::NotFound {
-                (format!("program `{name}` not found"), 127)
-            } else {
-                (format!("cannot run `{name}`: {}", reason(&e)), 126)
-            }
-        })?;
+        let mut child = command.spawn().map_err(|e| step.cannot_start(&e))?;
         input = child.stdout.take();
-        children.push((name, child));
+        children.push((step.program.clone(), child));
     }
     let mut text = Vec::new();
     if let Some(mut output) = input {
@@ -96,32 +106,78 @@ fn start(
     String::from_utf8(text).map_err(|_| ("the output is not valid text".to_owned(), 1))
 }
 
-fn prepare(stage: &StagePlan, args: &[Value]) -> Result<(String, Command), Failed> {
+impl Step {
+    /// The command with its files opened, but no pipes yet.
+    pub fn command(&self, env: &BTreeMap<String, String>) -> Result<Command, Failed> {
+        let mut command = Command::new(&self.program);
+        command.args(&self.args).envs(env);
+        for (kind, path) in &self.redirects {
+            let file = open(*kind, path)?;
+            if *kind == Redirect::Read {
+                command.stdin(file);
+            } else {
+                command.stdout(file);
+            }
+        }
+        Ok(command)
+    }
+
+    pub fn cannot_start(&self, error: &std::io::Error) -> Failed {
+        let name = &self.program;
+        if error.kind() == ErrorKind::NotFound {
+            (format!("program `{name}` not found"), 127)
+        } else {
+            (format!("cannot run `{name}`: {}", reason(error)), 126)
+        }
+    }
+}
+
+/// Opens the file of a redirect.
+pub fn open(kind: Redirect, path: &str) -> Result<File, Failed> {
+    let opened = match kind {
+        Redirect::Read => File::open(path),
+        Redirect::Write => File::create(path),
+        Redirect::Append => OpenOptions::new().append(true).create(true).open(path),
+    };
+    opened.map_err(|e| (format!("cannot open `{path}`: {}", reason(&e)), 1))
+}
+
+fn prepare(stage: &StagePlan, args: &[Value]) -> Result<Step, Failed> {
     let mut words = Vec::with_capacity(stage.words.len());
     for word in &stage.words {
-        if let [PlanPart::Splice(arg)] = word.as_slice() {
+        if let [PlanPart::Splice(arg)] = word.parts.as_slice() {
             if let Value::List(items) = &args[*arg as usize] {
-                for item in items.iter() {
-                    words.push(text(item));
-                }
+                words.extend(items.iter().map(text));
             }
+        } else if word.glob {
+            let pattern = build(word, args)?;
+            let found = glob::find(&pattern)
+                .map_err(|e| (format!("cannot search `{pattern}`: {}", reason(&e)), 1))?;
+            if found.is_empty() {
+                return Err((format!("no files match `{pattern}`"), 1));
+            }
+            words.extend(found);
         } else {
             words.push(build(word, args)?);
         }
     }
     let mut words = words.into_iter();
-    let name = words
+    let program = words
         .next()
         .filter(|name| !name.is_empty())
         .ok_or_else(|| ("there is no program to run".to_owned(), 127))?;
-    let mut command = Command::new(&name);
-    command.args(words);
-    Ok((name, command))
+    let redirects = stage.redirects.iter();
+    let redirects = redirects.map(|(kind, word)| Ok((*kind, build(word, args)?)));
+    Ok(Step {
+        program,
+        args: words.collect(),
+        redirects: redirects.collect::<Result<_, Failed>>()?,
+    })
 }
 
-fn build(word: &[PlanPart], args: &[Value]) -> Result<String, Failed> {
+fn build(word: &PlanWord, args: &[Value]) -> Result<String, Failed> {
     let mut out = String::new();
-    for part in word {
+    for part in &word.parts {
         match part {
             PlanPart::Text(text) => out.push_str(text),
             PlanPart::Arg(arg) | PlanPart::Splice(arg) => out.push_str(&text(&args[*arg as usize])),

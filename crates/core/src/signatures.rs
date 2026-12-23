@@ -24,6 +24,59 @@ pub const FUNCTIONS: [&str; 22] = [
     "write", "append", "ls", "exists", "is_dir", "mkdir", "rm", "rm_all", "cp", "mv", "glob",
 ];
 
+/// The methods of a type, for completion.
+pub fn method_names(ty: &Type) -> &'static [&'static str] {
+    match ty {
+        Type::Str => &[
+            "contains",
+            "ends_with",
+            "find",
+            "is_empty",
+            "len",
+            "lines",
+            "parse_float",
+            "parse_int",
+            "push_str",
+            "repeat",
+            "replace",
+            "split",
+            "starts_with",
+            "strip_prefix",
+            "strip_suffix",
+            "to_lowercase",
+            "to_uppercase",
+            "trim",
+            "trim_end",
+            "trim_start",
+        ],
+        Type::List(_) => &[
+            "all",
+            "any",
+            "append",
+            "contains",
+            "filter",
+            "find",
+            "first",
+            "get",
+            "is_empty",
+            "join",
+            "last",
+            "len",
+            "map",
+            "pop",
+            "push",
+            "reversed",
+            "sorted",
+            "sorted_by",
+        ],
+        Type::Option(_) => &["is_none", "is_some", "map", "ok_or", "unwrap", "unwrap_or"],
+        Type::Result(_) => &["context", "is_err", "is_ok", "ok", "unwrap", "unwrap_or"],
+        Type::Int => &["abs", "gb", "kb", "max", "mb", "min", "to_float"],
+        Type::Float => &["abs", "floor", "round", "to_int"],
+        _ => &[],
+    }
+}
+
 pub fn function(name: &str, types: &mut Unifier) -> Option<Signature> {
     use Type::{Bool, Int, Never, Str, Unit};
     let done = || Type::result(Unit);
@@ -159,4 +212,32 @@ pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature>
         _ => return None,
     };
     Some(Signature { params, ret, id })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listed_names_exist() {
+        let mut types = Unifier::default();
+        for name in FUNCTIONS {
+            assert!(function(name, &mut types).is_some(), "{name}");
+        }
+        let kinds = [
+            Type::Str,
+            Type::list(Type::Str),
+            Type::option(Type::Str),
+            Type::result(Type::Str),
+            Type::Int,
+            Type::Float,
+        ];
+        for ty in kinds {
+            for name in method_names(&ty) {
+                // These change the value, so the compiler handles them itself.
+                let special = matches!(*name, "push" | "pop" | "append" | "push_str");
+                assert!(special || method(&ty, name, &mut types).is_some(), "{name}");
+            }
+        }
+    }
 }

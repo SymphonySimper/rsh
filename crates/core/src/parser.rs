@@ -18,14 +18,33 @@ const KEYWORDS: [&str; 22] = [
 pub fn parse(src: &str) -> PResult<Script<'_>> {
     let mut lexer = Lexer::new(src);
     let token = lexer.next()?;
-    let mut parser = Parser {
-        lexer,
-        token,
-        prev_end: 0,
-        depth: 0,
-        struct_ok: true,
+    Parser::new(lexer, token).script()
+}
+
+/// How a command at the prompt depends on the one before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Always,
+    /// After `&&`.
+    IfDone,
+    /// After `||`.
+    IfFailed,
+}
+
+/// Parses one command typed at the prompt, starting at `start`. Returns it
+/// with what joins it to the next command, and where that starts.
+pub fn parse_line(src: &str, start: usize) -> PResult<(Command<'_>, Option<(Link, usize)>)> {
+    let mut lexer = Lexer::new(src);
+    lexer.pos = start;
+    let here = Span::new(start, start);
+    let token = Token {
+        tok: Tok::Eof,
+        span: here,
     };
-    parser.script()
+    let mut parser = Parser::new(lexer, token);
+    parser.line = true;
+    let command = parser.command(here)?;
+    Ok((command, parser.link))
 }
 
 struct Parser<'s> {
@@ -35,9 +54,24 @@ struct Parser<'s> {
     depth: u32,
     /// Whether `Name {` starts a struct literal. Not in `if Name {`.
     struct_ok: bool,
+    /// Whether this is a command at the prompt instead of `$(...)`.
+    line: bool,
+    link: Option<(Link, usize)>,
 }
 
 impl<'s> Parser<'s> {
+    fn new(lexer: Lexer<'s>, token: Token) -> Self {
+        Self {
+            lexer,
+            token,
+            prev_end: 0,
+            depth: 0,
+            struct_ok: true,
+            line: false,
+            link: None,
+        }
+    }
+
     // Tokens
 
     fn text(&self) -> &'s str {
@@ -87,7 +121,12 @@ impl<'s> Parser<'s> {
         } else {
             self.token.span
         };
-        Diag::new(span, format!("expected {wanted}, found {found}"))
+        let diag = Diag::new(span, format!("expected {wanted}, found {found}"));
+        if self.token.tok == Tok::Eof {
+            diag.incomplete()
+        } else {
+            diag
+        }
     }
 
     fn since(&self, start: Span) -> Span {
@@ -187,6 +226,7 @@ impl<'s> Parser<'s> {
     }
 
     fn function(&mut self) -> PResult<Function<'s>> {
+        let start = self.token.span;
         self.advance()?;
         let name = self.name("a function name")?;
         self.expect("(")?;
@@ -205,15 +245,18 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
+        let body = self.block()?;
         Ok(Function {
+            span: self.since(start),
             name,
             params,
             ret,
-            body: self.block()?,
+            body,
         })
     }
 
     fn struct_def(&mut self) -> PResult<Struct<'s>> {
+        let start = self.token.span;
         self.advance()?;
         let name = self.name("a struct name")?;
         self.expect("{")?;
@@ -222,10 +265,15 @@ impl<'s> Parser<'s> {
             p.expect(":")?;
             Ok((field, p.type_expr()?))
         })?;
-        Ok(Struct { name, fields })
+        Ok(Struct {
+            span: self.since(start),
+            name,
+            fields,
+        })
     }
 
     fn enum_def(&mut self) -> PResult<Enum<'s>> {
+        let start = self.token.span;
         self.advance()?;
         let name = self.name("an enum name")?;
         self.expect("{")?;
@@ -238,7 +286,11 @@ impl<'s> Parser<'s> {
             };
             Ok((variant, payload))
         })?;
-        Ok(Enum { name, variants })
+        Ok(Enum {
+            span: self.since(start),
+            name,
+            variants,
+        })
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr<'s>> {
@@ -286,7 +338,7 @@ impl<'s> Parser<'s> {
                         return Err(p.unexpected("`;`"));
                     }
                     if p.token.tok == Tok::Eof {
-                        return Err(Diag::new(start, "this `{` is never closed"));
+                        return Err(Diag::new(start, "this `{` is never closed").incomplete());
                     }
                     if ["fn", "struct", "enum"].iter().any(|item| p.at(item)) {
                         return Err(Diag::new(
@@ -864,7 +916,7 @@ impl<'s> Parser<'s> {
         let mut text = String::new();
         loop {
             let Some(c) = self.lexer.peek() else {
-                return Err(Diag::new(open, "this string is never closed"));
+                return Err(Diag::new(open, "this string is never closed").incomplete());
             };
             self.lexer.pos += c.len_utf8();
             match c {
@@ -908,9 +960,41 @@ impl<'s> Parser<'s> {
             let rest = self.lexer.rest();
             let here = Span::new(start, start + 1);
             let Some(c) = rest.chars().next() else {
-                return Err(Diag::new(open, "this `$(` is never closed"));
+                if !self.line {
+                    return Err(Diag::new(open, "this `$(` is never closed").incomplete());
+                }
+                if stage.words.is_empty() {
+                    return Err(Diag::new(here, "expected a program here").incomplete());
+                }
+                stages.push(stage);
+                return Ok(Command { stages });
             };
+            if self.line {
+                let link = [
+                    ("&&", Link::IfDone),
+                    ("||", Link::IfFailed),
+                    (";", Link::Always),
+                ];
+                let link = link.into_iter().find(|(text, _)| rest.starts_with(text));
+                if let Some((text, link)) = link {
+                    if stage.words.is_empty() {
+                        let message = format!("expected a program before `{text}`");
+                        return Err(Diag::new(here, message));
+                    }
+                    stages.push(stage);
+                    let next = start + text.len();
+                    let more = !self.lexer.src[next..].trim().is_empty();
+                    if !more && link != Link::Always {
+                        return Err(Diag::new(here, "expected a program after this").incomplete());
+                    }
+                    self.link = more.then_some((link, next));
+                    return Ok(Command { stages });
+                }
+            }
             match c {
+                ')' if self.line => {
+                    return Err(Diag::new(here, "unmatched `)`").help("quote it: `')'`"));
+                }
                 ')' | '|' => {
                     self.lexer.pos += 1;
                     if stage.words.is_empty() {
@@ -958,10 +1042,26 @@ impl<'s> Parser<'s> {
         let mut text = String::new();
         // An empty `""` is still an argument.
         let mut quoted = false;
+        let mut star = None;
+        // At the prompt, `f(x)` in a word is just text.
+        let mut open = 0;
         while let Some(c) = self.lexer.peek() {
             let at = self.lexer.pos;
             let here = Span::new(at, at + c.len_utf8());
-            if c.is_whitespace() || matches!(c, ')' | '|' | '<' | '>') {
+            if c == '(' {
+                open += 1;
+            }
+            let ends = match c {
+                ')' if self.line && open > 0 => {
+                    open -= 1;
+                    false
+                }
+                ')' | '|' | '<' | '>' => true,
+                ';' => self.line,
+                '&' => self.line && self.lexer.rest().starts_with("&&"),
+                _ => c.is_whitespace(),
+            };
+            if ends {
                 break;
             }
             self.lexer.pos += c.len_utf8();
@@ -990,9 +1090,14 @@ impl<'s> Parser<'s> {
                     self.lexer.pos += len + 1;
                 }
                 '\\' => {
-                    let Some(next) = self.lexer.peek() else { break };
-                    self.lexer.pos += next.len_utf8();
-                    text.push(next);
+                    // Only before something special, so that `C:\\dir` works.
+                    match self.lexer.peek() {
+                        Some(next) if next.is_whitespace() || "\"'{}()|<>*$&;`~".contains(next) => {
+                            self.lexer.pos += next.len_utf8();
+                            text.push(next);
+                        }
+                        _ => text.push(c),
+                    }
                 }
                 '{' => {
                     if !text.is_empty() {
@@ -1012,6 +1117,10 @@ impl<'s> Parser<'s> {
                         .is_none_or(|c| c.is_whitespace() || matches!(c, '/' | '\\' | ')')) =>
                 {
                     parts.push(WordPart::Home);
+                }
+                '*' if self.line => {
+                    star = Some(here);
+                    text.push(c);
                 }
                 '*' => {
                     return Err(Diag::new(here, "`*` does not expand inside `$(...)`").help(
@@ -1046,6 +1155,22 @@ impl<'s> Parser<'s> {
         if parts.len() > 1 && parts.iter().any(|p| matches!(p, WordPart::Splice(_))) {
             return Err(Diag::new(span, "`{..list}` must be an argument on its own"));
         }
-        Ok(Word { span, parts })
+        if let Some(star) = star
+            && (quoted
+                || parts
+                    .iter()
+                    .any(|p| matches!(p, WordPart::Expr(_) | WordPart::Splice(_))))
+        {
+            return Err(Diag::new(
+                star,
+                "`*` cannot be mixed with quotes or `{...}` in one argument",
+            )
+            .help("use `{..glob(\"...\")?}`"));
+        }
+        Ok(Word {
+            span,
+            glob: star.is_some(),
+            parts,
+        })
     }
 }

@@ -6,6 +6,7 @@
 
 use crate::ast::Redirect;
 use crate::diag::Span;
+use crate::types::Type;
 use crate::value::Value;
 
 /// A register, counted from the start of the current call's window.
@@ -472,8 +473,15 @@ pub struct CommandPlan {
 
 #[derive(Debug)]
 pub struct StagePlan {
-    pub words: Vec<Vec<PlanPart>>,
-    pub redirects: Vec<(Redirect, Vec<PlanPart>)>,
+    pub words: Vec<PlanWord>,
+    pub redirects: Vec<(Redirect, PlanWord)>,
+}
+
+#[derive(Debug)]
+pub struct PlanWord {
+    pub parts: Vec<PlanPart>,
+    /// Stands for the files it matches.
+    pub glob: bool,
 }
 
 #[derive(Debug)]
@@ -495,4 +503,15 @@ pub struct Program {
     pub commands: Vec<CommandPlan>,
     /// Programs named in `$(...)`, to look for before running.
     pub needs: Vec<(String, Span)>,
+    /// Top-level variables, for a session to keep.
+    pub variables: Vec<Variable>,
+}
+
+/// A top-level variable and where it is when the script ends.
+#[derive(Clone, Debug)]
+pub struct Variable {
+    pub name: String,
+    pub ty: Type,
+    pub mutable: bool,
+    pub reg: Reg,
 }
