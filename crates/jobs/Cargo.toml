@@ -1,0 +1,12 @@
+[package]
+name = "rsh-jobs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+crossterm = "0.29"
+portable-pty = "0.9"
+vt100 = "0.18"
+
+[lints]
+workspace = true
