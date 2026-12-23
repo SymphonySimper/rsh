@@ -1,0 +1,467 @@
+//! What could come next on a line.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::time::SystemTime;
+
+use rsh_core::Session;
+
+use crate::dirs::matching;
+use crate::files;
+use crate::line::{self, Partial};
+use crate::man::{self, Flag};
+use crate::state::{self, State, page_name};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Item {
+    /// What to put in the line.
+    pub text: String,
+    /// What to show in the list.
+    pub label: String,
+    pub help: String,
+    /// More can follow directly, as after a directory.
+    pub open: bool,
+}
+
+impl Item {
+    fn new(text: &str, help: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            label: text.to_owned(),
+            help: help.to_owned(),
+            open: false,
+        }
+    }
+}
+
+/// Items to replace the text from `start` to the cursor with.
+#[derive(Debug, Default)]
+pub struct Completions {
+    pub start: usize,
+    pub items: Vec<Item>,
+}
+
+/// Remembers what is slow to find.
+#[derive(Default)]
+pub struct Completer {
+    /// The programs in each directory of `PATH`, and when it last changed.
+    programs: HashMap<PathBuf, (Option<SystemTime>, Vec<String>)>,
+    pages: HashMap<String, Vec<Flag>>,
+    commands: HashMap<String, Vec<Flag>>,
+}
+
+/// Programs that run the one named after them.
+const WRAPPERS: [&str; 7] = ["sudo", "doas", "env", "time", "nohup", "nice", "exec"];
+const KEYWORDS: [&str; 16] = [
+    "let", "mut", "fn", "struct", "enum", "if", "else", "match", "for", "in", "while", "loop",
+    "break", "continue", "return", "true",
+];
+
+impl Completer {
+    /// Forgets options, which `learn` may have changed.
+    pub fn forget(&mut self) {
+        self.pages.clear();
+        self.commands.clear();
+    }
+
+    /// `line` ends at the cursor.
+    pub fn complete(&mut self, line: &str, session: &Session, state: &State) -> Completions {
+        if line::is_code(line, |name| session.is_variable(name)) {
+            // A command inside code.
+            let command = line.rfind("$(").filter(|at| !line[*at..].contains(')'));
+            return match command {
+                Some(at) => {
+                    let from = at + 2;
+                    shift(self.command(&line[from..], session, state), from)
+                }
+                None => code(line, session),
+            };
+        }
+        self.command(line, session, state)
+    }
+
+    fn command(&mut self, line: &str, session: &Session, state: &State) -> Completions {
+        let mut now = line::partial(line);
+        if let Some(at) = now.code {
+            return shift(code(&line[at..], session), at);
+        }
+        while now
+            .words
+            .first()
+            .is_some_and(|word| WRAPPERS.contains(&word.as_str()))
+        {
+            now.words.remove(0);
+        }
+        let items = if now.redirect {
+            paths(&now.word, false)
+        } else {
+            self.argument(&now, session, state)
+        };
+        // `--file=pa`: complete what comes after the `=`.
+        let value = now
+            .word
+            .split_once('=')
+            .filter(|(name, _)| name.starts_with('-'));
+        let (prefix, items) = match value {
+            Some((name, value)) if items.is_empty() => (format!("{name}="), paths(value, false)),
+            _ => (String::new(), items),
+        };
+        let items = items.into_iter().map(|mut item| {
+            item.text = line::escape(&(prefix.clone() + &item.text), now.quote);
+            if let (Some(quote), false) = (now.quote, item.open) {
+                item.text.push(quote);
+            }
+            item
+        });
+        Completions {
+            start: now.start,
+            items: items.collect(),
+        }
+    }
+
+    fn argument(&mut self, now: &Partial, session: &Session, state: &State) -> Vec<Item> {
+        let word = now.word.as_str();
+        let Some((program, args)) = now.words.split_first() else {
+            if word.contains(std::path::is_separator) || word.starts_with('~') {
+                return paths(word, false);
+            }
+            return self.first_word(word, session);
+        };
+        if word.starts_with('-') {
+            return select(self.flags(&now.words, state), word);
+        }
+        match program.as_str() {
+            "cd" => return paths(word, true),
+            "mark" if args.len() == 1 => return paths(word, true),
+            "z" => {
+                let terms: Vec<String> = args.iter().cloned().chain([word.to_owned()]).collect();
+                let here = std::env::current_dir().unwrap_or_default();
+                let dirs = state.dirs.load();
+                let known = matching(&dirs, &terms, &here).into_iter().take(20);
+                let known =
+                    known.map(|dir| Item::new(&dir.path, dir.name.as_deref().unwrap_or_default()));
+                let mut items = if args.is_empty() {
+                    paths(word, true)
+                } else {
+                    Vec::new()
+                };
+                items.extend(known);
+                return items;
+            }
+            "unmark" => {
+                let dirs = state.dirs.load();
+                let marks = dirs
+                    .iter()
+                    .filter_map(|dir| Some(Item::new(dir.name.as_ref()?, &dir.path)));
+                return select(marks.collect(), word);
+            }
+            "fg" | "bg" => {
+                let jobs = state.job_ids().map(|(id, name)| Item::new(&id, &name));
+                return select(jobs.collect(), word);
+            }
+            "which" | "learn" | "man" if args.is_empty() => {
+                let programs = self.programs().into_iter().map(|name| Item::new(&name, ""));
+                return select(programs.collect(), word);
+            }
+            _ => {}
+        }
+        if files::parse(program, &[]).is_some() {
+            return paths(word, false);
+        }
+        let cache = state.options_dir();
+        let mut items = Vec::new();
+        let plain = args.iter().all(|arg| !arg.starts_with('-'));
+        if plain && args.len() < 3 {
+            // `git com`, or `gh pr cre` for programs with two levels.
+            let page = page_name(&now.words);
+            let commands = self.commands.entry(page.clone());
+            let commands = commands.or_insert_with(|| man::commands(&page, &cache));
+            items = select(
+                commands
+                    .iter()
+                    .map(|c| Item::new(&c.name, &c.help))
+                    .collect(),
+                word,
+            );
+        }
+        if program == "git" && takes_branch(args) {
+            items = select(git_refs(), word);
+        }
+        if items.is_empty() || !args.is_empty() {
+            items.extend(paths(word, false));
+        }
+        items
+    }
+
+    fn first_word(&mut self, word: &str, session: &Session) -> Vec<Item> {
+        let own = state::COMMANDS.iter().chain(&files::COMMANDS);
+        let own: Vec<Item> = own.map(|(name, _, about)| Item::new(name, about)).collect();
+        let functions = session.functions().map(|name| Item {
+            label: name.to_owned(),
+            open: true,
+            help: "function".to_owned(),
+            text: format!("{name}("),
+        });
+        let variables = session.variables().map(|name| Item::new(name, "variable"));
+        let names: BTreeSet<&str> = own.iter().map(|item| item.text.as_str()).collect();
+        let programs = self.programs();
+        let programs = programs
+            .iter()
+            .filter(|name| !names.contains(name.as_str()));
+        let programs: Vec<Item> = programs.map(|name| Item::new(name, "")).collect();
+        let mut items = own.clone();
+        items.extend(variables);
+        items.extend(programs);
+        items = select(items, word);
+        // Functions only on request: `read(` is rarely meant by `re`.
+        if items.is_empty() || !word.is_empty() {
+            let functions =
+                functions.filter(|item| !word.is_empty() && item.label.starts_with(word));
+            items.extend(functions);
+        }
+        items.extend(paths(word, true).into_iter().filter(|_| !word.is_empty()));
+        items
+    }
+
+    fn flags(&mut self, words: &[String], state: &State) -> Vec<Item> {
+        if let Some((_, known, about)) = files::COMMANDS.iter().find(|(name, ..)| *name == words[0])
+        {
+            let letters = known.chars().map(|c| {
+                // The description explains each, as in "-a: hidden too".
+                let help = about
+                    .split_once(&format!("-{c}: "))
+                    .map_or("", |(_, help)| help);
+                Item::new(&format!("-{c}"), help.split(", -").next().unwrap_or(help))
+            });
+            return letters.collect();
+        }
+        let cache = state.options_dir();
+        let commands: Vec<String> = words
+            .iter()
+            .filter(|w| !w.starts_with('-'))
+            .take(3)
+            .cloned()
+            .collect();
+        for len in (1..=commands.len()).rev() {
+            let page = page_name(&commands[..len]);
+            let flags = self.pages.entry(page.clone());
+            let flags = flags.or_insert_with(|| man::flags(&page, &cache));
+            if !flags.is_empty() {
+                return flags
+                    .iter()
+                    .map(|flag| Item::new(&flag.name, &flag.help))
+                    .collect();
+            }
+        }
+        Vec::new()
+    }
+
+    fn programs(&mut self) -> BTreeSet<String> {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let extensions = std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".EXE".to_owned())
+            .to_lowercase();
+        let mut all = BTreeSet::new();
+        for dir in std::env::split_paths(&path) {
+            let changed = dir.metadata().and_then(|m| m.modified()).ok();
+            let known = self.programs.entry(dir.clone()).or_default();
+            if known.0 != changed || changed.is_none() {
+                let entries = fs::read_dir(&dir).into_iter().flatten().flatten();
+                let names = entries.filter_map(|entry| {
+                    let name = entry.file_name().into_string().ok()?;
+                    if !cfg!(windows) {
+                        return Some(name);
+                    }
+                    let (stem, extension) = name.rsplit_once('.')?;
+                    let extension = format!(".{}", extension.to_lowercase());
+                    let runs = extensions.split(';').any(|known| known == extension);
+                    runs.then(|| stem.to_owned())
+                });
+                *known = (changed, names.collect());
+            }
+            all.extend(known.1.iter().cloned());
+        }
+        all
+    }
+}
+
+fn shift(mut found: Completions, by: usize) -> Completions {
+    found.start += by;
+    found
+}
+
+/// Items that start with the word, or else those that contain it.
+fn select(items: Vec<Item>, word: &str) -> Vec<Item> {
+    let word = word.to_lowercase();
+    let starts = |item: &&Item| item.text.to_lowercase().starts_with(&word);
+    let found: Vec<Item> = items.iter().filter(starts).cloned().collect();
+    if !found.is_empty() {
+        return found;
+    }
+    // `--` alone starts many options, so this is only for a real word.
+    let contains = |item: &Item| item.text.to_lowercase().contains(&word);
+    items.into_iter().filter(contains).collect()
+}
+
+fn paths(word: &str, only_dirs: bool) -> Vec<Item> {
+    let split = word.rfind(std::path::is_separator).map_or(0, |at| at + 1);
+    let (dir, name) = word.split_at(split);
+    if name == "~" {
+        return vec![Item {
+            open: true,
+            ..Item::new("~/", "")
+        }];
+    }
+    let read = match dir.strip_prefix('~') {
+        Some(rest) => {
+            let rest = rest.trim_start_matches(std::path::is_separator);
+            std::env::home_dir().unwrap_or_default().join(rest)
+        }
+        None if dir.is_empty() => PathBuf::from("."),
+        None => PathBuf::from(dir),
+    };
+    // Keep the kind of slash that is already there.
+    let slash = dir.chars().next_back().unwrap_or(MAIN_SEPARATOR);
+    let mut items = Vec::new();
+    for entry in fs::read_dir(read).into_iter().flatten().flatten() {
+        let Ok(file) = entry.file_name().into_string() else {
+            continue;
+        };
+        if file.starts_with('.') && !name.starts_with('.') {
+            continue;
+        }
+        let kind = entry.file_type();
+        let is_dir = kind.is_ok_and(|k| k.is_dir() || k.is_symlink() && entry.path().is_dir());
+        if only_dirs && !is_dir {
+            continue;
+        }
+        let end = if is_dir {
+            slash.to_string()
+        } else {
+            String::new()
+        };
+        items.push(Item {
+            text: format!("{file}{end}"),
+            label: format!("{file}{end}"),
+            help: String::new(),
+            open: is_dir,
+        });
+    }
+    let mut items = select(items, name);
+    items.sort_by_key(|item| item.text.to_lowercase());
+    for item in &mut items {
+        item.text.insert_str(0, dir);
+    }
+    items
+}
+
+fn code(line: &str, session: &Session) -> Completions {
+    let is_name = |c: char| c.is_alphanumeric() || c == '_';
+    let start = line.trim_end_matches(is_name).len();
+    let word = &line[start..];
+    if let Some(before) = line[..start].strip_suffix('.') {
+        let variable = &before[before.trim_end_matches(is_name).len()..];
+        let methods = session.methods(variable).iter().map(|name| Item {
+            label: (*name).to_owned(),
+            open: true,
+            help: String::new(),
+            text: format!("{name}("),
+        });
+        return Completions {
+            start,
+            items: select(methods.collect(), word),
+        };
+    }
+    if word.is_empty() || word.starts_with(|c: char| c.is_ascii_digit()) {
+        return Completions::default();
+    }
+    let functions = session.functions().map(|name| Item {
+        label: name.to_owned(),
+        open: true,
+        help: "function".to_owned(),
+        text: format!("{name}("),
+    });
+    let mut items: Vec<Item> = session
+        .variables()
+        .map(|name| Item::new(name, "variable"))
+        .collect();
+    items.extend(functions);
+    items.extend(KEYWORDS.iter().map(|name| Item::new(name, "")));
+    items.retain(|item| item.text.starts_with(word));
+    Completions { start, items }
+}
+
+fn takes_branch(args: &[String]) -> bool {
+    const COMMANDS: [&str; 10] = [
+        "checkout",
+        "switch",
+        "merge",
+        "rebase",
+        "branch",
+        "log",
+        "diff",
+        "show",
+        "reset",
+        "cherry-pick",
+    ];
+    args.first()
+        .is_some_and(|first| COMMANDS.contains(&first.as_str()))
+}
+
+/// The `.git` directory of the repository around the current directory.
+pub fn git_dir() -> Option<PathBuf> {
+    let here = std::env::current_dir().ok()?;
+    let found = here
+        .ancestors()
+        .map(|dir| dir.join(".git"))
+        .find(|git| git.exists())?;
+    if found.is_dir() {
+        return Some(found);
+    }
+    // In a worktree, it is a file that says where the real one is.
+    let text = fs::read_to_string(&found).ok()?;
+    let real = Path::new(text.strip_prefix("gitdir:")?.trim());
+    Some(found.parent()?.join(real))
+}
+
+fn git_refs() -> Vec<Item> {
+    let Some(mut git) = git_dir() else {
+        return Vec::new();
+    };
+    // Worktrees share their branches.
+    if let Ok(common) = fs::read_to_string(git.join("commondir")) {
+        git = git.join(common.trim());
+    }
+    let kinds = [
+        ("heads", "branch"),
+        ("remotes", "remote branch"),
+        ("tags", "tag"),
+    ];
+    let mut found = Vec::new();
+    for (kind, help) in kinds {
+        let mut names = BTreeSet::new();
+        let root = git.join("refs").join(kind);
+        collect_files(&root, "", &mut names);
+        let packed = fs::read_to_string(git.join("packed-refs")).unwrap_or_default();
+        let prefix = format!("refs/{kind}/");
+        let packed = packed.lines().filter_map(|line| line.split_once(' '));
+        names.extend(packed.filter_map(|(_, name)| Some(name.strip_prefix(&prefix)?.to_owned())));
+        found.extend(names.iter().map(|name| Item::new(name, help)));
+    }
+    found
+}
+
+fn collect_files(dir: &Path, prefix: &str, names: &mut BTreeSet<String>) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let name = format!("{prefix}{name}");
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            collect_files(&entry.path(), &format!("{name}/"), names);
+        } else {
+            names.insert(name);
+        }
+    }
+}

@@ -1,0 +1,284 @@
+//! Types into the real shell, in a simulated terminal, and reads its screen.
+#![cfg(unix)]
+
+use std::fs;
+use std::io::{Read, Write};
+use std::num::NonZeroU16;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+
+const TIMEOUT: Duration = Duration::from_secs(8);
+
+type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
+
+struct Terminal {
+    screen: Arc<Mutex<vt100::Parser>>,
+    input: Writer,
+    child: Box<dyn Child + Send + Sync>,
+    dir: PathBuf,
+    _master: Box<dyn MasterPty + Send>,
+}
+
+impl Terminal {
+    /// Starts the shell in a new directory with nothing remembered.
+    fn new(name: &str, use_pty: bool) -> Self {
+        let id = std::process::id();
+        let dir = std::env::temp_dir().join(format!("rsh-{name}-{use_pty}-{id}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("home/projects/alpha")).expect("directories");
+        fs::create_dir_all(dir.join("home/projects/beta")).expect("directories");
+        fs::write(dir.join("home/notes.txt"), "one\ntwo\nthree\n").expect("file");
+        fs::create_dir_all(dir.join("home/.config/rsh")).expect("directories");
+        let config = "fn double(x: int) -> int { x * 2 }\nlet base = 21;\n";
+        fs::write(dir.join("home/.config/rsh/config.rsh"), config).expect("file");
+
+        let size = PtySize {
+            rows: 24,
+            cols: 80,
+            ..PtySize::default()
+        };
+        let pair = native_pty_system().openpty(size).expect("a terminal");
+        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_rsh"));
+        command.cwd(dir.join("home"));
+        command.env("HOME", dir.join("home"));
+        command.env("RSH_DATA", dir.join("data"));
+        command.env("MANPATH", dir.join("man"));
+        command.env("TERM", "xterm-256color");
+        command.env_remove("XDG_CONFIG_HOME");
+        if use_pty {
+            command.env("RSH_PTY", "1");
+        }
+        let child = pair.slave.spawn_command(command).expect("the shell");
+        let mut output = pair.master.try_clone_reader().expect("output");
+        let input: Writer = Arc::new(Mutex::new(pair.master.take_writer().expect("input")));
+        let rows = NonZeroU16::new(24).expect("not zero");
+        let cols = NonZeroU16::new(80).expect("not zero");
+        let screen = Arc::new(Mutex::new(vt100::Parser::new(rows, cols, 0)));
+        let (shown, answers) = (Arc::clone(&screen), Arc::clone(&input));
+        std::thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            while let Ok(len @ 1..) = output.read(&mut buffer) {
+                let mut screen = shown.lock().expect("screen");
+                screen.process(&buffer[..len]);
+                if buffer[..len].windows(4).any(|w| w == b"\x1b[6n") {
+                    let (row, col) = screen.screen().cursor_position();
+                    let mut input = answers.lock().expect("input");
+                    let _ = write!(input, "\x1b[{};{}R", row + 1, col + 1);
+                }
+            }
+        });
+        let terminal = Self {
+            screen,
+            input,
+            child,
+            dir,
+            _master: pair.master,
+        };
+        terminal.wait("~ >");
+        terminal
+    }
+
+    fn send(&self, keys: &str) {
+        let mut input = self.input.lock().expect("input");
+        input.write_all(keys.as_bytes()).expect("typed");
+        input.flush().expect("typed");
+    }
+
+    fn text(&self) -> String {
+        let screen = self.screen.lock().expect("screen");
+        let rows: Vec<String> = screen
+            .screen()
+            .rows(0, 80)
+            .map(|row| row.to_string())
+            .collect();
+        rows.join("\n").trim_end().to_owned()
+    }
+
+    #[track_caller]
+    fn until(&self, what: &str, check: impl Fn(&str) -> bool) {
+        let start = Instant::now();
+        while !check(&self.text()) {
+            let late = start.elapsed() > TIMEOUT;
+            assert!(!late, "no {what} on screen:\n{}", self.text());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[track_caller]
+    fn wait(&self, text: &str) {
+        self.until(text, |screen| screen.contains(text));
+    }
+
+    /// Clears the screen, runs a line, and returns what it showed.
+    #[track_caller]
+    fn run(&self, line: &str) -> String {
+        self.send("\x15\x0c");
+        self.until("empty screen", |screen| {
+            screen.trim().lines().count() == 1 && screen.trim().ends_with('>')
+        });
+        self.send(line);
+        self.send("\r");
+        // The next prompt is the second line that starts like one.
+        let is_prompt = |line: &&str| line.starts_with(['~', '/']) && line.contains('>');
+        self.until("next prompt", |screen| {
+            screen.lines().filter(is_prompt).count() >= 2 && screen.trim_end().ends_with('>')
+        });
+        let text = self.text();
+        let lines: Vec<&str> = text.trim_end().lines().collect();
+        lines[1..lines.len() - 1].join("\n").trim_end().to_owned()
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn both(name: &str, test: impl Fn(&Terminal)) {
+    for use_pty in [false, true] {
+        test(&Terminal::new(name, use_pty));
+    }
+}
+
+#[test]
+fn runs_code_and_commands() {
+    both("mixed", |t| {
+        assert_eq!(t.run("double(base)"), "42");
+        assert_eq!(t.run("let name = \"a b\";"), "");
+        assert_eq!(t.run("echo {name}! {double(4)}"), "a b! 8");
+        assert_eq!(t.run("printf '%s|' {name} x"), "a b|x|¬");
+        assert_eq!(t.run("cat notes.txt | search t | tr a-z A-Z"), "TWO\nTHREE");
+        assert_eq!(
+            t.run("sort -r < notes.txt > out.txt && cat out.txt"),
+            "two\nthree\none"
+        );
+        assert_eq!(t.run("false || echo no && echo yes"), "no\nyes");
+        assert_eq!(t.run("false && echo no; echo done"), "done");
+        assert_eq!(t.run("yes | head -n 2"), "y\ny");
+        assert_eq!(t.run("ls *.txt"), "notes.txt  out.txt");
+        assert_eq!(t.run("nope"), "error: program `nope` not found");
+        assert!(t.run("x = 1").contains("let name = value;"));
+    });
+}
+
+#[test]
+fn edits_lines() {
+    let t = Terminal::new("edit", false);
+    // Moves by word, deletes, and types in the middle.
+    assert_eq!(
+        t.run("echo one three\x1bbtwo \x05 four"),
+        "one two three four"
+    );
+    // A long line wraps, and is still edited correctly.
+    let long = "x".repeat(150);
+    let shown = t.run(&format!("echo {long}\x01\x1bf \x1b[3~\x05y"));
+    assert!(
+        shown.replace('\n', "").ends_with(&format!("{long}y")),
+        "{shown}"
+    );
+    // Goes on until the block is closed.
+    let shown = t.run("for i in 0..2 {\rprint(\"n{i}\");\r}");
+    assert!(shown.ends_with("n0\nn1"), "{shown}");
+    // Up finds what starts the same way.
+    assert_eq!(t.run("echo last"), "last");
+    assert_eq!(t.run("echo on\x1b[A"), "one two three four");
+    // The grey suggestion.
+    assert_eq!(t.run("echo la\x1b[C"), "last");
+    // Search, then edit what it found.
+    assert_eq!(t.run("\x12two\t\r!"), "one two three four!");
+    // Ctrl+C drops the line.
+    t.send("echo dropped\x03");
+    t.wait("^C");
+    assert_eq!(
+        t.run("history | search dropped"),
+        "history | search dropped"
+    );
+}
+
+#[test]
+fn completes() {
+    let t = Terminal::new("complete", false);
+    let page = ".SH OPTIONS\n.TP\n.B \\-\\-loud\nMake noise.\n.TP\n.B \\-\\-long\nTake time.\n";
+    fs::create_dir_all(t.dir.join("man/man1")).expect("directory");
+    fs::write(t.dir.join("man/man1/printf.1"), page).expect("page");
+    let sub = ".SH NAME\nprintf-hello \\- Say hello\n";
+    fs::write(t.dir.join("man/man1/printf-hello.1"), sub).expect("page");
+    assert_eq!(t.run("cat no\t"), "one\ntwo\nthree");
+    t.send("\x0cprintf --\t");
+    t.wait("Make noise");
+    t.wait("Take time");
+    // The common part is typed; Tab picks the first.
+    t.send("\t");
+    t.wait("printf --loud");
+    t.send("\x03");
+    t.send("\x0cprintf h\t");
+    t.wait("printf hello");
+    t.send("\x03");
+    t.send("\x0cname\x15base.t\t");
+    t.wait("base.to_float(");
+    t.send("\x03");
+    assert_eq!(t.run("echo {ba\t}"), "21");
+}
+
+#[test]
+fn moves_between_directories() {
+    let t = Terminal::new("dirs", false);
+    t.run("cd projects/alpha");
+    assert!(t.run("pwd").ends_with("projects/alpha"));
+    t.run("cd ../beta");
+    t.run("cd -");
+    assert!(t.run("pwd").ends_with("projects/alpha"));
+    t.run("cd");
+    assert!(t.run("z bet").ends_with("projects/beta"));
+    assert!(t.run("pwd").ends_with("projects/beta"));
+    t.run("mark work ~/projects/alpha");
+    t.run("z work");
+    assert!(t.run("pwd").ends_with("projects/alpha"));
+    assert_eq!(t.run("z nowhere"), "error: no directory matches `nowhere`");
+}
+
+#[test]
+fn leaves_programs_and_returns() {
+    both("jobs", |t| {
+        t.send("\x15\x0c");
+        t.send("cat\r");
+        // What arrives with the line itself belongs to the next prompt.
+        std::thread::sleep(Duration::from_millis(200));
+        t.send("hello\r");
+        t.until("hello twice", |s| s.matches("hello").count() >= 2);
+        t.send("\x1a");
+        t.wait("(`fg` brings it back)");
+        assert!(t.run("jobs").contains("[1]"));
+        assert_eq!(t.run("echo still here"), "still here");
+        t.send("\x0cfg\r");
+        std::thread::sleep(Duration::from_millis(200));
+        t.send("again\r");
+        t.until("again twice", |s| s.matches("again").count() >= 2);
+        t.send("\x04");
+        t.until("the prompt", |s| s.trim_end().ends_with('>'));
+        assert_eq!(t.run("jobs"), "");
+    });
+}
+
+#[test]
+fn ctrl_c_stops_programs_and_loops() {
+    both("stop", |t| {
+        for line in ["sleep 60", "loop {}", "cat"] {
+            t.send("\x15\x0c");
+            t.send(line);
+            t.send("\r");
+            std::thread::sleep(Duration::from_millis(150));
+            t.send("\x03");
+            t.until("the prompt", |s| {
+                s.trim_end().ends_with('>') && s.lines().count() > 1
+            });
+        }
+        assert_eq!(t.run("echo alive"), "alive");
+    });
+}

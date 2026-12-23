@@ -1,0 +1,24 @@
+[package]
+name = "rsh-shell"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "rsh"
+path = "src/main.rs"
+
+[dependencies]
+crossterm = "0.29"
+ctrlc = "3"
+flate2 = "1"
+regex-lite = "0.1"
+rsh-core = { path = "../core" }
+rsh-jobs = { path = "../jobs" }
+unicode-width = "0.2"
+
+[dev-dependencies]
+portable-pty = "0.9"
+vt100 = "0.18"
+
+[lints]
+workspace = true

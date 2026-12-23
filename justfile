@@ -4,10 +4,10 @@ bin := "target" / target / "release/rsh-run"
 default:
     @just --list
 
-# Build the script runner; static, because loading shared libraries costs time and memory
+# Build the script runner and the shell; static, because loading shared libraries costs time and memory
 build:
     RUSTFLAGS="-C target-feature=+crt-static -L native=$(nix build --no-link --print-out-paths nixpkgs#glibc.static)/lib" \
-        cargo build --release -p rsh-run --target {{ target }}
+        cargo build --release -p rsh-run -p rsh-shell --target {{ target }}
 
 # Run every test and lint
 test:
