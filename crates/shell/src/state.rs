@@ -15,8 +15,9 @@ use rsh_jobs::{Left, pty};
 
 use rsh_core::{Failed, Host, Redirect, Step, find_program};
 
-use crate::dirs::Dirs;
+use crate::dirs::{Dir, Dirs};
 use crate::files::{self, Args, Io};
+use crate::later::Later;
 use crate::man;
 
 /// Name, usage and description of commands that act on the shell itself.
@@ -74,7 +75,8 @@ type Helper = JoinHandle<Result<(), Failed>>;
 
 pub struct State {
     pub data: PathBuf,
-    pub dirs: Dirs,
+    dirs: Dirs,
+    pub later: Later,
     /// Set by Ctrl+C.
     pub interrupt: Arc<AtomicBool>,
     /// The status to leave with.
@@ -101,6 +103,7 @@ impl State {
     pub fn new(data: PathBuf, interrupt: Arc<AtomicBool>) -> Self {
         Self {
             dirs: Dirs::new(&data),
+            later: Later::default(),
             data,
             interrupt,
             exit: None,
@@ -155,12 +158,22 @@ impl State {
         });
     }
 
+    /// The directories so far, with those still being saved.
+    pub fn known_dirs(&self) -> Vec<Dir> {
+        self.later.finish();
+        self.dirs.load()
+    }
+
     /// Remembers where the shell is, if the last line moved it.
     pub fn moved(&mut self, before: Option<PathBuf>) {
         let now = std::env::current_dir().ok();
         if let (Some(now), true) = (&now, now != before) {
-            // Not worth a message each time if the file cannot be written.
-            let _ = self.dirs.visit(now);
+            let (dirs, now) = (self.dirs.clone(), now.clone());
+            self.later.run(move || {
+                // Not worth a message each time if the file cannot be written.
+                let _ = dirs.visit(&now);
+                Ok(())
+            });
             self.previous = before;
         }
     }
@@ -171,6 +184,8 @@ impl State {
         args: &[String],
         env: &BTreeMap<String, String>,
     ) -> Result<(), Failed> {
+        // Commands below may read what is still being saved.
+        self.later.finish();
         let bad = |message: String| Err((message, 2));
         let first = args.first().map(String::as_str);
         match name {
@@ -321,7 +336,7 @@ impl State {
                 }
             }
             "marks" => {
-                for dir in self.dirs.load() {
+                for dir in self.known_dirs() {
                     if let Some(name) = &dir.name {
                         out += &format!("{name:<12} {}\n", dir.path);
                     }

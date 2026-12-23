@@ -21,6 +21,7 @@ pub struct Dir {
     pub path: String,
 }
 
+#[derive(Clone)]
 pub struct Dirs {
     file: PathBuf,
 }

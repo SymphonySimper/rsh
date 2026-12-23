@@ -77,7 +77,7 @@ impl Terminal {
             dir,
             _master: pair.master,
         };
-        terminal.wait("~ >");
+        terminal.until("prompt", |screen| screen == "~\n>");
         terminal
     }
 
@@ -117,18 +117,18 @@ impl Terminal {
     fn run(&self, line: &str) -> String {
         self.send("\x15\x0c");
         self.until("empty screen", |screen| {
-            screen.trim().lines().count() == 1 && screen.trim().ends_with('>')
+            screen.lines().count() == 2 && screen.ends_with("\n>")
         });
         self.send(line);
         self.send("\r");
-        // The next prompt is the second line that starts like one.
-        let is_prompt = |line: &&str| line.starts_with(['~', '/']) && line.contains('>');
         self.until("next prompt", |screen| {
-            screen.lines().filter(is_prompt).count() >= 2 && screen.trim_end().ends_with('>')
+            let marks = screen.lines().filter(|line| line.starts_with('>'));
+            marks.count() >= 2 && screen.ends_with("\n>")
         });
         let text = self.text();
         let lines: Vec<&str> = text.trim_end().lines().collect();
-        lines[1..lines.len() - 1].join("\n").trim_end().to_owned()
+        // Each prompt has two rows.
+        lines[2..lines.len() - 2].join("\n").trim_end().to_owned()
     }
 }
 
@@ -261,7 +261,7 @@ fn leaves_programs_and_returns() {
         t.send("again\r");
         t.until("again twice", |s| s.matches("again").count() >= 2);
         t.send("\x04");
-        t.until("the prompt", |s| s.trim_end().ends_with('>'));
+        t.until("the prompt", |s| s.ends_with("\n>"));
         assert_eq!(t.run("jobs"), "");
     });
 }
@@ -276,9 +276,22 @@ fn ctrl_c_stops_programs_and_loops() {
             std::thread::sleep(Duration::from_millis(150));
             t.send("\x03");
             t.until("the prompt", |s| {
-                s.trim_end().ends_with('>') && s.lines().count() > 1
+                s.ends_with("\n>") && s.lines().count() > 2
             });
         }
         assert_eq!(t.run("echo alive"), "alive");
     });
+}
+
+#[test]
+fn shows_the_branch() {
+    let t = Terminal::new("branch", false);
+    fs::create_dir(t.dir.join("home/projects/.git")).expect("directory");
+    fs::write(
+        t.dir.join("home/projects/.git/HEAD"),
+        "ref: refs/heads/topic\n",
+    )
+    .expect("file");
+    t.send("\x0ccd projects/alpha\r");
+    t.until("the branch", |s| s.ends_with("~/projects/alpha topic\n>"));
 }

@@ -5,6 +5,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::later::Later;
+
 const LIMIT: usize = 10_000;
 
 pub struct History {
@@ -41,26 +43,17 @@ impl History {
     }
 
     /// Lines that start with a space are not kept, as they may hold secrets.
-    pub fn add(&mut self, line: &str) -> io::Result<()> {
+    pub fn add(&mut self, line: &str, later: &Later) {
         if line.starts_with(' ') || line.trim().is_empty() {
-            return Ok(());
+            return;
         }
         if self.entries.last().is_some_and(|last| last == line) {
-            return Ok(());
+            return;
         }
         self.entries.retain(|entry| entry != line);
         self.entries.push(line.to_owned());
-        if let Some(dir) = self.file.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let mut options = fs::OpenOptions::new();
-        options.append(true).create(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        // One write, so that shells running side by side do not mix lines.
-        options
-            .open(&self.file)?
-            .write_all((encode(line) + "\n").as_bytes())
+        let (file, text) = (self.file.clone(), encode(line) + "\n");
+        later.run(move || append(&file, &text).map_err(|e| format!("cannot save history: {e}")));
     }
 
     pub fn entries(&self) -> &[String] {
@@ -73,6 +66,18 @@ impl History {
         let found = recent.find(|entry| entry.len() > text.len() && entry.starts_with(text));
         found.filter(|_| !text.is_empty()).map(String::as_str)
     }
+}
+
+fn append(file: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    // One write, so that shells running side by side do not mix lines.
+    options.open(file)?.write_all(text.as_bytes())
 }
 
 fn encode(line: &str) -> String {

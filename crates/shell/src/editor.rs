@@ -9,14 +9,17 @@ use crossterm::event::{
     KeyModifiers,
 };
 use crossterm::queue;
-use crossterm::terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode, size};
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode, size};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::complete::{Completions, Item};
 use crate::history::History;
+use crate::prompt::{MARK, MARK_WIDTH, Prompt};
 
 /// The most rows of a list to show at once.
 const LIST_ROWS: usize = 10;
+/// How often to look whether the git branch is known.
+const TICK: Duration = Duration::from_millis(5);
 
 pub enum Read {
     Line(String),
@@ -31,12 +34,8 @@ pub trait Helper {
     /// Completions for a line that ends at the cursor.
     fn complete(&mut self, line: &str) -> Completions;
     fn is_incomplete(&self, line: &str) -> bool;
-}
-
-pub struct Prompt {
-    pub text: String,
-    /// Columns it takes, as colours take none.
-    pub width: usize,
+    /// Called for each character typed, to get ready for what comes next.
+    fn typed(&mut self, line: &str);
 }
 
 struct List {
@@ -51,7 +50,7 @@ struct List {
 }
 
 pub struct Editor<'a> {
-    prompt: &'a Prompt,
+    prompt: &'a mut Prompt,
     history: &'a History,
     line: String,
     /// The cursor, as a byte position.
@@ -60,13 +59,13 @@ pub struct Editor<'a> {
     /// Position in the history, and the text it was entered with.
     past: Option<(usize, String)>,
     killed: String,
-    /// The cursor's row on screen, counted from the prompt.
+    /// The cursor's row on screen, counted from the title.
     row: usize,
-    /// Rows of the last drawing, for lines that shrink.
+    /// Off for the last drawing, which stays on screen.
     suggest: bool,
 }
 
-pub fn read(prompt: &Prompt, history: &History, helper: &mut dyn Helper) -> io::Result<Read> {
+pub fn read(prompt: &mut Prompt, history: &History, helper: &mut dyn Helper) -> io::Result<Read> {
     let mut editor = Editor {
         prompt,
         history,
@@ -104,6 +103,11 @@ impl Editor<'_> {
             if changed && !event::poll(Duration::ZERO)? {
                 self.draw()?;
                 changed = false;
+            }
+            // Only look for the branch while there is one to wait for.
+            if self.prompt.is_waiting() && !event::poll(TICK)? {
+                changed = self.prompt.update();
+                continue;
             }
             let done = match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key, helper)?,
@@ -193,7 +197,11 @@ impl Editor<'_> {
                     .as_ref()
                     .is_some_and(|list| list.search && list.chosen.is_none());
                 self.close_list();
+                let before = self.line.len();
                 let done = self.edit(key, ctrl, alt, word, helper);
+                if self.line.len() > before {
+                    helper.typed(&self.line[..self.at]);
+                }
                 if search && matches!(done, Done::No) && !self.line.is_empty() {
                     self.search();
                 }
@@ -476,8 +484,9 @@ impl Editor<'_> {
     fn layout(&self, width: usize) -> Layout {
         let mut layout = Layout {
             text: String::new(),
-            row: self.prompt.width / width,
-            col: self.prompt.width % width,
+            // The first row is the title.
+            row: 1,
+            col: MARK_WIDTH,
             cursor: (0, 0),
             width,
         };
@@ -499,18 +508,21 @@ impl Editor<'_> {
             layout.push(&cut(first, room));
             layout.text.push_str("\x1b[0m");
         }
+        // Rows are written over and not cleared first, so nothing flickers.
+        // Terminals that know 2026 also show it all in one go.
         let mut out = Vec::new();
+        write!(out, "\x1b[?2026h\x1b[?25l")?;
         if self.row > 0 {
             queue!(out, MoveUp(self.row as u16))?;
         }
-        queue!(out, MoveToColumn(0), Clear(ClearType::FromCursorDown))?;
-        out.write_all(self.prompt.text.as_bytes())?;
-        out.write_all(layout.text.as_bytes())?;
+        let title = self.prompt.title(width);
+        write!(out, "\r{title}\x1b[K\r\n{MARK}{}", layout.text)?;
         let mut end = layout.row;
         for row in self.list_rows(width, height.saturating_sub(layout.row + 2)) {
-            write!(out, "\r\n{row}")?;
+            write!(out, "\x1b[K\r\n{row}")?;
             end += 1;
         }
+        write!(out, "\x1b[J")?;
         let (row, col) = layout.cursor;
         if end > row {
             queue!(out, MoveUp((end - row) as u16))?;
@@ -519,6 +531,7 @@ impl Editor<'_> {
         if col > 0 {
             queue!(out, MoveRight(col as u16))?;
         }
+        write!(out, "\x1b[?25h\x1b[?2026l")?;
         self.row = row;
         let mut terminal = io::stdout();
         terminal.write_all(&out)?;
@@ -583,7 +596,7 @@ impl Layout {
     fn push(&mut self, text: &str) {
         for c in text.chars() {
             if c == '\n' {
-                self.text.push_str("\r\n  ");
+                self.text.push_str("\x1b[K\r\n  ");
                 self.row += 1;
                 self.col = 2;
                 continue;
@@ -603,7 +616,7 @@ impl Layout {
     }
 
     fn wrap(&mut self) {
-        self.text.push_str("\r\n");
+        self.text.push_str("\x1b[K\r\n");
         self.row += 1;
         self.col = 0;
     }

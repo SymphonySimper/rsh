@@ -5,8 +5,10 @@ mod dirs;
 mod editor;
 mod files;
 mod history;
+mod later;
 mod line;
 mod man;
+mod prompt;
 mod search;
 mod state;
 
@@ -17,11 +19,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rsh_core::{Diag, Link, Outcome, Rejected, Session};
-use unicode_width::UnicodeWidthStr;
 
 use complete::{Completer, Completions};
-use editor::{Prompt, Read};
+use editor::Read;
 use history::History;
+use prompt::Prompt;
 use state::State;
 
 const USAGE: &str = "\
@@ -98,21 +100,21 @@ fn run() -> io::Result<i32> {
     loop {
         shell.state.report_ended();
         if let Some(status) = shell.state.exit {
+            shell.state.later.finish();
             return Ok(status);
+        }
+        if let Some(problem) = shell.state.later.problem() {
+            eprintln!("error: {problem}");
         }
         fresh_row()?;
         shell.state.prepare();
-        let prompt = shell.prompt();
-        match editor::read(&prompt, &history, &mut shell)? {
-            Read::End => {
-                shell.run_line("exit");
-            }
+        let mut prompt = Prompt::new(shell.state.job_count(), shell.status);
+        match editor::read(&mut prompt, &history, &mut shell)? {
+            Read::End => shell.run_line("exit"),
             Read::Cancelled => shell.status = 130,
             Read::Line(line) if line.trim().is_empty() => {}
             Read::Line(line) => {
-                if let Err(e) = history.add(&line) {
-                    eprintln!("error: cannot save history: {e}");
-                }
+                history.add(&line, &shell.state.later);
                 if line.trim_start().starts_with("history") {
                     shell.state.history = history.entries().join("\n") + "\n";
                 }
@@ -161,47 +163,6 @@ impl Shell {
         if let Ok(text) = std::fs::read_to_string(&file) {
             self.run_code(&text, &file.display().to_string());
         }
-    }
-
-    fn prompt(&self) -> Prompt {
-        let mut parts: Vec<(&str, String)> = Vec::new();
-        let here = std::env::current_dir().unwrap_or_default();
-        let home = std::env::home_dir().and_then(|home| {
-            let rest = here.strip_prefix(home).ok()?.display().to_string();
-            let slash = if rest.is_empty() {
-                ""
-            } else {
-                std::path::MAIN_SEPARATOR_STR
-            };
-            Some(format!("~{slash}{rest}"))
-        });
-        parts.push(("36", home.unwrap_or_else(|| here.display().to_string())));
-        if let Some(branch) = branch() {
-            parts.push(("35", branch));
-        }
-        if self.state.job_count() > 0 {
-            parts.push(("33", format!("[{}]", self.state.job_count())));
-        }
-        if self.status != 0 {
-            parts.push(("31", self.status.to_string()));
-        }
-        let mut text = String::new();
-        let mut width = 2;
-        for (colour, part) in parts {
-            let part = part.replace(char::is_control, "?");
-            width += part.width() + 1;
-            text += &format!("\x1b[{colour}m{part}\x1b[0m ");
-        }
-        text += "> ";
-        // With a long path on a small screen, a short prompt is better.
-        let screen = crossterm::terminal::size().map_or(80, |(cols, _)| usize::from(cols));
-        if width > screen * 2 / 3 {
-            return Prompt {
-                text: "> ".to_owned(),
-                width: 2,
-            };
-        }
-        Prompt { text, width }
     }
 
     fn run_line(&mut self, line: &str) {
@@ -300,17 +261,15 @@ fn reject(rejected: &Rejected, file: &str, text: &str) -> i32 {
     NOT_VALID
 }
 
-/// The current branch, or the start of the commit's name.
-fn branch() -> Option<String> {
-    let head = std::fs::read_to_string(complete::git_dir()?.join("HEAD")).ok()?;
-    let head = head.trim();
-    let name = head.strip_prefix("ref: refs/heads/").or(head.get(..8));
-    name.map(str::to_owned)
-}
-
 impl editor::Helper for Shell {
     fn complete(&mut self, line: &str) -> Completions {
         self.completer.complete(line, &self.session, &self.state)
+    }
+
+    fn typed(&mut self, line: &str) {
+        if !line::is_code(line, |name| self.session.is_variable(name)) {
+            self.completer.prepare(line, &self.state);
+        }
     }
 
     fn is_incomplete(&self, line: &str) -> bool {

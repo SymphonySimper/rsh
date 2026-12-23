@@ -1,8 +1,9 @@
 //! What could come next on a line.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use rsh_core::Session;
@@ -11,6 +12,7 @@ use crate::dirs::matching;
 use crate::files;
 use crate::line::{self, Partial};
 use crate::man::{self, Flag};
+use crate::prompt::git_dir;
 use crate::state::{self, State, page_name};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -42,9 +44,18 @@ pub struct Completions {
     pub items: Vec<Item>,
 }
 
-/// Remembers what is slow to find.
 #[derive(Default)]
 pub struct Completer {
+    /// Shared with threads that fill it while the user types. Tab waits for
+    /// one that is still busy, which is never slower than starting over.
+    cache: Arc<Mutex<Cache>>,
+    /// What those threads have been asked for.
+    asked: HashSet<String>,
+}
+
+/// Remembers what is slow to find.
+#[derive(Default)]
+struct Cache {
     /// The programs in each directory of `PATH`, and when it last changed.
     programs: HashMap<PathBuf, (Option<SystemTime>, Vec<String>)>,
     pages: HashMap<String, Vec<Flag>>,
@@ -61,8 +72,32 @@ const KEYWORDS: [&str; 16] = [
 impl Completer {
     /// Forgets options, which `learn` may have changed.
     pub fn forget(&mut self) {
-        self.pages.clear();
-        self.commands.clear();
+        let mut cache = lock(&self.cache);
+        cache.pages.clear();
+        cache.commands.clear();
+        self.asked.clear();
+    }
+
+    /// Gets ready for Tab, given what has been typed so far.
+    pub fn prepare(&mut self, line: &str, state: &State) {
+        let now = line::partial(line);
+        let first = now.words.is_empty();
+        if first && now.word.chars().count() == 1 && self.asked.insert(String::new()) {
+            let cache = Arc::clone(&self.cache);
+            std::thread::spawn(move || lock(&cache).programs());
+        }
+        if first || !line.ends_with(' ') || now.words.len() > 3 {
+            return;
+        }
+        let page = page_name(&now.words);
+        let built_in = files::parse(&page, &[]).is_some();
+        if !built_in && self.asked.insert(page.clone()) {
+            let (cache, dir) = (Arc::clone(&self.cache), state.options_dir());
+            std::thread::spawn(move || {
+                lock(&cache).commands(&page, &dir);
+                lock(&cache).flags(&page, &dir);
+            });
+        }
     }
 
     /// `line` ends at the cursor.
@@ -137,7 +172,7 @@ impl Completer {
             "z" => {
                 let terms: Vec<String> = args.iter().cloned().chain([word.to_owned()]).collect();
                 let here = std::env::current_dir().unwrap_or_default();
-                let dirs = state.dirs.load();
+                let dirs = state.known_dirs();
                 let known = matching(&dirs, &terms, &here).into_iter().take(20);
                 let known =
                     known.map(|dir| Item::new(&dir.path, dir.name.as_deref().unwrap_or_default()));
@@ -150,7 +185,7 @@ impl Completer {
                 return items;
             }
             "unmark" => {
-                let dirs = state.dirs.load();
+                let dirs = state.known_dirs();
                 let marks = dirs
                     .iter()
                     .filter_map(|dir| Some(Item::new(dir.name.as_ref()?, &dir.path)));
@@ -161,7 +196,10 @@ impl Completer {
                 return select(jobs.collect(), word);
             }
             "which" | "learn" | "man" if args.is_empty() => {
-                let programs = self.programs().into_iter().map(|name| Item::new(&name, ""));
+                let programs = lock(&self.cache)
+                    .programs()
+                    .into_iter()
+                    .map(|name| Item::new(&name, ""));
                 return select(programs.collect(), word);
             }
             _ => {}
@@ -175,8 +213,8 @@ impl Completer {
         if plain && args.len() < 3 {
             // `git com`, or `gh pr cre` for programs with two levels.
             let page = page_name(&now.words);
-            let commands = self.commands.entry(page.clone());
-            let commands = commands.or_insert_with(|| man::commands(&page, &cache));
+            let mut known = lock(&self.cache);
+            let commands = known.commands(&page, &cache);
             items = select(
                 commands
                     .iter()
@@ -205,7 +243,7 @@ impl Completer {
         });
         let variables = session.variables().map(|name| Item::new(name, "variable"));
         let names: BTreeSet<&str> = own.iter().map(|item| item.text.as_str()).collect();
-        let programs = self.programs();
+        let programs = lock(&self.cache).programs();
         let programs = programs
             .iter()
             .filter(|name| !names.contains(name.as_str()));
@@ -245,8 +283,8 @@ impl Completer {
             .collect();
         for len in (1..=commands.len()).rev() {
             let page = page_name(&commands[..len]);
-            let flags = self.pages.entry(page.clone());
-            let flags = flags.or_insert_with(|| man::flags(&page, &cache));
+            let mut known = lock(&self.cache);
+            let flags = known.flags(&page, &cache);
             if !flags.is_empty() {
                 return flags
                     .iter()
@@ -255,6 +293,18 @@ impl Completer {
             }
         }
         Vec::new()
+    }
+}
+
+impl Cache {
+    fn commands(&mut self, page: &str, dir: &Path) -> &[Flag] {
+        let known = self.commands.entry(page.to_owned());
+        known.or_insert_with(|| man::commands(page, dir))
+    }
+
+    fn flags(&mut self, page: &str, dir: &Path) -> &[Flag] {
+        let known = self.pages.entry(page.to_owned());
+        known.or_insert_with(|| man::flags(page, dir))
     }
 
     fn programs(&mut self) -> BTreeSet<String> {
@@ -284,6 +334,13 @@ impl Completer {
         }
         all
     }
+}
+
+fn lock(cache: &Mutex<Cache>) -> MutexGuard<'_, Cache> {
+    // A panic elsewhere at worst left something out.
+    cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn shift(mut found: Completions, by: usize) -> Completions {
@@ -409,24 +466,9 @@ fn takes_branch(args: &[String]) -> bool {
         .is_some_and(|first| COMMANDS.contains(&first.as_str()))
 }
 
-/// The `.git` directory of the repository around the current directory.
-pub fn git_dir() -> Option<PathBuf> {
-    let here = std::env::current_dir().ok()?;
-    let found = here
-        .ancestors()
-        .map(|dir| dir.join(".git"))
-        .find(|git| git.exists())?;
-    if found.is_dir() {
-        return Some(found);
-    }
-    // In a worktree, it is a file that says where the real one is.
-    let text = fs::read_to_string(&found).ok()?;
-    let real = Path::new(text.strip_prefix("gitdir:")?.trim());
-    Some(found.parent()?.join(real))
-}
-
 fn git_refs() -> Vec<Item> {
-    let Some(mut git) = git_dir() else {
+    let here = std::env::current_dir().unwrap_or_default();
+    let Some(mut git) = git_dir(&here) else {
         return Vec::new();
     };
     // Worktrees share their branches.

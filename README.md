@@ -59,6 +59,7 @@ hello world
 ```
 
 - **Completion**: Tab completes programs, files, options with descriptions from man pages, `git` branches, variables and methods. Without man pages, as on Windows, `learn cargo build` reads the options from `cargo build --help`.
+- **Prompt**: the path and the git branch, in your terminal's own colours, and `>` on the next row. It never waits for git: in a slow repository, the branch appears at the end of its row a moment later, without moving anything.
 - **Suggestions**: earlier lines appear in grey as you type; Right takes them. Ctrl+R searches them. Lines that start with a space are not kept.
 - **`z`**: `cd` remembers where you go, and `z proj api` goes back by parts of the name. `mark work` names a directory for `z work`.
 - **Built in**, so that no program has to start: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `search`, `replace` and more. `help` lists them.
