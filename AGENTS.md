@@ -21,6 +21,16 @@ Performance is the top priority, then memory use: measure every change.
 - A mistake that can be found before running is a check error, never a runtime error.
 - `$(...)` interpolation is always exactly one argument. Never split or glob it.
 
+## Commits
+
+Follow the Linux kernel style:
+
+- Subject: `<area>: <what it does>`, such as `shell: complete options from man pages`. The area is a crate or folder (`core`, `run`, `jobs`, `shell`, `bench`, `docs`, `scripts`), `repo` for repository setup and conventions (such as the readme and this file), or `treewide` for changes across the whole tree. Use the imperative, no capital after the colon, no full stop, and at most 75 characters.
+- Body: why the change is needed, then what it does, as prose wrapped at 75 columns. Every commit has one.
+- One logical change per commit, and every commit builds and passes its tests.
+- No `feat:` or `fix:` prefixes. For a fix, add `Fixes: <12-character hash> ("<subject>")` above the other trailers.
+- Do not add `Signed-off-by` for anyone: only the person themselves can.
+
 ## Language
 
 - `Some(x)` and `Ok(x)` are stored as plain `x`, so the checker rejects `Option<Option<T>>` and `Result<Result<T>>`. See `value.rs`.
