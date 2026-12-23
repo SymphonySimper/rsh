@@ -4,6 +4,7 @@
 //! what Ctrl+Z needs. So no program gets the real terminal: each has its own,
 //! and the shell decides which one is shown and typed into.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
@@ -12,8 +13,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, CommandBuilder, MasterPty, PtyPair, PtySize, native_pty_system};
 
+use crate::Left;
 use crate::keys;
 use crate::terminal::{Screen, Shared, Size, lock};
 
@@ -24,14 +26,20 @@ const DRAIN: Duration = Duration::from_millis(500);
 
 type Input = Arc<Mutex<Box<dyn Write + Send>>>;
 
-pub enum Left {
-    /// Ctrl+Z.
-    Suspended,
-    Ended(u32),
+/// A terminal made ahead of time. Windows starts a program for each one, which
+/// can take a while, so the shell does this while it waits for a command.
+pub struct Spare {
+    pair: PtyPair,
+}
+
+impl Spare {
+    pub fn new() -> Result<Self, String> {
+        let pair = native_pty_system().openpty(pty_size(Size::current()));
+        pair.map(|pair| Self { pair }).map_err(|e| e.to_string())
+    }
 }
 
 pub struct Job {
-    pub name: String,
     child: Box<dyn Child + Send + Sync>,
     screen: Shared,
     input: Input,
@@ -42,18 +50,27 @@ pub struct Job {
 }
 
 impl Job {
-    pub fn start(words: &[String]) -> Result<Self, Box<dyn Error>> {
+    pub fn start(
+        spare: Spare,
+        program: &str,
+        args: &[String],
+        env: &BTreeMap<String, String>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let Spare { pair } = spare;
         let size = Size::current();
         let (col, row) = crossterm::cursor::position().unwrap_or((0, 0));
-        let pair = native_pty_system().openpty(pty_size(size))?;
-        let mut args: Vec<OsString> = words.iter().map(Into::into).collect();
-        if let Some(program) = args.first_mut()
-            && words[0].contains(std::path::is_separator)
-        {
-            *program = std::path::absolute(&words[0])?.into();
-        }
-        let mut command = CommandBuilder::from_argv(args);
+        pair.master.resize(pty_size(size))?;
+        let path = if program.contains(std::path::is_separator) {
+            std::path::absolute(program)?.into()
+        } else {
+            OsString::from(program)
+        };
+        let mut command = CommandBuilder::new(path);
+        command.args(args);
         command.cwd(std::env::current_dir()?);
+        for (name, value) in env {
+            command.env(name, value);
+        }
 
         let screen: Shared = Arc::new(Mutex::new(Screen::new(size, (row, col))));
         let input: Input = Arc::new(Mutex::new(pair.master.take_writer()?));
@@ -67,9 +84,8 @@ impl Job {
         let child = pair
             .slave
             .spawn_command(command)
-            .map_err(|_| format!("cannot run `{}`: is it installed?", words[0]))?;
+            .map_err(|_| format!("cannot run `{program}`"))?;
         Ok(Self {
-            name: words.join(" "),
             child,
             screen,
             input,
@@ -98,7 +114,7 @@ impl Job {
         loop {
             if let Some(status) = self.child.try_wait()? {
                 self.drain();
-                return Ok(Left::Ended(status.exit_code()));
+                return Ok(Left::Ended(status.exit_code() as i32));
             }
             if !event::poll(CHECK)? {
                 continue;
@@ -139,9 +155,9 @@ impl Job {
     }
 
     /// The exit status, if the program ended while in the background.
-    pub fn ended(&mut self) -> Option<u32> {
+    pub fn ended(&mut self) -> Option<i32> {
         let status = self.child.try_wait().ok()??;
-        Some(status.exit_code())
+        Some(status.exit_code() as i32)
     }
 
     /// Waits for output that was still on its way when the program ended.

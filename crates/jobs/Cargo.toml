@@ -8,5 +8,8 @@ crossterm = "0.29"
 portable-pty = "0.9"
 vt100 = "0.18"
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["process", "signal", "term"] }
+
 [lints]
 workspace = true
