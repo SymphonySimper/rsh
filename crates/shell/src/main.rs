@@ -4,6 +4,7 @@ mod complete;
 mod dirs;
 mod editor;
 mod files;
+mod finder;
 mod history;
 mod later;
 mod line;
@@ -12,13 +13,14 @@ mod prompt;
 mod search;
 mod state;
 
+use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rsh_core::{Diag, Link, Outcome, Rejected, Session};
+use rsh_core::{Diag, Failed, Link, Outcome, Rejected, Session};
 
 use complete::{Completer, Completions};
 use editor::Read;
@@ -97,6 +99,8 @@ fn run() -> io::Result<i32> {
         status: 0,
     };
     shell.load_config();
+    // What the next line starts with.
+    let mut line = String::new();
     loop {
         shell.state.report_ended();
         if let Some(status) = shell.state.exit {
@@ -109,9 +113,14 @@ fn run() -> io::Result<i32> {
         fresh_row()?;
         shell.state.prepare();
         let mut prompt = Prompt::new(shell.state.job_count(), shell.status);
-        match editor::read(&mut prompt, &history, &mut shell)? {
+        let start = std::mem::take(&mut line);
+        match editor::read(&mut prompt, &history, &mut shell, start)? {
             Read::End => shell.run_line("exit"),
             Read::Cancelled => shell.status = 130,
+            Read::Go(dir, rest) => {
+                shell.run_line(&format!("cd {}", line::escape(&dir, None)));
+                line = rest;
+            }
             Read::Line(line) if line.trim().is_empty() => {}
             Read::Line(line) => {
                 history.add(&line, &shell.state.later);
@@ -261,6 +270,51 @@ fn reject(rejected: &Rejected, file: &str, text: &str) -> i32 {
     NOT_VALID
 }
 
+/// Opens the line in the user's editor, and returns what they made of it.
+fn edit_line(line: &str, dir: &Path, env: &BTreeMap<String, String>) -> Result<String, Failed> {
+    let set = |name: &str| {
+        let value = env.get(name).cloned().or_else(|| std::env::var(name).ok());
+        value.filter(|value| !value.trim().is_empty())
+    };
+    let usual = if cfg!(windows) { "notepad" } else { "vi" };
+    let editor = set("VISUAL").or_else(|| set("EDITOR"));
+    let editor = editor.unwrap_or_else(|| usual.to_owned());
+    // It can have options, as in `code --wait`.
+    let mut words = editor.split_whitespace();
+    let program = words.next().unwrap_or(usual);
+    let path = env.get("PATH").map(String::as_str);
+    let program = rsh_core::find_program(program, path)
+        .ok_or_else(|| (format!("program `{program}` not found: set `EDITOR`"), 127))?;
+
+    // Next to the history, where only the user can read it.
+    let file = dir.join(format!("line-{}.rsh", std::process::id()));
+    let failed = |what: &str, e: &io::Error| files::fail(what, &file, e);
+    std::fs::create_dir_all(dir).map_err(|e| failed("create", &e))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = options
+        .open(&file)
+        .and_then(|mut f| f.write_all(line.as_bytes()));
+    written.map_err(|e| failed("write", &e))?;
+
+    let status = std::process::Command::new(&program)
+        .args(words)
+        .arg(&file)
+        .envs(env)
+        .status();
+    let text = std::fs::read_to_string(&file);
+    let _ = std::fs::remove_file(&file);
+    let status = status.map_err(|e| files::fail("run", &program, &e))?;
+    if !status.success() {
+        // As with `:cq` in Vim, which means to change nothing.
+        return Ok(line.to_owned());
+    }
+    let text = text.map_err(|e| failed("read", &e))?;
+    Ok(text.trim_end().replace("\r\n", "\n"))
+}
+
 impl editor::Helper for Shell {
     fn complete(&mut self, line: &str) -> Completions {
         self.completer.complete(line, &self.session, &self.state)
@@ -270,6 +324,10 @@ impl editor::Helper for Shell {
         if !line::is_code(line, |name| self.session.is_variable(name)) {
             self.completer.prepare(line, &self.state);
         }
+    }
+
+    fn edit(&mut self, line: &str) -> Result<String, String> {
+        edit_line(line, &self.state.data, self.session.env()).map_err(|(message, _)| message)
     }
 
     fn is_incomplete(&self, line: &str) -> bool {

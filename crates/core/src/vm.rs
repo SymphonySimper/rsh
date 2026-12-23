@@ -557,10 +557,8 @@ impl<'p> Vm<'p> {
                     let args = &self.regs[from..from + plan.args as usize];
                     let result =
                         commands::resolve(plan, args).and_then(|steps| match &mut self.host {
-                            Some(host) if !plan.capture => {
-                                host.run(&steps, &self.env).map(|()| String::new())
-                            }
-                            _ => commands::run(&steps, plan.capture, &self.env),
+                            Some(host) => host.run(&steps, &self.env, plan.capture),
+                            None => commands::run(&steps, plan.capture, &self.env),
                         });
                     let value = match result {
                         Ok(text) => Value::str(text),

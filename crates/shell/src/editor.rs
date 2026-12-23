@@ -15,6 +15,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::complete::{Completions, Item};
 use crate::history::History;
 use crate::prompt::{MARK, MARK_WIDTH, Prompt};
+use crate::{finder, line};
 
 /// The most rows of a list to show at once.
 const LIST_ROWS: usize = 10;
@@ -27,6 +28,8 @@ pub enum Read {
     Cancelled,
     /// Ctrl+D on an empty line.
     End,
+    /// Alt+C: go to a directory, and keep the line.
+    Go(String, String),
 }
 
 /// What the editor asks the rest of the shell.
@@ -36,6 +39,8 @@ pub trait Helper {
     fn is_incomplete(&self, line: &str) -> bool;
     /// Called for each character typed, to get ready for what comes next.
     fn typed(&mut self, line: &str);
+    /// Lets the user change the line in their editor.
+    fn edit(&mut self, line: &str) -> Result<String, String>;
 }
 
 struct List {
@@ -45,8 +50,6 @@ struct List {
     before: String,
     start: usize,
     end: usize,
-    /// Ctrl+R: the line is what to search for, and items are whole lines.
-    search: bool,
 }
 
 pub struct Editor<'a> {
@@ -65,12 +68,18 @@ pub struct Editor<'a> {
     suggest: bool,
 }
 
-pub fn read(prompt: &mut Prompt, history: &History, helper: &mut dyn Helper) -> io::Result<Read> {
+/// `line` is what to start with.
+pub fn read(
+    prompt: &mut Prompt,
+    history: &History,
+    helper: &mut dyn Helper,
+    line: String,
+) -> io::Result<Read> {
     let mut editor = Editor {
         prompt,
         history,
-        line: String::new(),
-        at: 0,
+        at: line.len(),
+        line,
         list: None,
         past: None,
         killed: String::new(),
@@ -92,6 +101,7 @@ enum Done {
     Accept,
     Cancel,
     End,
+    Go(String),
 }
 
 impl Editor<'_> {
@@ -133,6 +143,13 @@ impl Editor<'_> {
                 Done::Accept => Read::Line(self.line.clone()),
                 Done::Cancel => Read::Cancelled,
                 Done::End => Read::End,
+                Done::Go(dir) => {
+                    // The next prompt takes the place of this one.
+                    let mut out = io::stdout();
+                    queue!(out, MoveUp(self.row as u16), MoveToColumn(0))?;
+                    out.write_all(b"\x1b[J")?;
+                    return Ok(Read::Go(dir, self.line.clone()));
+                }
             };
             self.list = None;
             self.suggest = false;
@@ -171,13 +188,29 @@ impl Editor<'_> {
             KeyCode::Right if listed && self.columns() > 1 => self.choose(1),
             KeyCode::Char('p') if ctrl && listed => self.choose(-1),
             KeyCode::Char('n') if ctrl && listed => self.choose(1),
-            KeyCode::Char('r') if ctrl => match &self.list {
-                Some(list) if list.search => self.choose(1),
-                _ => {
-                    self.close_list();
-                    self.search();
+            KeyCode::Char('r') if ctrl => {
+                self.close_list();
+                self.find_line()?;
+            }
+            KeyCode::Char('t') if ctrl => {
+                self.close_list();
+                if let Some(path) = finder::choose(finder::files(false), "")? {
+                    let quote = line::partial(&self.line[..self.at]).quote;
+                    let path = line::escape(&path, quote);
+                    self.insert(path.trim_start_matches(['"', '\'']));
+                    self.insert(" ");
                 }
-            },
+            }
+            KeyCode::Char('c') if alt => {
+                self.close_list();
+                if let Some(dir) = finder::choose(finder::files(true), "")? {
+                    return Ok(Done::Go(dir));
+                }
+            }
+            KeyCode::Char('e' | 'v') if alt => {
+                self.close_list();
+                self.open_editor(helper)?;
+            }
             KeyCode::Esc if listed => {
                 if let Some(list) = self.list.take() {
                     self.line = list.before;
@@ -192,18 +225,11 @@ impl Editor<'_> {
                 }
             }
             _ => {
-                let search = self
-                    .list
-                    .as_ref()
-                    .is_some_and(|list| list.search && list.chosen.is_none());
                 self.close_list();
                 let before = self.line.len();
                 let done = self.edit(key, ctrl, alt, word, helper);
                 if self.line.len() > before {
                     helper.typed(&self.line[..self.at]);
-                }
-                if search && matches!(done, Done::No) && !self.line.is_empty() {
-                    self.search();
                 }
                 return Ok(done);
             }
@@ -369,23 +395,36 @@ impl Editor<'_> {
         self.at = self.line.len();
     }
 
-    fn search(&mut self) {
-        let recent = self.history.entries().iter().rev();
-        let query = self.line.to_lowercase();
-        let found = recent.filter(|entry| entry.to_lowercase().contains(&query));
-        let items = found.take(200).map(|entry| Item {
-            label: entry.replace('\n', " "),
-            text: entry.clone(),
-            ..Item::default()
-        });
-        self.list = Some(List {
-            items: items.collect(),
-            chosen: None,
-            before: self.line.clone(),
-            start: 0,
-            end: self.line.len(),
-            search: true,
-        });
+    fn find_line(&mut self) -> io::Result<()> {
+        let recent = self.history.entries().iter().rev().cloned();
+        let items = finder::from_list(recent.collect());
+        if let Some(line) = finder::choose(items, &self.line)? {
+            self.line = line;
+            self.at = self.line.len();
+        }
+        Ok(())
+    }
+
+    fn open_editor(&mut self, helper: &mut dyn Helper) -> io::Result<()> {
+        let mut out = io::stdout();
+        queue!(out, DisableBracketedPaste)?;
+        out.flush()?;
+        disable_raw_mode()?;
+        let changed = helper.edit(&self.line);
+        enable_raw_mode()?;
+        queue!(out, EnableBracketedPaste)?;
+        match changed {
+            Ok(line) => {
+                self.line = line;
+                self.at = self.line.len();
+            }
+            Err(message) => {
+                // Below the line, which is then drawn again after it.
+                write!(out, "\r\n\x1b[Jerror: {message}\r\n")?;
+                self.row = 0;
+            }
+        }
+        out.flush()
     }
 
     // Completion
@@ -423,7 +462,6 @@ impl Editor<'_> {
             before: self.line.clone(),
             start,
             end: self.at,
-            search: false,
         });
     }
 
@@ -457,10 +495,7 @@ impl Editor<'_> {
     fn close_list(&mut self) {
         let Some(list) = self.list.take() else { return };
         let chosen = list.chosen.map(|at| &list.items[at]);
-        if chosen.is_some_and(|item| !item.open)
-            && !list.search
-            && !self.line[self.at..].starts_with(' ')
-        {
+        if chosen.is_some_and(|item| !item.open) && !self.line[self.at..].starts_with(' ') {
             self.insert(" ");
         }
     }
@@ -468,7 +503,7 @@ impl Editor<'_> {
     /// Columns of the list: one if there are descriptions.
     fn columns(&self) -> usize {
         let Some(list) = &self.list else { return 1 };
-        if list.search || list.items.iter().any(|item| !item.help.is_empty()) {
+        if list.items.iter().any(|item| !item.help.is_empty()) {
             return 1;
         }
         (size_now().0 / (self.label_width() + 2)).max(1)

@@ -27,13 +27,18 @@ impl Write for Output {
 struct Recorder(Vec<Vec<String>>);
 
 impl Host for Recorder {
-    fn run(&mut self, steps: &[Step], _: &BTreeMap<String, String>) -> Result<(), Failed> {
+    fn run(
+        &mut self,
+        steps: &[Step],
+        _: &BTreeMap<String, String>,
+        _: bool,
+    ) -> Result<String, Failed> {
         for step in steps {
             let mut words = vec![step.program.clone()];
             words.extend(step.args.iter().cloned());
             self.0.push(words);
         }
-        Ok(())
+        Ok(String::new())
     }
 }
 

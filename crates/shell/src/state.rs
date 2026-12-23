@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, PipeReader, Read, Write};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -17,11 +17,12 @@ use rsh_core::{Failed, Host, Redirect, Step, find_program};
 
 use crate::dirs::{Dir, Dirs};
 use crate::files::{self, Args, Io};
+use crate::finder;
 use crate::later::Later;
 use crate::man;
 
 /// Name, usage and description of commands that act on the shell itself.
-pub const COMMANDS: [(&str, &str, &str); 13] = [
+pub const COMMANDS: [(&str, &str, &str); 14] = [
     (
         "cd",
         "[dir]",
@@ -46,6 +47,11 @@ pub const COMMANDS: [(&str, &str, &str); 13] = [
         "learn",
         "<program>",
         "Read a program's `--help` for completion",
+    ),
+    (
+        "pick",
+        "[words]",
+        "Choose a line of a pipe, or a file, by typing parts of it",
     ),
     ("which", "<name>", "Show what a command runs"),
     ("history", "", "Show earlier lines"),
@@ -95,6 +101,8 @@ pub struct State {
 /// One part of a pipe.
 enum Part {
     Text(String),
+    /// Choose from the input, starting with these words.
+    Pick(String),
     Files(String, Vec<String>),
     Program(Command),
 }
@@ -381,6 +389,9 @@ impl State {
         if let Some(text) = self.text(name, &step.args, env) {
             return text.map(Part::Text);
         }
+        if name == "pick" {
+            return Ok(Part::Pick(step.args.join(" ")));
+        }
         if COMMANDS.iter().any(|(own, ..)| *own == name) {
             let why = if alone {
                 "cannot be redirected"
@@ -478,14 +489,20 @@ impl State {
 }
 
 impl Host for State {
-    fn run(&mut self, steps: &[Step], env: &BTreeMap<String, String>) -> Result<(), Failed> {
+    fn run(
+        &mut self,
+        steps: &[Step],
+        env: &BTreeMap<String, String>,
+        capture: bool,
+    ) -> Result<String, Failed> {
+        let done = |()| String::new();
         self.quiet = false;
-        if let [step] = steps
+        if let ([step], false) = (steps, capture)
             && step.redirects.is_empty()
         {
             let own = COMMANDS.iter().any(|(name, ..)| *name == step.program);
-            if own && self.text(&step.program, &[], env).is_none() {
-                return self.own(&step.program, &step.args, env);
+            if own && step.program != "pick" && self.text(&step.program, &[], env).is_none() {
+                return self.own(&step.program, &step.args, env).map(done);
             }
         }
         let name: Vec<String> = steps
@@ -499,14 +516,20 @@ impl Host for State {
         let parts = steps.iter().enumerate();
         let parts = parts.map(|(i, step)| self.part(step, alone, i == 0, env));
         let parts = parts.collect::<Result<Vec<_>, _>>()?;
+        if capture && parts.iter().all(|part| matches!(part, Part::Program(_))) {
+            return rsh_core::run_steps(steps, true, env);
+        }
         if let ([step], [Part::Program(command)]) = (steps, parts.as_slice())
             && self.use_pty
             && step.redirects.is_empty()
             && safe_for_pty(command, &step.args)
         {
-            return self.start_pty(step, name, env);
+            return self.start_pty(step, name, env).map(done);
         }
 
+        // Choosing needs the keyboard, which job control gives away.
+        let picks = parts.iter().any(|part| matches!(part, Part::Pick(_)));
+        let mut output = None;
         let mut commands = Vec::new();
         let mut helpers: Vec<(Part, Input, Output)> = Vec::new();
         let mut input: Option<PipeReader> = None;
@@ -527,6 +550,10 @@ impl Host for State {
                 input = Some(reader);
                 // With output in a file, the next one gets an empty pipe.
                 to = (!to_file).then_some(writer);
+            } else if capture && !to_file {
+                let (reader, writer) = pipe()?;
+                output = Some(reader);
+                to = Some(writer);
             }
             if let Part::Program(mut command) = part {
                 if let Some(from) = from {
@@ -550,11 +577,11 @@ impl Host for State {
             helpers.push((part, from, to));
         }
 
-        if commands.is_empty() && helpers.len() == 1 {
+        if commands.is_empty() && helpers.len() == 1 && !capture {
             let results = helpers
                 .into_iter()
                 .map(|(part, from, to)| help_with(part, from, to, &self.interrupt));
-            return self.settle(results.collect());
+            return self.settle(results.collect()).map(done);
         }
         let helpers: Vec<Helper> = helpers
             .into_iter()
@@ -563,11 +590,14 @@ impl Host for State {
                 std::thread::spawn(move || help_with(part, from, to, &interrupt))
             })
             .collect();
-        if commands.is_empty() {
-            let result = finish(helpers);
-            return self.settle(result);
+        #[cfg(unix)]
+        if !commands.is_empty() && !capture && !picks {
+            return self.start(commands, name, helpers).map(done);
         }
-        self.start(commands, name, helpers)
+        let _ = picks;
+        let result = run_plain(commands, helpers, output);
+        self.quiet = matches!(&result, Err((message, _)) if message.is_empty());
+        result
     }
 }
 
@@ -603,39 +633,60 @@ impl State {
             helpers,
         })
     }
+}
 
-    #[cfg(not(unix))]
-    fn start(
-        &mut self,
-        commands: Vec<Command>,
-        _: String,
-        helpers: Vec<Helper>,
-    ) -> Result<(), Failed> {
-        let mut children = Vec::new();
-        let mut failed = Ok(());
-        for mut command in commands {
-            let name = command.get_program().to_string_lossy().into_owned();
-            match command.spawn() {
-                Ok(child) => children.push((name, child)),
-                Err(e) => {
-                    failed = Err((
-                        format!("cannot run `{name}`: {}", rsh_core::reason(&e)),
-                        126,
-                    ));
-                    break;
-                }
+/// Runs programs without job control, and returns the output if there is a
+/// pipe to read it from.
+fn run_plain(
+    commands: Vec<Command>,
+    helpers: Vec<Helper>,
+    output: Option<PipeReader>,
+) -> Result<String, Failed> {
+    let mut children = Vec::new();
+    let mut failed = Ok(());
+    for mut command in commands {
+        let name = command.get_program().to_string_lossy().into_owned();
+        match command.spawn() {
+            Ok(child) => children.push((name, child)),
+            Err(e) => {
+                let message = format!("cannot run `{name}`: {}", rsh_core::reason(&e));
+                failed = Err((message, 126));
+                break;
             }
         }
-        for (name, mut child) in children {
-            let status = child.wait().ok().and_then(|s| s.code()).unwrap_or(1);
-            if status != 0 && failed.is_ok() {
-                self.quiet = true;
-                failed = Err((format!("`{name}` failed with status {status}"), status));
-            }
-        }
-        let helped = finish(helpers);
-        failed.and(helped)
     }
+    let mut bytes = Vec::new();
+    if let Some(mut output) = output {
+        let read = output.read_to_end(&mut bytes);
+        read.map_err(|e| (format!("cannot read output: {e}"), 1))?;
+    }
+    for (name, mut child) in children {
+        let status = child.wait().map_or(1, status_of);
+        if status != 0 && failed.is_ok() {
+            failed = Err((format!("`{name}` failed with status {status}"), status));
+        }
+    }
+    finish(helpers).and(failed)?;
+    let mut text =
+        String::from_utf8(bytes).map_err(|_| ("the output is not valid text".to_owned(), 1))?;
+    text.truncate(text.trim_end_matches(['\n', '\r']).len());
+    Ok(text)
+}
+
+#[cfg(unix)]
+fn status_of(status: ExitStatus) -> i32 {
+    const SIGPIPE: i32 = 13;
+    match std::os::unix::process::ExitStatusExt::signal(&status) {
+        // What it wrote to had seen enough.
+        Some(SIGPIPE) => 0,
+        Some(signal) => 128 + signal,
+        None => status.code().unwrap_or(1),
+    }
+}
+
+#[cfg(not(unix))]
+fn status_of(status: ExitStatus) -> i32 {
+    status.code().unwrap_or(1)
 }
 
 /// Runs one of the shell's own commands.
@@ -649,6 +700,20 @@ fn help_with(part: Part, input: Input, out: Output, interrupt: &AtomicBool) -> R
         interrupt,
     };
     match part {
+        Part::Pick(words) => {
+            let items = match io.input.take() {
+                Some(input) => finder::lines(input),
+                None => finder::files(false),
+            };
+            let chosen = finder::choose(items, &words);
+            match chosen.map_err(|e| (format!("cannot use the terminal: {e}"), 1))? {
+                Some(line) => {
+                    let written = writeln!(io.out, "{line}").and_then(|()| io.out.flush());
+                    written.map_err(files::output)
+                }
+                None => Err((String::new(), 130)),
+            }
+        }
         // A program after it that stops reading early is fine.
         Part::Text(text) => {
             let written = io
@@ -726,7 +791,10 @@ fn help() -> String {
   Tab                    Complete, with descriptions
   Right, Ctrl+E          Take the grey suggestion; Alt+F takes one word
   Up, Down               Earlier lines that start the same way
-  Ctrl+R                 Search earlier lines
+  Ctrl+R                 Find an earlier line, by parts of it
+  Ctrl+T                 Find a file, and add it to the line
+  Alt+C                  Find a directory, and go there
+  Alt+E                  Change the line in your editor
   Ctrl+Z                 Leave a program, and `fg` to return
 "
 }

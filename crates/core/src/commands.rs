@@ -22,10 +22,16 @@ pub struct Step {
     pub redirects: Vec<(Redirect, String)>,
 }
 
-/// Runs commands whose output the script does not use, in place of the usual
-/// way. The interactive shell needs this for its own commands and for Ctrl+Z.
+/// Runs commands in place of the usual way. The interactive shell needs this
+/// for its own commands and for Ctrl+Z.
 pub trait Host {
-    fn run(&mut self, steps: &[Step], env: &BTreeMap<String, String>) -> Result<(), Failed>;
+    /// Returns the output if `capture` is set, and else shows it.
+    fn run(
+        &mut self,
+        steps: &[Step],
+        env: &BTreeMap<String, String>,
+        capture: bool,
+    ) -> Result<String, Failed>;
 }
 
 /// Fills in the arguments of a command.

@@ -47,6 +47,9 @@ impl Terminal {
         command.env("RSH_DATA", dir.join("data"));
         command.env("MANPATH", dir.join("man"));
         command.env("TERM", "xterm-256color");
+        // Stands in for an editor: it changes the file and ends.
+        command.env("EDITOR", "sed -i s/draft/final/");
+        command.env_remove("VISUAL");
         command.env_remove("XDG_CONFIG_HOME");
         if use_pty {
             command.env("RSH_PTY", "1");
@@ -191,7 +194,7 @@ fn edits_lines() {
     // The grey suggestion.
     assert_eq!(t.run("echo la\x1b[C"), "last");
     // Search, then edit what it found.
-    assert_eq!(t.run("\x12two\t\r!"), "one two three four!");
+    assert_eq!(t.run("\x12two\r!"), "one two three four!");
     // Ctrl+C drops the line.
     t.send("echo dropped\x03");
     t.wait("^C");
@@ -281,6 +284,60 @@ fn ctrl_c_stops_programs_and_loops() {
         }
         assert_eq!(t.run("echo alive"), "alive");
     });
+}
+
+#[test]
+fn finds() {
+    both("find", |t| {
+        // A file, then a directory.
+        assert_eq!(t.run("cat \x14notes\r"), "one\ntwo\nthree");
+        t.send("\x15\x0c\x1bcbeta\r");
+        t.until("the directory", |s| s == "~/projects/beta\n>");
+        t.run("cd");
+        // Escape changes nothing.
+        t.send("\x15\x0ctac \x14");
+        t.wait("notes.txt");
+        t.send("\x1b");
+        t.until("only the line", |s| s == "~\n> tac");
+    });
+}
+
+#[test]
+fn picks_in_pipes() {
+    both("pick", |t| {
+        for line in [
+            "printf 'red\\ngreen\\nblue\\n' | pick",
+            "echo {$(printf 'red\\ngreen\\nblue\\n' | pick)?}",
+            "printf 'red\\ngreen\\nblue\\n' | pick | cat",
+        ] {
+            t.send("\x15\x0c");
+            t.until("empty screen", |s| s == "~\n>");
+            t.send(line);
+            t.send("\r");
+            t.wait("3/3");
+            t.send("gre");
+            t.wait("1/3");
+            t.send("\r");
+            t.until("the choice", |s| s.ends_with("\ngreen\n~\n>"));
+        }
+        assert_eq!(t.run("echo {$(ls notes.txt)?}"), "notes.txt");
+    });
+}
+
+#[test]
+fn edits_in_an_editor() {
+    let t = Terminal::new("editor", false);
+    assert_eq!(t.run("echo a draft\x1be; echo b"), "a final\nb");
+    let left = fs::read_dir(t.dir.join("data"))
+        .expect("directory")
+        .flatten();
+    let left: Vec<_> = left.map(|entry| entry.file_name()).collect();
+    assert!(
+        !left
+            .iter()
+            .any(|name| name.to_string_lossy().starts_with("line")),
+        "{left:?}"
+    );
 }
 
 #[test]
