@@ -135,13 +135,21 @@ impl Session {
         Ok((outcome, next))
     }
 
-    /// Checks every command of a line without running any of them.
-    pub fn check_command(&self, line: &str) -> Result<(), Rejected> {
+    /// Finds the commands of a line: where each starts, and how it depends on
+    /// the one before it. Fails if any of them has a syntax error.
+    pub fn split(line: &str) -> Result<Vec<(Link, usize)>, Rejected> {
+        let mut found = vec![(Link::Always, 0)];
         let mut start = 0;
-        while let (_, Some((_, next))) = parse_line(line, start)? {
-            start = next;
+        while let (_, Some(next)) = parse_line(line, start)? {
+            found.push(next);
+            start = next.1;
         }
-        Ok(())
+        Ok(found)
+    }
+
+    /// Whether more input could complete this code.
+    pub fn is_incomplete(line: &str) -> bool {
+        parse(line).is_err_and(|diag| diag.incomplete)
     }
 
     fn run(
