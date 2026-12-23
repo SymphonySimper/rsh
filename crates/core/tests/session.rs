@@ -180,3 +180,11 @@ fn runs_command_lines() {
     );
     assert_eq!(run("a )"), Err("unmatched `)`".to_owned()));
 }
+
+#[test]
+fn nests_commands_in_arguments() {
+    // Inside `{}` the rules are those of a script, and then change back.
+    let line = "echo {$(echo 'a b' | cat)?} (x) ; echo two";
+    let commands = Session::split(line).expect("valid");
+    assert_eq!(commands.len(), 2);
+}

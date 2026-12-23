@@ -873,6 +873,14 @@ impl<'s> Parser<'s> {
 
     /// Reads the expression after a `{`, leaving the lexer after the `}`.
     fn interpolation(&mut self) -> PResult<Expr<'s>> {
+        // The code in it is the same in a script and at the prompt.
+        let line = std::mem::replace(&mut self.line, false);
+        let expr = self.interpolated();
+        self.line = line;
+        expr
+    }
+
+    fn interpolated(&mut self) -> PResult<Expr<'s>> {
         let open = Span::new(self.lexer.pos - 1, self.lexer.pos);
         self.advance()?;
         if self.at("}") {
@@ -1126,6 +1134,10 @@ impl<'s> Parser<'s> {
                     return Err(Diag::new(here, "`*` does not expand inside `$(...)`").help(
                         "use `{..glob(\"*.txt\")?}` for matching files, or quote it: `'*'`",
                     ));
+                }
+                '$' if self.line && self.lexer.peek() == Some('(') => {
+                    return Err(Diag::new(here, "`$(...)` is code, which goes in `{}` here")
+                        .help("write `{$(...)?}`"));
                 }
                 '$' => {
                     return Err(Diag::new(here, "`$` does not work inside `$(...)`")
