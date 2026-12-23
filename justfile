@@ -1,0 +1,19 @@
+target := "x86_64-unknown-linux-gnu"
+bin := "target" / target / "release/rsh-run"
+
+default:
+    @just --list
+
+# Build the script runner; static, because loading shared libraries costs time and memory
+build:
+    RUSTFLAGS="-C target-feature=+crt-static -L native=$(nix build --no-link --print-out-paths nixpkgs#glibc.static)/lib" \
+        cargo build --release -p rsh-run --target {{ target }}
+
+# Run every test and lint
+test:
+    cargo test --workspace --quiet
+    cargo clippy --workspace --all-targets --quiet -- -D warnings
+
+# Compare speed and memory with bash and dash
+bench: build
+    nix shell nixpkgs#dash nixpkgs#hyperfine nixpkgs#time -c bench/run.sh {{ bin }}
