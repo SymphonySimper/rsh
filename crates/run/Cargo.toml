@@ -1,0 +1,10 @@
+[package]
+name = "rsh-run"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rsh-core = { path = "../core" }
+
+[lints]
+workspace = true
