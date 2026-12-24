@@ -19,6 +19,25 @@ pub fn tidy(path: &Path) -> PathBuf {
     path.components().collect()
 }
 
+/// A path with `/`, with the separators of this system.
+pub fn native(path: String) -> String {
+    if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path
+    }
+}
+
+/// With `/` between the parts.
+pub fn to_unix(path: &str) -> String {
+    // Elsewhere a `\` is part of a name.
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_owned()
+    }
+}
+
 /// Reads a path as written in a script, or says why it is not one.
 pub fn new(text: &str) -> Result<PathBuf, String> {
     if text.is_empty() {

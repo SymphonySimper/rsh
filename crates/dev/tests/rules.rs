@@ -33,8 +33,7 @@ const DEPENDENCIES: [&str; 11] = [
 const ALONE: [&str; 4] = ["core", "dev", "docs", "run"];
 
 /// Files that may tell systems apart. Add one only if no other can do it.
-const PLATFORM: [&str; 14] = [
-    "crates/core/src/builtins.rs",
+const PLATFORM: [&str; 13] = [
     "crates/core/src/commands.rs",
     "crates/core/src/files.rs",
     "crates/core/src/paths.rs",
