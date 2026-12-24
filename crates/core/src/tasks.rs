@@ -17,7 +17,7 @@ use std::time::Duration;
 use crate::bytecode::{Code, Program};
 use crate::commands::Step;
 use crate::exit::Exit;
-use crate::map::Key;
+use crate::map::{Key, Keyed};
 use crate::prompt::Shell;
 use crate::value::{Closure, Data, Failure, Value};
 use crate::vm::{Halt, Shared, Statics, Vm, typed};
@@ -65,13 +65,15 @@ impl From<&Value> for Plain {
             Value::Tag(v) => Self::Tag(*v),
             Value::Str(v) => Self::Str(v.to_string()),
             Value::List(v) => Self::List(all(v)),
-            Value::Map(v) => {
-                let pairs = v
-                    .iter()
-                    .map(|(k, v)| (Self::from(&Value::from(k)), Self::from(v)));
-                Self::Map(pairs.collect())
-            }
-            Value::Set(v) => Self::Set(v.iter().map(|k| Self::from(&Value::from(k))).collect()),
+            Value::Keyed(v) => match &**v {
+                Keyed::Map(v) => {
+                    let pairs = v
+                        .iter()
+                        .map(|(k, v)| (Self::from(&Value::from(k)), v.into()));
+                    Self::Map(pairs.collect())
+                }
+                Keyed::Set(v) => Self::Set(v.iter().map(|k| (&Value::from(k)).into()).collect()),
+            },
             Value::Data(v) => Self::Data(v.shape, all(&v.fields)),
             Value::Fn(v) => Self::Fn(v.func, all(&v.captures)),
             Value::Err(v) => Self::Err(Failure::clone(v)),
@@ -96,11 +98,12 @@ impl From<&Plain> for Value {
             Plain::List(v) => Self::list(all(v)),
             Plain::Map(v) => {
                 let pairs = v.iter().map(|(k, v)| (Key::from(Self::from(k)), v.into()));
-                Self::Map(Rc::new(pairs.collect()))
+                Self::Keyed(Rc::new(Keyed::Map(pairs.collect())))
             }
-            Plain::Set(v) => Self::Set(Rc::new(
-                v.iter().map(|k| Key::from(Self::from(k))).collect(),
-            )),
+            Plain::Set(v) => {
+                let keys = v.iter().map(|k| Key::from(Self::from(k))).collect();
+                Self::Keyed(Rc::new(Keyed::Set(keys)))
+            }
             Plain::Data(shape, v) => Self::Data(
                 Data {
                     shape: *shape,

@@ -12,7 +12,7 @@ use crate::commands::Host;
 use crate::compile::compile_line;
 use crate::diag::{Diag, Span};
 use crate::entry::Entry;
-use crate::map::Key;
+use crate::map::{Key, Keyed};
 use crate::parser::{Link, parse, parse_line};
 use crate::prompt::{Canvas, Painter, Shell};
 use crate::reference;
@@ -425,24 +425,29 @@ fn literal(value: &Value, ty: &Type) -> Option<String> {
             let items = items.iter().map(|item| literal(item, inner));
             format!("[{}]", items.collect::<Option<Vec<_>>>()?.join(", "))
         }
-        (Value::Map(map), Type::Map(of)) => {
-            let pair = |(key, value): (&Key, &Value)| {
-                Some(format!(
-                    "({}, {})",
-                    literal(&key.into(), &of.0)?,
-                    literal(value, &of.1)?
-                ))
-            };
-            let pairs = map.iter().map(pair).collect::<Option<Vec<_>>>()?;
-            format!("HashMap::from([{}])", pairs.join(", "))
-        }
-        (Value::Set(set), Type::Set(inner)) => {
-            let items = set.iter().map(|key| literal(&key.into(), inner));
-            let items = items.collect::<Option<Vec<_>>>()?;
-            format!("HashSet::from([{}])", items.join(", "))
-        }
+        (Value::Keyed(keyed), ty) => keys(keyed, ty)?,
         _ => return None,
     })
+}
+
+/// The same for a map or a set.
+fn keys(keyed: &Keyed, ty: &Type) -> Option<String> {
+    let all = |items: Option<Vec<String>>| Some(items?.join(", "));
+    match (keyed, ty) {
+        (Keyed::Map(map), Type::Map(of)) => {
+            let pair = |(key, value): (&Key, &Value)| {
+                let key = literal(&key.into(), &of.0)?;
+                Some(format!("({key}, {})", literal(value, &of.1)?))
+            };
+            let pairs = all(map.iter().map(pair).collect())?;
+            Some(format!("HashMap::from([{pairs}])"))
+        }
+        (Keyed::Set(set), Type::Set(inner)) => {
+            let items = set.iter().map(|key| literal(&key.into(), inner));
+            Some(format!("HashSet::from([{}])", all(items.collect())?))
+        }
+        _ => None,
+    }
 }
 
 /// Written again before the function, which is kept as text.

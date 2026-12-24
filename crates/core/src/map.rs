@@ -12,6 +12,14 @@ type State = BuildHasherDefault<DefaultHasher>;
 pub type Map = HashMap<Key, Value, State>;
 pub type Set = HashSet<Key, State>;
 
+/// Either of them. One kind of [`Value`] for both keeps the virtual machine
+/// faster than two would.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Keyed {
+    Map(Map),
+    Set(Set),
+}
+
 /// A value that can be looked up. Others change, or can differ from themselves,
 /// so the checker refuses them: see `not_a_key`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
