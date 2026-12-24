@@ -19,6 +19,9 @@ use crate::{finder, line};
 
 /// The most rows of a list to show at once.
 const LIST_ROWS: usize = 10;
+/// For text that was not typed: the usual colour, but faint and in italics.
+/// How well the terminal's grey can be read differs too much between themes.
+const HINT: &str = "\x1b[2;3m";
 /// How often to look whether the git branch is known.
 const TICK: Duration = Duration::from_millis(5);
 
@@ -537,7 +540,7 @@ impl Editor<'_> {
         let mut layout = self.layout(width);
         let suggestion = self.suggestion();
         if !suggestion.is_empty() {
-            layout.text.push_str("\x1b[90m");
+            layout.text.push_str(HINT);
             // More than one row of it would push the prompt around.
             let room = width.saturating_sub(layout.col + 1);
             let first = suggestion.lines().next().unwrap_or_default();

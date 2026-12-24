@@ -24,7 +24,7 @@ The prompt never waits for git. In a slow repository, the branch appears at the 
 
 Tab completes programs, files, options, `git` branches, variables and methods. Options and what they do come from man pages. Where there are none, as on Windows, `learn cargo build` reads them from `cargo build --help`.
 
-Earlier lines appear in grey while you type, and Right takes them. Lines that start with a space are not kept in the history.
+Earlier lines appear faint and in italics while you type, and Right takes them. Lines that start with a space are not kept in the history.
 
 ## Finding things
 

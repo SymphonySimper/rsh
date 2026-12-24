@@ -66,7 +66,7 @@ hello world
 - **Finding**: Ctrl+R finds an earlier line, Ctrl+T a file and Alt+C a directory, by typing parts of it. `pick` does the same for any pipe: `cd {$(ls | pick)?}`. Files that git ignores are left out.
 - **Editor**: Alt+E opens the line in `$VISUAL` or `$EDITOR`, and brings it back when you close it.
 - **Prompt**: the path and the git branch, in your terminal's own colours, and `>` on the next row. It never waits for git: in a slow repository, the branch appears at the end of its row a moment later, without moving anything.
-- **Suggestions**: earlier lines appear in grey as you type; Right takes them. Lines that start with a space are not kept.
+- **Suggestions**: earlier lines appear faint and in italics as you type; Right takes them. Lines that start with a space are not kept.
 - **`z`**: `cd` remembers where you go, and `z proj api` goes back by parts of the name. `z --list` shows them, and `z -d` forgets one.
 - **Built in**, so that no program has to start: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `search`, `replace` and more. `help` lists them.
 - **Ctrl+Z** leaves a program and `fg` returns to it, on Windows too. There, it keeps running instead of being paused.
