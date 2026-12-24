@@ -1,0 +1,240 @@
+//! What each built-in does, for the documentation, completion and `help`.
+//!
+//! The comments below are the documentation. The types beside them come from
+//! the checker, and tests make sure that nothing is missing. The script
+//! runner does not use this, so it is not part of that program.
+
+mod functions;
+mod methods;
+
+use crate::signatures::{self, Signature};
+use crate::types::{Type, Unifier};
+
+pub struct Group {
+    /// The type that has these methods, or nothing for functions.
+    pub owner: &'static str,
+    pub title: &'static str,
+    pub items: &'static [Item],
+}
+
+pub struct Item {
+    pub name: &'static str,
+    params: &'static [&'static str],
+    doc: &'static [&'static str],
+}
+
+macro_rules! reference {
+    ($($owner:literal $title:literal {
+        $($(#[doc = $doc:literal])* $name:ident($($param:ident),*);)*
+    })*) => {
+        &[$(Group {
+            owner: $owner,
+            title: $title,
+            items: &[$(Item {
+                name: stringify!($name),
+                params: &[$(stringify!($param)),*],
+                doc: &[$($doc),*],
+            }),*],
+        }),*]
+    };
+}
+
+use reference;
+
+/// Everything built in: functions, then methods.
+pub fn groups() -> impl Iterator<Item = &'static Group> {
+    functions::GROUPS.iter().chain(methods::GROUPS)
+}
+
+impl Item {
+    /// Everything, as Markdown.
+    pub fn text(&self) -> String {
+        let lines = self.doc.iter().map(|l| l.strip_prefix(' ').unwrap_or(l));
+        lines.collect::<Vec<_>>().join("\n")
+    }
+
+    /// The first sentence.
+    pub fn summary(&self) -> &'static str {
+        let line = self.doc.first().map_or("", |line| line.trim());
+        let end = line.find(". ").unwrap_or(line.len());
+        line[..end].trim_end_matches('.')
+    }
+
+    /// Names and types, as in `cp(from: str, to: str) -> Result<()>`.
+    pub fn signature(&self, owner: &str) -> String {
+        let mut types = Unifier::default();
+        let Some(Signature { params, ret, .. }) = signature(owner, self.name, &mut types) else {
+            return self.name.to_owned();
+        };
+        let mut names = Names {
+            types,
+            seen: Vec::new(),
+        };
+        // The receiver comes first, so that its own type is `T`.
+        let mut out = String::new();
+        if !owner.is_empty() {
+            out = names.show(&receiver(owner, &mut Unifier::default())) + ".";
+        }
+        out = out + self.name + "(";
+        for (i, (name, ty)) in self.params.iter().zip(&params).enumerate() {
+            let comma = if i > 0 { ", " } else { "" };
+            out += &format!("{comma}{name}: {}", names.show(ty));
+        }
+        out.push(')');
+        if ret != Type::Unit {
+            out += &format!(" -> {}", names.show(&ret));
+        }
+        out
+    }
+}
+
+/// Finds a function, or a method of a type.
+pub fn find(owner: &str, name: &str) -> Option<&'static Item> {
+    let groups = groups().filter(|group| group.owner == owner);
+    groups
+        .flat_map(|group| group.items)
+        .find(|item| item.name == name)
+}
+
+/// The name that [`Group::owner`] has for a type.
+pub fn owner(ty: &Type) -> &'static str {
+    match ty {
+        Type::Str => "str",
+        Type::Path => "path",
+        Type::List(_) => "List",
+        Type::Option(_) => "Option",
+        Type::Result(_) => "Result",
+        Type::Task(_) => "Task",
+        Type::Int => "int",
+        Type::Float => "float",
+        _ => "-",
+    }
+}
+
+fn receiver(owner: &str, types: &mut Unifier) -> Type {
+    match owner {
+        "str" => Type::Str,
+        "path" => Type::Path,
+        "List" => Type::list(types.fresh()),
+        "Option" => Type::option(types.fresh()),
+        "Result" => Type::result(types.fresh()),
+        "Task" => Type::task(types.fresh()),
+        "int" => Type::Int,
+        "float" => Type::Float,
+        _ => Type::Unknown,
+    }
+}
+
+fn signature(owner: &str, name: &str, types: &mut Unifier) -> Option<Signature> {
+    if owner.is_empty() {
+        return signatures::function(name, types);
+    }
+    let recv = receiver(owner, types);
+    signatures::method(&recv, name, types).or_else(|| {
+        // The compiler handles those that change a variable.
+        let item = match &recv {
+            Type::List(item) => Type::clone(item),
+            _ => Type::Str,
+        };
+        let (params, ret) = match name {
+            "push" | "push_str" => (vec![item], Type::Unit),
+            "pop" => (vec![], Type::option(item)),
+            "append" => (vec![recv], Type::Unit),
+            _ => return None,
+        };
+        let id = crate::bytecode::Builtin::Print;
+        Some(Signature { params, ret, id })
+    })
+}
+
+/// Calls types that can be anything `T`, `U` and so on.
+struct Names {
+    types: Unifier,
+    seen: Vec<u32>,
+}
+
+impl Names {
+    fn show(&mut self, ty: &Type) -> String {
+        let one = |name: &str, inner: String| format!("{name}<{inner}>");
+        match self.types.resolve(ty) {
+            Type::Unit => "()".to_owned(),
+            Type::Bool => "bool".to_owned(),
+            Type::Error => "Error".to_owned(),
+            Type::List(t) => one("List", self.show(&t)),
+            Type::Option(t) => one("Option", self.show(&t)),
+            Type::Result(t) => one("Result", self.show(&t)),
+            Type::Task(t) => one("Task", self.show(&t)),
+            // The only struct here is what `ls` gives.
+            Type::Struct(_) => "Entry".to_owned(),
+            Type::Fn(f) => {
+                let params: Vec<String> = f.params.iter().map(|p| self.show(p)).collect();
+                let ret = match &f.ret {
+                    Type::Unit => String::new(),
+                    ret => format!(" -> {}", self.show(ret)),
+                };
+                format!("fn({}){ret}", params.join(", "))
+            }
+            Type::Var(id) => {
+                let known = self.seen.iter().position(|seen| *seen == id);
+                let at = known.unwrap_or_else(|| {
+                    self.seen.push(id);
+                    self.seen.len() - 1
+                });
+                ["T", "U", "V"].get(at).unwrap_or(&"_").to_string()
+            }
+            Type::Never => "!".to_owned(),
+            simple => owner(&simple).to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covers_everything() {
+        for owner in [
+            "", "str", "path", "List", "Option", "Result", "Task", "int", "float",
+        ] {
+            let mut types = Unifier::default();
+            let mut known: Vec<&str> = if owner.is_empty() {
+                signatures::FUNCTIONS.to_vec()
+            } else {
+                signatures::method_names(&receiver(owner, &mut types)).to_vec()
+            };
+            let groups = groups().filter(|group| group.owner == owner);
+            let items: Vec<&Item> = groups.flat_map(|group| group.items).collect();
+            let mut found: Vec<&str> = items.iter().map(|item| item.name).collect();
+            known.sort_unstable();
+            found.sort_unstable();
+            assert_eq!(found, known, "{owner}");
+            for item in items {
+                let real = signature(owner, item.name, &mut types).expect("a signature");
+                assert_eq!(
+                    item.params.len(),
+                    real.params.len(),
+                    "{owner}.{}",
+                    item.name
+                );
+                assert!(!item.summary().is_empty(), "{owner}.{}", item.name);
+            }
+        }
+    }
+
+    #[test]
+    fn shows_types() {
+        let show = |owner, name| find(owner, name).expect("exists").signature(owner);
+        assert_eq!(show("", "cp"), "cp(from: str, to: str) -> Result<()>");
+        assert_eq!(show("", "spawn"), "spawn(work: fn() -> T) -> Task<T>");
+        assert_eq!(
+            show("List", "map"),
+            "List<T>.map(change: fn(T) -> U) -> List<U>"
+        );
+        assert_eq!(show("List", "push"), "List<T>.push(item: T)");
+        assert_eq!(
+            find("", "print").expect("exists").summary(),
+            "Shows a value on a line of its own"
+        );
+    }
+}

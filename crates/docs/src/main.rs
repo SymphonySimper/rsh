@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use rsh_core::reference::GROUPS;
+use rsh_core::reference::groups;
 
 #[path = "../../shell/src/commands.rs"]
 mod commands;
@@ -36,7 +36,7 @@ fn main() -> ExitCode {
 
 fn functions() -> String {
     let mut out = "# Functions\n\nThese are available everywhere. A `str` parameter also takes a `path`. At the prompt, `help spawn` shows the same text.\n".to_owned();
-    for group in GROUPS.iter().filter(|group| group.owner.is_empty()) {
+    for group in groups().filter(|group| group.owner.is_empty()) {
         write_group(&mut out, group);
     }
     out
@@ -44,7 +44,7 @@ fn functions() -> String {
 
 fn methods() -> String {
     let mut out = "# Methods\n\nCalled on a value, as in `name.trim()`. `T` stands for any type. At the prompt, `help str.trim` shows the same text.\n".to_owned();
-    for group in GROUPS.iter().filter(|group| !group.owner.is_empty()) {
+    for group in groups().filter(|group| !group.owner.is_empty()) {
         write_group(&mut out, group);
     }
     out

@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use rsh_core::reference::GROUPS;
+use rsh_core::reference::groups;
 use rsh_core::{Outcome, Session, check, run};
 
 #[derive(Clone, Default)]
@@ -64,9 +64,7 @@ fn mistakes(src: &str) -> String {
 
 #[test]
 fn examples_are_right() {
-    let items = GROUPS
-        .iter()
-        .flat_map(|g| g.items.iter().map(move |i| (g, i)));
+    let items = groups().flat_map(|g| g.items.iter().map(move |i| (g, i)));
     let items = items.map(|(g, i)| (format!("{}.{}", g.owner, i.name), i.text()));
     let mut count = 0;
     for (name, text) in pages().into_iter().chain(items) {

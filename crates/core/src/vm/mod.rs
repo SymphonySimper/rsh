@@ -1,7 +1,9 @@
 //! Runs bytecode.
 
+mod output;
+mod values;
+
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +12,7 @@ use crate::bytecode::{Builtin, Op, Program};
 use crate::commands::{self, Host};
 use crate::tasks::{Output, Task};
 use crate::value::{Closure, Data, Failure, Value};
+pub use values::compare;
 
 /// Calls inside calls before giving up. Each one costs a few registers.
 const MAX_CALLS: usize = 100_000;
@@ -58,9 +61,6 @@ pub struct Vm<'p> {
     pub tasks: Vec<Arc<Task>>,
 }
 
-/// Output is written once it is this long, or somebody needs it.
-const LINES: usize = 8 << 10;
-
 type Run<T> = Result<T, Halt>;
 
 /// The checker guarantees the types that instructions expect.
@@ -94,11 +94,6 @@ impl<'p> Vm<'p> {
         }
     }
 
-    /// Puts values in the first registers.
-    pub fn load(&mut self, values: Vec<Value>) {
-        self.regs = values;
-    }
-
     /// Runs the script's body and returns its result.
     pub fn run(&mut self) -> Run<Value> {
         let result = self.execute(0, 0);
@@ -123,76 +118,9 @@ impl<'p> Vm<'p> {
 
     // Output
 
-    pub fn print(&mut self, value: &Value) -> Run<()> {
-        match value {
-            Value::Str(text) => self.lines.extend_from_slice(text.as_bytes()),
-            value => {
-                let mut text = String::new();
-                value.show(&self.program.code.shapes, &mut text);
-                self.lines.extend_from_slice(text.as_bytes());
-            }
-        }
-        self.lines.push(b'\n');
-        if self.live || self.lines.len() >= LINES {
-            self.flush()
-        } else {
-            Ok(())
-        }
-    }
-
-    pub fn flush(&mut self) -> Run<()> {
-        if self.lines.is_empty() {
-            return Ok(());
-        }
-        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
-        let written = out.write_all(&self.lines).and_then(|()| out.flush());
-        drop(out);
-        self.lines.clear();
-        self.written(written)
-    }
-
-    fn written(&self, result: std::io::Result<()>) -> Run<()> {
-        match result {
-            Ok(()) => Ok(()),
-            // Whoever read the output is gone, as in `rsh-run x.rsh | head`.
-            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Err(Halt::Exit(141)),
-            Err(e) => self.panic(format!("cannot write output: {e}")),
-        }
-    }
-
     // Tasks
 
-    /// Waits for tasks that are still going, unless there is a reason to stop.
-    /// A failure that nobody asked about becomes the result.
-    pub fn finish_tasks(&mut self, result: Run<Value>) -> Run<Value> {
-        let value = result?;
-        if !matches!(value, Value::Err(_)) {
-            for task in std::mem::take(&mut self.tasks) {
-                let seen = task.is_seen();
-                let end = task.wait(&self.interrupt);
-                if !seen && matches!(end, Ok(Value::Err(_)) | Err(_)) {
-                    return end;
-                }
-            }
-        }
-        Ok(value)
-    }
-
     // Registers
-
-    pub fn take(&mut self, reg: usize) -> Value {
-        std::mem::take(&mut self.regs[reg])
-    }
-
-    pub fn reg(&self, reg: usize) -> &Value {
-        &self.regs[reg]
-    }
-
-    fn reserve(&mut self, len: usize) {
-        if self.regs.len() < len {
-            self.regs.resize(len, Value::Unit);
-        }
-    }
 
     /// Calls a closure from a built-in that uses registers up to `top`.
     pub fn call(&mut self, closure: &Rc<Closure>, arg: Option<Value>, top: usize) -> Run<Value> {
@@ -637,16 +565,5 @@ impl<'p> Vm<'p> {
 
     fn builtin(&mut self, id: Builtin, base: usize) -> Run<Value> {
         crate::builtins::run(self, id, base)
-    }
-}
-
-/// Orders two values of the same type. `None` if either is not a number.
-pub fn compare(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
-    match (a, b) {
-        (Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
-        (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
-        (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
-        (Value::Bool(a), Value::Bool(b)) => Some(a.cmp(b)),
-        _ => None,
     }
 }

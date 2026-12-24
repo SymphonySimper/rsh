@@ -1,0 +1,142 @@
+//! Functions, structs, enums and types.
+
+use crate::ast::{Block, Enum, Expr, Function, Param, Script, Struct, TypeExpr, TypeKind};
+use crate::diag::{Diag, Span};
+use crate::lexer::Tok;
+
+use super::{PResult, Parser};
+
+impl<'s> Parser<'s> {
+    pub(super) fn script(&mut self) -> PResult<Script<'s>> {
+        let mut functions = Vec::new();
+        let mut structs = Vec::new();
+        let mut enums = Vec::new();
+        let start = self.token.span;
+        let mut stmts = Vec::new();
+        let mut tail = None;
+        while self.token.tok != Tok::Eof {
+            if let Some(tail) = tail.take() {
+                let tail: Box<Expr> = tail;
+                return Err(Diag::new(
+                    Span::new(tail.span.end as usize - 1, tail.span.end as usize),
+                    "expected `;` after this",
+                ));
+            }
+            match self.text() {
+                "fn" if self.at("fn") => functions.push(self.function()?),
+                "struct" if self.at("struct") => structs.push(self.struct_def()?),
+                "enum" if self.at("enum") => enums.push(self.enum_def()?),
+                _ => self.stmt(&mut stmts, &mut tail)?,
+            }
+        }
+        Ok(Script {
+            functions,
+            structs,
+            enums,
+            body: Block {
+                span: self.since(start),
+                stmts,
+                tail,
+            },
+        })
+    }
+
+    fn function(&mut self) -> PResult<Function<'s>> {
+        let start = self.token.span;
+        self.advance()?;
+        let name = self.name("a function name")?;
+        self.expect("(")?;
+        let params = self.list(")", |p| {
+            let mutable = p.eat("mut")?;
+            let name = p.name("a parameter name")?;
+            p.expect(":")?;
+            Ok(Param {
+                name,
+                mutable,
+                ty: Some(p.type_expr()?),
+            })
+        })?;
+        let ret = if self.eat("->")? {
+            Some(self.type_expr()?)
+        } else {
+            None
+        };
+        let body = self.block()?;
+        Ok(Function {
+            span: self.since(start),
+            name,
+            params,
+            ret,
+            body,
+        })
+    }
+
+    fn struct_def(&mut self) -> PResult<Struct<'s>> {
+        let start = self.token.span;
+        self.advance()?;
+        let name = self.name("a struct name")?;
+        self.expect("{")?;
+        let fields = self.list("}", |p| {
+            let field = p.name("a field name")?;
+            p.expect(":")?;
+            Ok((field, p.type_expr()?))
+        })?;
+        Ok(Struct {
+            span: self.since(start),
+            name,
+            fields,
+        })
+    }
+
+    fn enum_def(&mut self) -> PResult<Enum<'s>> {
+        let start = self.token.span;
+        self.advance()?;
+        let name = self.name("an enum name")?;
+        self.expect("{")?;
+        let variants = self.list("}", |p| {
+            let variant = p.name("a variant name")?;
+            let payload = if p.eat("(")? {
+                p.list(")", Self::type_expr)?
+            } else {
+                Vec::new()
+            };
+            Ok((variant, payload))
+        })?;
+        Ok(Enum {
+            span: self.since(start),
+            name,
+            variants,
+        })
+    }
+
+    pub(super) fn type_expr(&mut self) -> PResult<TypeExpr<'s>> {
+        self.nested(|p| {
+            let start = p.token.span;
+            let kind = if p.eat("(")? {
+                p.expect(")")?;
+                TypeKind::Unit
+            } else if p.eat("fn")? {
+                p.expect("(")?;
+                let params = p.list(")", Self::type_expr)?;
+                let ret = if p.eat("->")? {
+                    Some(Box::new(p.type_expr()?))
+                } else {
+                    None
+                };
+                TypeKind::Fn(params, ret)
+            } else {
+                let name = p.name("a type")?;
+                let args = if p.eat("<")? {
+                    p.list(">", Self::type_expr)?
+                } else {
+                    Vec::new()
+                };
+                TypeKind::Named(name.text, args)
+            };
+            Ok(TypeExpr {
+                span: p.since(start),
+                kind,
+            })
+        })
+    }
+}

@@ -1,6 +1,9 @@
 //! What the shell remembers besides the language's variables, and how it runs
 //! commands.
 
+mod help;
+mod running;
+
 use std::collections::BTreeMap;
 use std::io::{self, PipeReader, Read, Write};
 use std::path::PathBuf;
@@ -9,19 +12,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-use rsh_core::{Failed, Host, Redirect, Step, find_program, reference};
+use rsh_core::{Failed, Host, Redirect, Step};
 
-use crate::commands::{COMMANDS, FILES, KEYS};
+use crate::commands::{COMMANDS, FILES};
 use crate::dirs::{Dirs, matching};
-use crate::files::{self, Args, Io};
+use crate::files;
 use crate::finder;
-#[cfg(unix)]
-use crate::foreground;
-use crate::foreground::status_of;
 use crate::history;
 use crate::later::Later;
 use crate::man;
 use crate::tasks::Tasks;
+use help::{about_command, help, help_about};
+use running::{Part, help_with, resolve, run_plain};
 
 type Input = Option<Box<dyn Read + Send>>;
 type Output = Option<Box<dyn Write + Send>>;
@@ -44,15 +46,6 @@ pub struct State {
     pub last: i32,
     /// Whether there is a user to ask. Not in a task.
     pub attended: bool,
-}
-
-/// One part of a pipe.
-enum Part {
-    Text(String),
-    /// Choose from the input, starting with these words.
-    Pick(String),
-    Files(String, Vec<String>),
-    Program(Command),
 }
 
 impl State {
@@ -312,54 +305,6 @@ impl State {
         }
         Some(Ok(out))
     }
-
-    fn part(
-        &self,
-        step: &Step,
-        alone: bool,
-        first: bool,
-        env: &BTreeMap<String, String>,
-    ) -> Result<Part, Failed> {
-        let name = step.program.as_str();
-        let from_file = step
-            .redirects
-            .iter()
-            .any(|(kind, _)| *kind == Redirect::Read);
-        let has_input = !first || from_file;
-        if let Some(text) = self.text(name, &step.args, env) {
-            return text.map(Part::Text);
-        }
-        if name == "pick" {
-            if !self.attended {
-                return no_keyboard(name);
-            }
-            return Ok(Part::Pick(step.args.join(" ")));
-        }
-        if COMMANDS.iter().any(|(own, ..)| *own == name) {
-            let why = if alone {
-                "cannot be redirected"
-            } else {
-                "does not work in a pipe"
-            };
-            return Err((format!("`{name}` {why}"), 2));
-        }
-        let unknown = match files::parse(name, &step.args) {
-            Some(Ok(_)) if files::may_block(name, &step.args, has_input) => {
-                Some(("which file? Give at least one path".to_owned(), 2))
-            }
-            Some(Ok(_)) => return Ok(Part::Files(step.program.clone(), step.args.clone())),
-            // Perhaps the program of the same name knows the option.
-            Some(Err(message)) => Some((message, 2)),
-            None => None,
-        };
-        let path = resolve(name, env).map_err(|missing| unknown.unwrap_or(missing))?;
-        let mut step = step.clone();
-        if cfg!(windows) {
-            // Finds `npm.cmd` for `npm`, which Windows itself does not.
-            step.program = path.display().to_string();
-        }
-        step.command(env).map(Part::Program)
-    }
 }
 
 impl Host for State {
@@ -463,141 +408,8 @@ impl Host for State {
     }
 }
 
-impl State {
-    /// An empty message means that the status says it all.
-    fn settle(&mut self, result: Result<(), Failed>) -> Result<(), Failed> {
-        self.quiet = matches!(&result, Err((message, _)) if message.is_empty());
-        result
-    }
-
-    #[cfg(unix)]
-    fn start(&mut self, commands: Vec<Command>, helpers: Vec<Helper>) -> Result<(), Failed> {
-        let programs: Vec<String> = commands
-            .iter()
-            .map(|c| c.get_program().to_string_lossy().into_owned())
-            .collect();
-        let job = foreground::Job::start(commands).map_err(|(i, e)| {
-            (
-                format!("cannot run `{}`: {}", programs[i], rsh_core::reason(&e)),
-                126,
-            )
-        })?;
-        let status = job.wait();
-        let status = status.map_err(|e| (format!("lost `{}`: {e}", programs[0]), 1))?;
-        let helped = finish(helpers);
-        if status == 0 {
-            return helped;
-        }
-        // It has said why.
-        self.quiet = true;
-        if status == 130 {
-            println!();
-        }
-        Err((format!("status {status}"), status))
-    }
-}
-
-/// Runs programs without giving them the terminal, and returns the output if there is a
-/// pipe to read it from.
-fn run_plain(
-    commands: Vec<Command>,
-    helpers: Vec<Helper>,
-    output: Option<PipeReader>,
-) -> Result<String, Failed> {
-    let mut children = Vec::new();
-    let mut failed = Ok(());
-    for mut command in commands {
-        let name = command.get_program().to_string_lossy().into_owned();
-        match command.spawn() {
-            Ok(child) => children.push((name, child)),
-            Err(e) => {
-                let message = format!("cannot run `{name}`: {}", rsh_core::reason(&e));
-                failed = Err((message, 126));
-                break;
-            }
-        }
-    }
-    let mut bytes = Vec::new();
-    if let Some(mut output) = output {
-        let read = output.read_to_end(&mut bytes);
-        read.map_err(|e| (format!("cannot read output: {e}"), 1))?;
-    }
-    for (name, mut child) in children {
-        let status = child.wait().map_or(1, status_of);
-        if status != 0 && failed.is_ok() {
-            failed = Err((format!("`{name}` failed with status {status}"), status));
-        }
-    }
-    finish(helpers).and(failed)?;
-    let mut text =
-        String::from_utf8(bytes).map_err(|_| ("the output is not valid text".to_owned(), 1))?;
-    text.truncate(text.trim_end_matches(['\n', '\r']).len());
-    Ok(text)
-}
-
-/// Runs one of the shell's own commands.
-fn help_with(part: Part, input: Input, out: Output, interrupt: &AtomicBool) -> Result<(), Failed> {
-    let terminal = out.is_none() && io::IsTerminal::is_terminal(&io::stdout());
-    let out = out.unwrap_or_else(|| Box::new(io::stdout()));
-    let mut io = Io {
-        input,
-        out: Box::new(io::BufWriter::with_capacity(1 << 16, out)),
-        terminal,
-        interrupt,
-    };
-    match part {
-        Part::Pick(words) => {
-            let (title, items) = match io.input.take() {
-                Some(input) => ("Pick", finder::lines(input)),
-                None => ("Files", finder::files(false)),
-            };
-            match choose(title, items, &words)? {
-                Some(line) => {
-                    let written = writeln!(io.out, "{line}").and_then(|()| io.out.flush());
-                    written.map_err(files::output)
-                }
-                None => Err((String::new(), 130)),
-            }
-        }
-        // A program after it that stops reading early is fine.
-        Part::Text(text) => {
-            let written = io
-                .out
-                .write_all(text.as_bytes())
-                .and_then(|()| io.out.flush());
-            match written {
-                Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(files::output(e)),
-                _ => Ok(()),
-            }
-        }
-        Part::Files(name, args) => {
-            let args: Args = match files::parse(&name, &args) {
-                Some(Ok(args)) => args,
-                Some(Err(message)) => return Err((message, 2)),
-                None => return Err((format!("`{name}` is not a command"), 127)),
-            };
-            files::run(&name, &args, &mut io)
-        }
-        Part::Program(_) => Ok(()),
-    }
-}
-
-fn finish(helpers: Vec<Helper>) -> Result<(), Failed> {
-    let mut result = Ok(());
-    for helper in helpers {
-        let stopped = Err(("a command stopped unexpectedly".to_owned(), 1));
-        result = result.and(helper.join().unwrap_or(stopped));
-    }
-    result
-}
-
 fn go(dir: PathBuf) -> Result<(), Failed> {
     std::env::set_current_dir(&dir).map_err(|e| files::fail("go to", &dir, &e))
-}
-
-fn resolve(name: &str, env: &BTreeMap<String, String>) -> Result<PathBuf, Failed> {
-    let path = env.get("PATH").map(String::as_str);
-    find_program(name, path).ok_or_else(|| (format!("program `{name}` not found"), 127))
 }
 
 /// `git commit` is described in `git-commit`.
@@ -648,54 +460,4 @@ fn choose(
 ) -> Result<Option<String>, Failed> {
     let chosen = finder::choose(title, items, query);
     chosen.map_err(|e| (format!("cannot use the terminal: {e}"), 1))
-}
-
-/// How to use one of the shell's own commands.
-fn about_command(name: &str) -> Option<String> {
-    let (_, usage, about) = COMMANDS.iter().find(|(own, ..)| *own == name)?;
-    let usage = format!("{name} {usage}");
-    Some(format!("{}\n  {about}\n", usage.trim_end()))
-}
-
-/// Explains built-in functions, and methods as `len` or `str.len`.
-fn help_about(names: &[String]) -> Result<String, Failed> {
-    let mut out = String::new();
-    for name in names {
-        let (owner, short) = name.split_once('.').unwrap_or(("", name));
-        let before = out.len();
-        for group in reference::GROUPS {
-            let wanted = owner.is_empty() || owner == group.owner;
-            for item in group.items.iter().filter(|i| wanted && i.name == short) {
-                out += &format!("{}\n", item.signature(group.owner));
-                for line in item.text().lines().filter(|line| !line.starts_with("```")) {
-                    out += format!("  {line}").trim_end();
-                    out.push('\n');
-                }
-            }
-        }
-        out += &about_command(name).unwrap_or_default();
-        for (own, _, about) in FILES.iter().filter(|(own, ..)| own == name) {
-            out += &format!("{own}\n  {about}\n");
-        }
-        if out.len() == before {
-            return Err((format!("nothing is known about `{name}`"), 1));
-        }
-    }
-    Ok(out)
-}
-
-fn help() -> String {
-    let mut out = "Type a program and its arguments, or code such as `let x = 1;`.\n\n".to_owned();
-    for (name, usage, about) in COMMANDS {
-        out += &format!("  {:<22} {about}\n", format!("{name} {usage}"));
-    }
-    out.push('\n');
-    for (name, _, about) in FILES {
-        out += &format!("  {name:<22} {about}\n");
-    }
-    out.push('\n');
-    for (key, about) in KEYS {
-        out += &format!("  {key:<22} {about}\n");
-    }
-    out
 }
