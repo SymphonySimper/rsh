@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 
 use crate::ast::{Name, Script};
 use crate::diag::Diag;
-use crate::launch::PROJECT;
 use crate::parser::parse;
+
+/// The file of a module that has a directory. `run.rsh` is only for `run`.
+const MAIN: &str = "main.rsh";
 
 /// A file, or lines that somebody typed.
 struct File {
@@ -144,17 +146,14 @@ fn find_files<'s>(script: &Script<'s>, dir: &Path, found: &mut Vec<(Name<'s>, us
     }
 }
 
-/// `web.rsh`, or `web/run.rsh` for one that can also be started there.
+/// `web.rsh`, or `web/main.rsh` for one with a directory.
 #[expect(
     clippy::disallowed_methods,
     reason = "these files are part of a script that the user started, or completion asks from a thread"
 )]
 fn file_of(module: Name, dir: &Path) -> Result<PathBuf, Diag> {
     let name = module.text;
-    let paths = [
-        dir.join(format!("{name}.rsh")),
-        dir.join(name).join(PROJECT),
-    ];
+    let paths = [dir.join(format!("{name}.rsh")), dir.join(name).join(MAIN)];
     let shown = paths.each_ref().map(|path| path.display());
     match paths.each_ref().map(|path| path.is_file()) {
         [true, false] => Ok(paths[0].clone()),

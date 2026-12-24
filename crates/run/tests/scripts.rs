@@ -262,12 +262,14 @@ pub fn fail() -> Result<()> { fs::remove_file(\"nothing\") }";
 #[test]
 fn modules_have_files() {
     let dir = Dir::new("files", WITH_FILES);
-    dir.file("web/run.rsh", WEB);
+    dir.file("web/main.rsh", WEB);
     dir.file(
         "web/assets.rsh",
         "use std::fs;\npub fn count() -> Result<int> { Ok(fs::glob(\"*.rsh\")?.len()) } // here",
     );
     dir.file("helper.rsh", "pub fn name() -> str { \"app\" }");
+    // Another project, which is no module.
+    dir.file("web/run.rsh", "fn main() {}");
     dir.file("sub/page.html", "");
     dir.prints("build", "app on 80");
     dir.prints(
@@ -278,9 +280,9 @@ fn modules_have_files() {
   web dev [file]  Serve the site
   web fail",
     );
-    // It runs in the directory of its own `run.rsh`.
+    // It runs in the directory of its file.
     dir.prints("web", "main in web");
-    dir.prints("web dev page.html", "2 in web, page.html true");
+    dir.prints("web dev page.html", "3 in web, page.html true");
     // But not if something else calls it.
     let (_, text) = dir.run("deploy");
     assert!(text.starts_with("2 in rsh-run-files-"), "{text}");
@@ -297,7 +299,7 @@ fn modules_have_files() {
     // Messages tell the file.
     let (code, text) = dir.run("web fail");
     assert_eq!(code, 1);
-    assert!(text.contains("--> ../web/run.rsh:16:"), "{text}");
+    assert!(text.contains("--> ../web/main.rsh:16:"), "{text}");
     dir.file("web/assets.rsh", "\npub fn count() -> Result<int> { 1 }");
     let (_, text) = dir.run("build");
     assert!(text.contains("--> ../web/assets.rsh:2:33"), "{text}");
@@ -306,10 +308,28 @@ fn modules_have_files() {
     let (_, text) = dir.run("build");
     assert!(text.contains("--> ../web/assets.rsh:1:8"), "{text}");
     dir.file("web.rsh", "");
-    let message = "`web` is in two files: `../web.rsh` and `../web/run.rsh`";
+    let message = "`web` is in two files: `../web.rsh` and `../web/main.rsh`";
     dir.refuses("build", message);
     let dir = Dir::new("no-file", "mod web;");
     dir.refuses("", "there is no file for the module `web`");
+}
+
+/// Only a project has a place of its own.
+#[test]
+fn commands_of_modules_run_in_the_project() {
+    let show = "use std::env;
+        pub fn here() -> Result<()> { print(env::current_dir()?.file_name().unwrap()); Ok(()) }";
+    let project = Dir::new("places", "pub mod web; pub mod other;");
+    let tool = Dir::tool("places-tool", "pub mod web; pub mod other;");
+    for dir in [&project, &tool] {
+        dir.file("web/main.rsh", show);
+        dir.file("other.rsh", show);
+    }
+    project.prints("web here", "web");
+    let (_, text) = project.run("other here");
+    assert!(text.starts_with("rsh-run-places-"), "{text}");
+    tool.prints("web here", "sub");
+    tool.prints("other here", "sub");
 }
 
 /// Other systems' commands are checked, but neither listed nor started, and

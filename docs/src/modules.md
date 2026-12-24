@@ -58,12 +58,12 @@ A module does not see what is around it. As in Rust, `super::name` is something 
 
 ### In other files
 
-`mod image;` reads the module from `image.rsh`, or from `image/run.rsh`, next to the script. A module in `image.rsh` that has modules itself finds them in `image/`. Everything else is the same as above.
+`mod image;` reads the module from `image.rsh`, or from `image/main.rsh`, next to the script. A module in `image.rsh` that has modules itself finds them in `image/`. Everything else is the same as above.
 
 ```text
 run.rsh             mod image; pub mod web;
 image.rsh
-web/run.rsh         mod assets;
+web/main.rsh        mod assets;
 web/assets.rsh
 ```
 

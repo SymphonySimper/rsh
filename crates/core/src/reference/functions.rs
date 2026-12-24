@@ -52,8 +52,8 @@ pub const GROUPS: &[Group] = reference! {
         ///
         /// This fails in a task, because all tasks share one current directory.
         set_current_dir(dir);
-        /// Where the user is. The commands of a project run in the directory of
-        /// its `run.rsh`, and any script can go somewhere else.
+        /// Where the user is. The commands of a project run in the directory
+        /// of their file, and any script can go somewhere else.
         caller_dir();
         /// The user's home directory.
         home();

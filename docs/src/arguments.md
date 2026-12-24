@@ -60,7 +60,7 @@ Put the commands that you need for a project in `run.rsh`, at the top of it. The
 building for Windows with 4 jobs
 ```
 
-They run in the directory of `run.rsh`, wherever you are. An argument that is a `path` still starts where you are, and `env::caller_dir()?` is that directory. Any other script runs where you are.
+`run` always loads the file with this name, and nothing else uses it. The commands run in its directory, wherever you are. An argument that is a `path` still starts where you are, and `env::caller_dir()?` is that directory. Any other script runs where you are.
 
 Tab completes commands, options and the values of an enum. It does so for every script on `PATH` that starts with `#!/usr/bin/env rsh-run`, and after `rsh-run script.rsh`. It reads the script itself for that, so there is nothing to install or to keep up to date.
 
@@ -72,13 +72,15 @@ A project with several parts can give each its own file. With `pub mod`, the com
 
 ```text
 run.rsh             pub mod web;
-web/run.rsh         pub fn dev(), pub fn build(), fn main()
+web/main.rsh        pub fn dev(), pub fn build(), fn main()
 ```
 ```text
 ~/projects/shop> run web dev
 ```
 
-They run in `web/`, as if you had started them there: `run dev` in `web/` is the same. `run web` runs its `main`, or lists its commands if it has none. Only the command that you type changes the directory: a function that calls `web::dev()` stays where it is.
+They run in `web/`, the directory of their file. `run web` runs its `main`, or lists its commands if it has none. Only the command that you type changes the directory: a function that calls `web::dev()` stays where it is.
+
+`run` uses the nearest `run.rsh`. So `web/` can also have one of its own, for a project that is not part of this one.
 
 `pub(crate) fn` is for other modules of the script only, and not a command. Without `pub`, a `mod` adds no commands.
 

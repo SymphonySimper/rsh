@@ -111,15 +111,15 @@ impl Source<'_> {
             Ok(choice) => choice,
             Err(message) => return refuse(message),
         };
-        // The commands of a project run in the directory of their `run.rsh`.
+        // Those of a project run in the directory of the file they are in.
+        let project = Path::new(self.file).ends_with(PROJECT);
         let mut dir = None;
         let asked = match choice {
             Choice::Help(text) => Ok(Asked::Help(text)),
             Choice::Loose => Ok(Asked::Run(0, Vec::new())),
             Choice::Run(entry, called, used) => {
                 args.drain(..used);
-                let file = sources.file_at(entry.at);
-                let parent = file.parent().filter(|_| file.ends_with(PROJECT));
+                let parent = sources.file_at(entry.at).parent().filter(|_| project);
                 dir = parent.filter(|dir| !dir.as_os_str().is_empty());
                 let from = dir.and_then(|_| std::env::current_dir().ok());
                 match entry.params.is_empty() && program.entries.is_empty() {
