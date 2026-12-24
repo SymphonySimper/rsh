@@ -18,6 +18,8 @@ pub enum Type {
     Result(Rc<Type>),
     /// Work in the background, and what it returns.
     Task(Rc<Type>),
+    /// What `shell::set_prompt` gives to its function.
+    Prompt,
     /// An index into the program's structs.
     Struct(u16),
     /// An index into the program's enums.

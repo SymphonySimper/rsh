@@ -2,7 +2,7 @@
 //! documentation.
 
 /// Name, usage and description of commands that act on the shell itself.
-pub const COMMANDS: [(&str, &str, &str); 10] = [
+pub const COMMANDS: [(&str, &str, &str); 9] = [
     (
         "cd",
         "[dir]",
@@ -18,7 +18,6 @@ pub const COMMANDS: [(&str, &str, &str); 10] = [
         "[[-k] number]",
         "Show lines running in the background, which end with `&`, or the output of one. -k: stop it",
     ),
-    ("status", "", "Show the exit status of the last line"),
     (
         "learn",
         "<program>",

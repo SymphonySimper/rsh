@@ -16,6 +16,7 @@ mod lexer;
 mod parser;
 mod paths;
 mod patterns;
+pub mod prompt;
 pub mod reference;
 mod session;
 mod signatures;

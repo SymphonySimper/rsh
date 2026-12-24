@@ -32,7 +32,8 @@ impl Terminal {
         fs::create_dir_all(dir.join("home/projects/beta")).expect("directories");
         fs::write(dir.join("home/notes.txt"), "one\ntwo\nthree\n").expect("file");
         fs::create_dir_all(dir.join("home/.config/rsh")).expect("directories");
-        let config = "fn double(x: int) -> int { x * 2 }\nlet base = 21;\n";
+        let config =
+            "fn double(x: int) -> int { x * 2 }\nlet base = 21;\nlet start = shell::path();\n";
         fs::write(dir.join("home/.config/rsh/config.rsh"), config).expect("file");
 
         let size = PtySize {
@@ -51,7 +52,6 @@ impl Terminal {
         command.env("EDITOR", "sed -i s/draft/final/");
         command.env_remove("VISUAL");
         command.env_remove("XDG_CONFIG_HOME");
-        command.env_remove("RSH_PROMPT");
         let child = pair.slave.spawn_command(command).expect("the shell");
         let mut output = pair.master.try_clone_reader().expect("output");
         let input: Writer = Arc::new(Mutex::new(pair.master.take_writer().expect("input")));
@@ -286,7 +286,7 @@ fn runs_lines_in_the_background() {
         output.starts_with("alpha\nbeta\ngot a b\nerror: "),
         "{output}"
     );
-    assert_eq!(t.run("status"), "0");
+    assert_eq!(t.run("shell::status()"), "0");
     // Stopping one stops the programs in it.
     t.run("sleep 77.7 | cat &");
     std::thread::sleep(Duration::from_millis(200));
@@ -332,14 +332,38 @@ fn never_leaves_a_paused_program_behind() {
 }
 
 #[test]
-fn follows_the_prompt_format() {
+fn draws_the_prompt_with_a_function() {
     let t = Terminal::new("prompt");
-    t.send("\x0cenv::set(\"RSH_PROMPT\", \"path status $\")\r");
-    t.until("one row", |s| s.ends_with("\n~ $"));
+    // The configuration knows the shell too.
+    assert_eq!(t.run("print(start)"), "~");
+    let set = |body: &str| {
+        t.send(&format!(
+            "\x05\x15\x0cshell::set_prompt(|p| {{ {body} }});\r"
+        ))
+    };
+    set("p.add(shell::path()); p.add(\"{shell::status()}$\");");
+    t.until("one row", |s| s.ends_with("\n~ 0$"));
     t.send("\x0cfalse\r");
-    t.until("the status", |s| s == "~ $ false\n~ 1 $");
+    t.until("the status", |s| s == "~ 0$ false\n~ 1$");
     t.send("abc\x1b[D\x1b[DX");
-    t.until("the text", |s| s.ends_with("~ 1 $ aXbc"));
+    t.until("the text", |s| s.ends_with("~ 1$ aXbc"));
+
+    // A slow part comes later, and what is typed stays where it is.
+    set(
+        "p.add(\"a\"); p.slow(|| { time::sleep(0.4); \"late\" }); p.add(\"b\"); p.new_line(); p.add(\"$\");",
+    );
+    t.until("the rest", |s| s.ends_with("\na b\n$"));
+    t.send("typed");
+    t.until("the slow part", |s| s.ends_with("\na late b\n$ typed"));
+
+    // One that never ends is no reason to wait.
+    set("p.add(\"up\"); while true {} p.new_line();");
+    t.until("a plain prompt", |s| s.ends_with("\nup\n>"));
+
+    set("p.add(\"{1 / shell::status()}\");");
+    t.until("the usual prompt", |s| {
+        s.contains("error: in the prompt: cannot divide by zero") && s.ends_with("\n~\n>")
+    });
 }
 
 #[test]

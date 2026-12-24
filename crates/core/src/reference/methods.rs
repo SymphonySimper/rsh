@@ -260,6 +260,24 @@ pub const GROUPS: &[Group] = reference! {
         /// Whether the task is done, without waiting.
         is_done();
     }
+    "Prompt" "The prompt" {
+        /// Adds text. Nothing is shown for an empty one, not even a space.
+        add(text);
+        /// Adds text that takes a while to find. The function runs in the background, and the prompt does not wait for it.
+        ///
+        /// Until it is there, the place is empty. On the row that you type on, text that is late is left out, as it would push away what you type.
+        ///
+        /// ```rsh
+        /// shell::set_prompt(|p| {
+        ///     p.slow(|| $(kubectl config current-context).unwrap_or(""));
+        ///     p.new_line();
+        ///     p.add(">");
+        /// });
+        /// ```
+        slow(find);
+        /// Goes on in a new row. You type on the last one.
+        new_line();
+    }
     "int" "Whole numbers" {
         /// Without its sign.
         abs();

@@ -21,6 +21,9 @@ pub const ENTRY_FIELDS: [(&str, Type); 4] = [
 /// The functions that every script has.
 const PRELUDE: &[&str] = &["print", "eprint", "exit", "path"];
 
+/// The module that only the interactive shell has.
+pub const SHELL: &str = "shell";
+
 /// The modules of `std`, and the functions in them.
 pub const MODULES: &[(&str, &[&str])] = &[
     (
@@ -39,6 +42,7 @@ pub const MODULES: &[(&str, &[&str])] = &[
     ),
     ("io", &["input"]),
     ("program", &["has"]),
+    (SHELL, &["status", "path", "branch", "set_prompt"]),
     ("task", &["spawn"]),
     ("time", &["sleep"]),
 ];
@@ -151,6 +155,7 @@ pub fn method_names(ty: &Type) -> &'static [&'static str] {
         Type::Option(_) => &["is_none", "is_some", "map", "ok_or", "unwrap", "unwrap_or"],
         Type::Result(_) => &["context", "is_err", "is_ok", "ok", "unwrap", "unwrap_or"],
         Type::Task(_) => &["is_done", "wait"],
+        Type::Prompt => &["add", "new_line", "slow"],
         Type::Int => &["abs", "gb", "kb", "max", "mb", "min", "to_float"],
         Type::Float => &["abs", "floor", "round", "to_int"],
         _ => &[],
@@ -195,6 +200,13 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
         ("fs", "cd") => (vec![Str], done(), B::Cd),
         ("io", "input") => (vec![], Type::option(Str), B::Input),
         ("program", "has") => (vec![Str], Bool, B::Has),
+        (SHELL, "status") => (vec![], Int, B::ShellStatus),
+        (SHELL, "path") => (vec![], Str, B::ShellPath),
+        (SHELL, "branch") => (vec![], Type::option(Str), B::ShellBranch),
+        (SHELL, "set_prompt") => {
+            let draw = Type::func(vec![Type::Prompt], Unit);
+            (vec![draw], Unit, B::SetPrompt)
+        }
         ("task", "spawn") => {
             let out = types.fresh();
             let work = Type::func(vec![], out.clone());
@@ -320,6 +332,12 @@ pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature>
                 _ => return None,
             }
         }
+        Type::Prompt => match name {
+            "add" => (vec![Str], Type::Unit, B::PromptAdd),
+            "slow" => (vec![Type::func(vec![], Str)], Type::Unit, B::PromptSlow),
+            "new_line" => (vec![], Type::Unit, B::PromptNewLine),
+            _ => return None,
+        },
         Type::Task(item) => match name {
             "wait" => (vec![], Type::clone(item), B::TaskWait),
             "is_done" => (vec![], Bool, B::TaskIsDone),
@@ -370,6 +388,7 @@ mod tests {
             Type::option(Type::Str),
             Type::result(Type::Str),
             Type::task(Type::Str),
+            Type::Prompt,
             Type::Int,
             Type::Float,
         ];

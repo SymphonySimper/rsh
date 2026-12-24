@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::bytecode::{Builtin, Op, Program};
 use crate::commands::{self, Host};
+use crate::prompt::{Canvas, Painter, Shell};
 use crate::tasks::{Output, Task};
 use crate::value::{Closure, Data, Failure, Value};
 pub use values::compare;
@@ -57,6 +58,12 @@ pub struct Vm<'p> {
     pub host: Option<&'p mut dyn Host>,
     /// Whether this is not the main thread, so the keyboard is not ours.
     pub in_task: bool,
+    /// What the interactive shell knows, if this runs in it.
+    pub shell: Option<Shell>,
+    /// The prompt that this draws.
+    pub canvas: Option<Arc<Canvas>>,
+    /// What `shell::set_prompt` was given.
+    pub painter: Option<Arc<Painter>>,
     /// Tasks started from here.
     pub tasks: Vec<Arc<Task>>,
 }
@@ -90,6 +97,9 @@ impl<'p> Vm<'p> {
             interrupt: Arc::default(),
             host: None,
             in_task: false,
+            shell: None,
+            canvas: None,
+            painter: None,
             tasks: Vec::new(),
         }
     }

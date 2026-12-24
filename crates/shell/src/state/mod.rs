@@ -42,8 +42,6 @@ pub struct State {
     previous: Option<PathBuf>,
     pub tasks: Tasks,
     warned: bool,
-    /// The status of the last line.
-    pub last: i32,
     /// Whether there is a user to ask. Not in a task.
     pub attended: bool,
 }
@@ -60,7 +58,6 @@ impl State {
             previous: None,
             tasks: Tasks::default(),
             warned: false,
-            last: 0,
             attended: true,
         }
     }
@@ -265,7 +262,6 @@ impl State {
                     return Some(Err((why.to_owned(), 1)));
                 }
             }
-            "status" => out = format!("{}\n", self.last),
             "tasks" => match args {
                 [] => out = self.tasks.list(),
                 [id, ..] => match self.tasks.output(id) {
@@ -425,7 +421,7 @@ fn wants_help(args: &[String]) -> bool {
 fn shows(name: &str, args: &[String]) -> bool {
     let first = args.first().map(String::as_str);
     match name {
-        "which" | "help" | "history" | "status" => true,
+        "which" | "help" | "history" => true,
         "z" if matches!(first, Some("-l" | "--list")) => true,
         "tasks" if !matches!(first, Some("-k" | "--kill")) => true,
         _ => wants_help(args) && COMMANDS.iter().any(|(own, ..)| *own == name),

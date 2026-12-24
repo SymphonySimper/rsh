@@ -17,25 +17,43 @@ There is no `echo`: `print("hello")` works here as in a script, and `<<<` passes
 
 ## The prompt
 
-The first row is the current directory and the git branch. You type on the second row. The `>` is red if the last line failed, and `status` shows the exit status.
+The first row is the current directory and the git branch. You type on the second row. The `>` is red if the last line failed, and `shell::status()` shows the exit status.
 
-The prompt never waits for git. In a slow repository, the branch appears at the end of its row a moment later, and nothing else moves. Colours are those of your terminal, so the prompt fits its theme.
-
-To change it, set `RSH_PROMPT` in the [configuration](#configuration). This is the usual one:
+You can draw it with a function of your own. Put it in your [configuration](#configuration), or try it at the prompt first. This is the usual one:
 
 ```rsh
-env::set("RSH_PROMPT", "path branch newline >");
+shell::set_prompt(|p| {
+    p.add(color::bold(color::blue(shell::path())));
+    p.slow(|| color::purple(shell::branch().unwrap_or("")));
+    p.new_line();
+    let mark = if shell::status() == 0 { color::blue(">") } else { color::red(">") };
+    p.add(color::bold(mark));
+});
 ```
 
-| Word | Shows |
-| --- | --- |
-| `path` | the current directory |
-| `branch` | the git branch |
-| `status` | the exit status, if the last line failed |
-| `user` | your name |
-| `newline` | what follows is on the row you type on |
+- `p.add(text)` shows text at once.
+- `p.slow(|| ...)` is for what takes time, such as reading a file or running a program. It runs in the background, and is filled in when it is there.
+- `p.new_line()` goes on in a new row. You type on the last one.
 
-Anything else is shown as it is. Add a colour after a colon: `path:green`. There are `red`, `green`, `yellow`, `blue`, `purple`, `cyan`, `grey` and `plain`. Leave out `branch` for a prompt without it, or `newline` for a prompt on one row, as in `"path $"`. On one row, a branch that takes long to find is left out, as it would push what you type away.
+There is a space between parts, and an empty one is left out. [`color`](functions.md#color-red) has the colours, and [`shell`](functions.md#shell-status) knows the path, the branch and the status. You can use everything else too:
+
+```rsh
+fn cluster() -> str {
+    match $(kubectl config current-context) {
+        Ok(name) => color::cyan(name),
+        Err(_) => "",
+    }
+}
+
+shell::set_prompt(|p| {
+    p.add(shell::path());
+    p.slow(cluster);
+    p.new_line();
+    p.add("$");
+});
+```
+
+The prompt never makes you wait, whatever the function does. If the whole function takes too long, you get a plain `>`, and the rows above are filled in later. The row you type on never changes, so what you type never moves. If the function fails, you get the usual prompt and a message.
 
 ## Completion
 

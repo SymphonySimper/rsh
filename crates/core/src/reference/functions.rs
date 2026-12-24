@@ -153,6 +153,31 @@ pub const GROUPS: &[Group] = reference! {
         /// ```
         has(program);
     }
+    "shell" "`shell`: the interactive shell" {
+        /// The exit status of the last line: 0 if it worked.
+        ///
+        /// Like everything in this module, it is only there at the prompt and in `config.rsh`.
+        status();
+        /// The current directory, with `~` for your home directory.
+        path();
+        /// The git branch, or the start of the commit's name. `None` outside a repository.
+        ///
+        /// This reads a file, so call it in a slow part of the prompt.
+        branch();
+        /// Draws the prompt with a function of yours, from the next prompt on.
+        ///
+        /// It adds parts, which are shown with a space between them. The shell never waits for it: what is not there in time is filled in later. If it fails, you get the usual prompt and a message.
+        ///
+        /// ```rsh
+        /// shell::set_prompt(|p| {
+        ///     p.add(color::cyan(shell::path()));
+        ///     p.slow(|| shell::branch().unwrap_or(""));
+        ///     p.new_line();
+        ///     p.add(if shell::status() == 0 { "$" } else { color::red("$") });
+        /// });
+        /// ```
+        set_prompt(draw);
+    }
     "task" "`task`: work in the background" {
         /// Starts work in the background, and goes on at once.
         ///

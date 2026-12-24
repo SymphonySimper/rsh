@@ -110,7 +110,8 @@ impl<'s> Compiler<'s> {
         dst: Reg,
         span: Span,
     ) -> Type {
-        if self.check_module(module)
+        let usable = self.check_module(module);
+        if usable
             && let Some(args) = args.filter(|_| signatures::is_function(module.text, name.text))
         {
             return self.builtin_call(module.text, name.text, args, dst, span);
@@ -118,7 +119,7 @@ impl<'s> Compiler<'s> {
         for arg in args.unwrap_or_default() {
             self.expr(arg, None, DISCARD);
         }
-        let Some(known) = signatures::functions(module.text) else {
+        let Some(known) = signatures::functions(module.text).filter(|_| usable) else {
             return Type::Unknown;
         };
         let full = format!("{}::{}", module.text, name.text);

@@ -555,6 +555,14 @@ fn text_for_programs() {
 }
 
 #[test]
+fn keeps_the_shell_module_out() {
+    refuses(
+        "print(shell::path());",
+        &["the module `shell` is not for scripts"],
+    );
+}
+
+#[test]
 fn keeps_shell_commands_out() {
     refuses(
         "$(cp a b)?; $(git log | cat)?;",

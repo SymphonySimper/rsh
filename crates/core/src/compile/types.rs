@@ -105,6 +105,7 @@ impl<'s> Compiler<'s> {
             Type::Option(t) => format!("Option<{}>", self.show(&t)),
             Type::Result(t) => format!("Result<{}>", self.show(&t)),
             Type::Task(t) => format!("Task<{}>", self.show(&t)),
+            Type::Prompt => "Prompt".to_owned(),
             Type::Struct(i) => self.structs[i as usize].name.to_owned(),
             Type::Enum(i) => self.enums[i as usize].name.to_owned(),
             Type::Fn(f) => {

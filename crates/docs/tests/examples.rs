@@ -57,8 +57,15 @@ fn blocks(page: &str) -> Vec<(&str, String)> {
     found
 }
 
-fn mistakes(src: &str) -> String {
-    let diags = check(src).err().unwrap_or_default();
+/// The prompt and `config.rsh` have every module, and one that scripts lack.
+fn mistakes(name: &str, src: &str) -> String {
+    let diags = if name == "shell.md" || src.contains("shell::") {
+        let result = Session::default().check_code(src);
+        result.err().map(|rejected| rejected.diags)
+    } else {
+        check(src).err()
+    };
+    let diags = diags.unwrap_or_default();
     diags.iter().map(|d| d.render("example", src)).collect()
 }
 
@@ -69,17 +76,10 @@ fn examples_are_right() {
     let mut count = 0;
     for (name, text) in pages().into_iter().chain(items) {
         let blocks = blocks(&text);
-        // The prompt and `config.rsh` have every module.
-        let modules = if name == "shell.md" {
-            "use std::*;\n"
-        } else {
-            ""
-        };
         for (at, (kind, src)) in blocks.iter().enumerate() {
-            let src = &format!("{modules}{src}");
             match *kind {
-                "rsh" => assert_eq!(mistakes(src), "", "in {name}"),
-                "rsh,refused" => assert_ne!(mistakes(src), "", "in {name}:\n{src}"),
+                "rsh" => assert_eq!(mistakes(&name, src), "", "in {name}"),
+                "rsh,refused" => assert_ne!(mistakes(&name, src), "", "in {name}:\n{src}"),
                 _ => continue,
             }
             count += 1;
@@ -136,13 +136,13 @@ fn cheat_sheet_is_right() {
                 let line = code.strip_suffix(" &").unwrap_or(code);
                 let command = Session::split(line).is_ok();
                 assert!(
-                    command || mistakes(&format!("{code};")).is_empty(),
+                    command || mistakes("", &format!("{code};")).is_empty(),
                     "{code}"
                 );
                 continue;
             }
-            let alone = mistakes(&format!("{BEFORE}{code}"));
-            let ended = mistakes(&format!("{BEFORE}{code};"));
+            let alone = mistakes("", &format!("{BEFORE}{code}"));
+            let ended = mistakes("", &format!("{BEFORE}{code};"));
             assert!(alone.is_empty() || ended.is_empty(), "{code}\n{ended}");
         }
     }

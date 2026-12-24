@@ -61,6 +61,7 @@ Follow the Linux kernel style:
 ## Shell
 
 - `line::is_code` decides whether a line is code or a command. A command line is parsed by `core` in its own mode, where `;`, `&&`, `||` and `*` work.
+- The prompt is a function in rsh (`shell/src/prompt.rsh`), which `core/src/prompt.rs` runs in a thread. The shell shows what is there after a moment, and never changes the row that the user types on.
 - Built-in commands never guess: with an option they do not know, the program of the same name runs instead.
 - A built-in must not read the keyboard or a device, as nothing could stop it. See `files::may_block`.
 - `foreground` gives a program the terminal. Programs copy the signals that the shell blocks, so it unblocks them while starting one.

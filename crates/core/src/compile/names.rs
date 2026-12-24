@@ -131,6 +131,12 @@ impl<'s> Compiler<'s> {
             self.unknown_module(name, "enum or module");
             return false;
         }
+        if name.text == signatures::SHELL && self.given.is_none() {
+            let diag = Diag::new(name.span, "the module `shell` is not for scripts");
+            let help = "it is about the interactive shell: use it at the prompt or in `config.rsh`";
+            self.diags.push(diag.help(help));
+            return false;
+        }
         if !self.has_module(name.text) {
             let text = name.text;
             // Once is enough: the rest of the script is right with it.

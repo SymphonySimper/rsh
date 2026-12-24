@@ -13,6 +13,7 @@ use std::thread::Builder;
 use std::time::Duration;
 
 use crate::bytecode::{Code, Program};
+use crate::prompt::Shell;
 use crate::value::{Closure, Data, Failure, Value};
 use crate::vm::{Halt, Vm, typed};
 
@@ -22,7 +23,7 @@ pub type Output = Arc<Mutex<Box<dyn Write + Send>>>;
 
 /// Deep calls need the same room as in the main thread. The system only
 /// provides what is used.
-const STACK: usize = 8 << 20;
+pub const STACK: usize = 8 << 20;
 /// How soon waiting notices Ctrl+C.
 const TICK: Duration = Duration::from_millis(50);
 
@@ -165,7 +166,7 @@ impl Drop for Finisher {
 }
 
 /// What a thread needs for a virtual machine of its own.
-struct Seed {
+pub struct Seed {
     code: Arc<Code>,
     consts: Vec<Plain>,
     args: Vec<String>,
@@ -173,10 +174,11 @@ struct Seed {
     out: Output,
     live: bool,
     interrupt: Arc<AtomicBool>,
+    shell: Option<Shell>,
 }
 
 impl Seed {
-    fn new(vm: &Vm) -> Self {
+    pub fn new(vm: &Vm) -> Self {
         Self {
             code: Arc::clone(&vm.program.code),
             consts: vm.program.consts.iter().map(Plain::from).collect(),
@@ -185,10 +187,11 @@ impl Seed {
             out: Arc::clone(&vm.out),
             live: vm.live,
             interrupt: Arc::clone(&vm.interrupt),
+            shell: vm.shell,
         }
     }
 
-    fn program(&self) -> Program {
+    pub fn program(&self) -> Program {
         Program {
             code: Arc::clone(&self.code),
             consts: self.consts.iter().map(Value::from).collect(),
@@ -197,10 +200,11 @@ impl Seed {
         }
     }
 
-    fn vm<'p>(&self, program: &'p Program) -> Vm<'p> {
+    pub fn vm<'p>(&self, program: &'p Program) -> Vm<'p> {
         let mut vm = Vm::new(program, self.args.clone(), Arc::clone(&self.out), self.live);
         vm.env = self.env.clone();
         vm.interrupt = Arc::clone(&self.interrupt);
+        vm.shell = self.shell;
         vm.in_task = true;
         vm
     }

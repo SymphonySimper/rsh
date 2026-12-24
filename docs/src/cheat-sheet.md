@@ -106,7 +106,7 @@ Here you type commands without `$(...)`, as in the others.
 | See what runs there | `jobs` | `jobs` | `tasks` |
 | See its output | goes to the screen | goes to the screen | `tasks 1` |
 | Stop it | `kill %1` | `kill %1` | `tasks -k 1` |
-| Exit status of the last line | `echo $?` | `echo $status` | `status` |
+| Exit status of the last line | `echo $?` | `echo $status` | `shell::status()` |
 | Find an earlier line | Ctrl+R | Ctrl+R | Ctrl+R |
 | Edit the line in an editor | Ctrl+X Ctrl+E | Alt+E | Alt+E |
 | Settings | `~/.bashrc` | `~/.config/fish/config.fish` | ~/.config/rsh/config.rsh |

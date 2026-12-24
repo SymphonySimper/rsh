@@ -483,6 +483,20 @@ pub enum Builtin {
     AbsFloat,
 
     Spawn,
+
+    ShellStatus,
+
+    ShellPath,
+
+    ShellBranch,
+
+    SetPrompt,
+
+    PromptAdd,
+
+    PromptSlow,
+
+    PromptNewLine,
     ParMap,
     TaskWait,
     TaskIsDone,

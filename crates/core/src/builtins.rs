@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use crate::bytecode::Builtin as B;
 use crate::commands::{find_program, reason};
 use crate::files::{self, Full};
+use crate::prompt::{self, Painter, Part};
 use crate::value::{Data, Failure, Value};
 use crate::vm::{Halt, Vm, compare, typed};
 use crate::{glob, paths, tasks};
@@ -289,6 +290,23 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         B::Spawn => {
             let work = vm.take(base);
             tasks::spawn(vm, &work)?
+        }
+        B::ShellStatus => Value::Int(vm.shell.map_or(0, |shell| shell.status).into()),
+        B::ShellPath => Value::str(vm.shell.map(|shell| (shell.path)()).unwrap_or_default()),
+        B::ShellBranch => option(vm.shell.and_then(|shell| (shell.branch)()).map(Value::str)),
+        B::SetPrompt => {
+            let work = vm.take(base);
+            vm.painter = Some(Painter::new(vm, &work));
+            Value::Unit
+        }
+        B::PromptAdd => {
+            let text = arg!(1, Str).to_string();
+            prompt::add(vm, Part::Text(text))?
+        }
+        B::PromptNewLine => prompt::add(vm, Part::NewLine)?,
+        B::PromptSlow => {
+            let work = vm.take(base + 1);
+            prompt::add_slow(vm, &work)?
         }
         B::ParMap => {
             let (list, by) = (arg!(0, List), vm.take(base + 1));

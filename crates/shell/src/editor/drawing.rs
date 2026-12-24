@@ -14,7 +14,7 @@ impl Editor<'_> {
     pub(super) fn layout(&self, width: usize) -> Layout {
         let mut layout = Layout {
             text: String::new(),
-            row: usize::from(self.prompt.has_title()),
+            row: self.prompt.above(),
             col: self.prompt.mark().1,
             cursor: (0, 0),
             width,
@@ -45,8 +45,8 @@ impl Editor<'_> {
             queue!(out, MoveUp(self.row as u16))?;
         }
         write!(out, "\r")?;
-        if self.prompt.has_title() {
-            write!(out, "{}\x1b[K\r\n", self.prompt.title(width))?;
+        for title in self.prompt.titles(width) {
+            write!(out, "{title}\x1b[K\r\n")?;
         }
         write!(out, "{}{}", self.prompt.mark().0, layout.text)?;
         let mut end = layout.row;

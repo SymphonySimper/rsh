@@ -139,6 +139,7 @@ pub fn owner(ty: &Type) -> &'static str {
         Type::Option(_) => "Option",
         Type::Result(_) => "Result",
         Type::Task(_) => "Task",
+        Type::Prompt => "Prompt",
         Type::Int => "int",
         Type::Float => "float",
         _ => "-",
@@ -153,6 +154,7 @@ fn receiver(owner: &str, types: &mut Unifier) -> Type {
         "Option" => Type::option(types.fresh()),
         "Result" => Type::result(types.fresh()),
         "Task" => Type::task(types.fresh()),
+        "Prompt" => Type::Prompt,
         "int" => Type::Int,
         "float" => Type::Float,
         _ => Type::Unknown,
@@ -230,7 +232,7 @@ mod tests {
     fn covers_everything() {
         let modules = signatures::MODULES.iter().map(|(name, _)| *name);
         let types = [
-            "", "str", "path", "List", "Option", "Result", "Task", "int", "float",
+            "", "str", "path", "List", "Option", "Result", "Task", "Prompt", "int", "float",
         ];
         for owner in modules.chain(types) {
             let mut types = Unifier::default();

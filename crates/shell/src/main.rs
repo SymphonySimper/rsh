@@ -87,14 +87,8 @@ fn run_task() -> ExitCode {
         eprint!("{USAGE}");
         return ExitCode::from(2);
     };
-    let mut state = State::new(dirs::data_dir(), Arc::default());
-    state.attended = false;
-    let mut shell = Shell {
-        session: Session::default(),
-        state,
-        completer: Completer::default(),
-        status: 0,
-    };
+    let mut shell = Shell::new(State::new(dirs::data_dir(), Arc::default()));
+    shell.state.attended = false;
     shell.run_code(source, "input");
     if shell.status == 0 {
         shell.run_commands(line);
@@ -124,12 +118,8 @@ fn run() -> io::Result<i32> {
 
     let data = dirs::data_dir();
     let mut history = History::open(&data);
-    let mut shell = Shell {
-        session: Session::default(),
-        state: State::new(data, interrupt),
-        completer: Completer::default(),
-        status: 0,
-    };
+    let mut shell = Shell::new(State::new(data, interrupt));
+    shell.use_usual_prompt();
     shell.load_config();
     // What the next line starts with.
     let mut line = String::new();
@@ -148,11 +138,11 @@ fn run() -> io::Result<i32> {
             println!("{message}");
         }
         fresh_row()?;
-        let format = shell.session.env().get(prompt::VARIABLE).cloned();
-        let format = format.or_else(|| std::env::var(prompt::VARIABLE).ok());
-        let mut prompt = Prompt::new(format.as_deref(), shell.status);
+        let mut prompt = shell.prompt();
         let start = std::mem::take(&mut line);
-        match editor::read(&mut prompt, &mut history, &mut shell, start)? {
+        let read = editor::read(&mut prompt, &mut history, &mut shell, start)?;
+        prompt.stop();
+        match read {
             Read::End => shell.run_line("exit"),
             Read::Cancelled => shell.status = 130,
             Read::Go(dir, rest) => {
@@ -200,6 +190,17 @@ fn config_file() -> Option<PathBuf> {
 }
 
 impl Shell {
+    fn new(state: State) -> Self {
+        let mut session = Session::default();
+        session.shell = Some(prompt::facts(0));
+        Self {
+            session,
+            state,
+            completer: Completer::default(),
+            status: 0,
+        }
+    }
+
     fn load_config(&mut self) {
         let Some(file) = config_file() else { return };
         // Having none is normal.
@@ -210,7 +211,7 @@ impl Shell {
 
     fn run_line(&mut self, line: &str) {
         self.state.interrupt.store(false, Ordering::Relaxed);
-        self.state.last = self.status;
+        self.session.shell = Some(prompt::facts(self.status));
         if let Some(line) = line::in_background(line) {
             self.status = self.start_task(line);
             return;
@@ -225,6 +226,26 @@ impl Shell {
         if line.trim_start().starts_with("learn") {
             self.completer.forget();
         }
+    }
+
+    fn use_usual_prompt(&mut self) {
+        self.run_code(prompt::USUAL, "the usual prompt");
+    }
+
+    /// Starts the next prompt. Falls back to the usual one if that of the user
+    /// fails.
+    fn prompt(&mut self) -> Prompt {
+        self.session.shell = Some(prompt::facts(self.status));
+        let paint = |shell: &Self| Prompt::new(shell.session.paint().unwrap_or_default());
+        let prompt = paint(self);
+        let Some(message) = prompt.failure() else {
+            return prompt;
+        };
+        eprintln!("error: in the prompt: {message}");
+        let status = self.status;
+        self.use_usual_prompt();
+        self.status = status;
+        paint(self)
     }
 
     /// Runs a line in the background. What can be wrong with it is said now.

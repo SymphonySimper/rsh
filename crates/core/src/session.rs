@@ -12,6 +12,7 @@ use crate::commands::Host;
 use crate::compile::compile_line;
 use crate::diag::{Diag, Span};
 use crate::parser::{Link, parse, parse_line};
+use crate::prompt::{Canvas, Painter, Shell};
 use crate::reference;
 use crate::tasks::Task;
 use crate::types::Type;
@@ -34,6 +35,9 @@ pub struct Session {
     env: BTreeMap<String, String>,
     /// Still going when the line that started them ended.
     tasks: Vec<Arc<Task>>,
+    /// For the functions in `shell`.
+    pub shell: Option<Shell>,
+    painter: Option<Arc<Painter>>,
 }
 
 /// A line that did not pass its checks.
@@ -56,6 +60,12 @@ impl From<Diag> for Rejected {
 impl Session {
     pub fn env(&self) -> &BTreeMap<String, String> {
         &self.env
+    }
+
+    /// Starts to draw the prompt, if a function for it was set.
+    pub fn paint(&self) -> Option<Arc<Canvas>> {
+        let painter = self.painter.as_ref()?;
+        Some(painter.paint(self.shell?, &self.env))
     }
 
     /// Failures of tasks that have ended, and that nobody waited for.
@@ -146,6 +156,13 @@ impl Session {
         items.map(|item| format!("{}\n", item.text)).collect()
     }
 
+    /// Checks code without running it.
+    pub fn check_code(&self, code: &str) -> Result<(), Rejected> {
+        let before = self.definitions();
+        self.compile(&parse(&(before.clone() + code))?, before.len() as u32)?;
+        Ok(())
+    }
+
     /// Checks all commands of a line without running any.
     pub fn check(&self, line: &str) -> Result<(), Rejected> {
         let before = self.definitions();
@@ -224,11 +241,13 @@ impl Session {
         let mut vm = Vm::new(&program, Vec::new(), Arc::new(Mutex::new(out)), true);
         vm.env = std::mem::take(&mut self.env);
         vm.interrupt = Arc::clone(interrupt);
+        vm.shell = self.shell;
         vm.host = Some(host);
         vm.load(self.values.clone());
         let result = vm.run();
         self.env = std::mem::take(&mut vm.env);
         self.tasks.append(&mut vm.tasks);
+        self.painter = vm.painter.take().or(self.painter.take());
 
         // After an early end some variables were never set, so keep the old.
         if matches!(result, Ok(ref value) if !matches!(value, Value::Err(_))) {
