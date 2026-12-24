@@ -800,6 +800,7 @@ fn refuses_to_ignore_a_program() {
 }
 
 /// What a program wrote.
+#[cfg(unix)]
 const READ: &str = "fn read(c: Command) -> Result<str> { Ok(c.output()?.exit_ok()?.stdout) }";
 
 #[cfg(unix)]
