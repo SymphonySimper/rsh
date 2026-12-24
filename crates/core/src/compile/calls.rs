@@ -54,12 +54,12 @@ impl<'s> Compiler<'s> {
             Some(Found::Local(reg, ty, _)) => {
                 return self.call_value(reg, &ty, name, args, dst, span);
             }
-            Some(Found::Capture(..)) => {
+            None if !self.statics.contains_key(name) => {}
+            _ => {
                 let reg = self.alloc(span);
                 let ty = self.name(name, reg, callee.span);
                 return self.call_value(reg, &ty, name, args, dst, span);
             }
-            None => {}
         }
         if let Some(function) = self.function(name, callee.span) {
             let base = self.args(span, name, &function.params, args);

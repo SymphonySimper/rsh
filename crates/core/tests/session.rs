@@ -107,6 +107,22 @@ fn keeps_functions_and_types() {
     ]);
 }
 
+#[test]
+fn keeps_values_of_items() {
+    check(&[
+        ("static A: int = { print(\"once\"); 1 };", ""),
+        ("A", "once\n1"),
+        ("A + 1", "2"),
+        ("fn f() -> int { A * 10 }", ""),
+        ("f()", "10"),
+        ("static A: int = \"x\";", "expected `int`, found `str`"),
+        ("A", "1"),
+        ("static A: int = 5;", ""),
+        ("f()", "50"),
+        ("static F: fn() -> int = f;", "`F` holds a function"),
+    ]);
+}
+
 /// A function for each system is kept, and a new one only replaces those that
 /// it stands for.
 #[test]

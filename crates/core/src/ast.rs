@@ -7,6 +7,7 @@ use crate::systems::Systems;
 pub struct Script<'s> {
     pub uses: Vec<Use<'s>>,
     pub functions: Vec<Function<'s>>,
+    pub statics: Vec<Static<'s>>,
     pub structs: Vec<Struct<'s>>,
     pub enums: Vec<Enum<'s>>,
     pub body: Block<'s>,
@@ -39,6 +40,15 @@ pub struct Function<'s> {
     pub params: Vec<Param<'s>>,
     pub ret: Option<TypeExpr<'s>>,
     pub body: Block<'s>,
+}
+
+/// `static NAME: str = "text";`
+#[derive(Debug)]
+pub struct Static<'s> {
+    pub span: Span,
+    pub name: Name<'s>,
+    pub ty: TypeExpr<'s>,
+    pub value: Expr<'s>,
 }
 
 #[derive(Debug)]

@@ -227,20 +227,14 @@ impl Program {
 /// are not installed.
 ///
 /// Paths are left out, as the script may create them itself.
-fn missing_programs(program: &Program, mut funcs: Vec<u16>, path: Option<&str>) -> Vec<Diag> {
+fn missing_programs(program: &Program, funcs: Vec<u16>, path: Option<&str>) -> Vec<Diag> {
     let mut used = Vec::new();
-    let mut at = 0;
-    while let Some(func) = funcs.get(at) {
-        for op in &program.code.funcs[*func as usize].code {
-            match op {
-                Op::Call { func, .. } | Op::Closure { func, .. } if !funcs.contains(func) => {
-                    funcs.push(*func);
-                }
-                Op::Command { index, .. } => used.push(*index),
-                _ => {}
-            }
-        }
-        at += 1;
+    for func in program.code.reach(funcs) {
+        let code = &program.code.funcs[func as usize].code;
+        used.extend(code.iter().filter_map(|op| match op {
+            Op::Command { index, .. } => Some(*index),
+            _ => None,
+        }));
     }
     let mut seen: Vec<&str> = Vec::new();
     let mut missing = Vec::new();

@@ -1,7 +1,7 @@
 //! Tells code from commands, and finds the word being typed.
 
-const KEYWORDS: [&str; 11] = [
-    "use", "pub", "let", "fn", "struct", "enum", "if", "match", "for", "while", "loop",
+const KEYWORDS: [&str; 12] = [
+    "use", "pub", "let", "static", "fn", "struct", "enum", "if", "match", "for", "while", "loop",
 ];
 /// What can follow a variable, with a space around it.
 const OPERATORS: [&str; 18] = [

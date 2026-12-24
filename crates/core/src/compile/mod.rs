@@ -15,13 +15,14 @@ mod names;
 pub(crate) use names::{closest, list};
 mod operators;
 mod places;
+mod statics;
 mod types;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::ast::{Block, Name, Script};
-use crate::bytecode::{Code, CommandPlan, Func, Op, Program, Reg, Shape, Variable};
+use crate::bytecode::{Code, CommandPlan, Func, Op, Program, Reg, Shape, Static, Variable};
 use crate::diag::{Diag, Span};
 use crate::entry::Entry;
 use crate::ids::Builtin;
@@ -153,6 +154,8 @@ struct Compiler<'s> {
     modules: Vec<&'s str>,
     all_modules: bool,
     functions: HashMap<&'s str, Signature>,
+    /// Items with a value: which one it is, its type, and where it is.
+    statics: HashMap<&'s str, (u16, Type, Span)>,
     named: HashMap<&'s str, Type>,
     structs: Vec<StructInfo<'s>>,
     enums: Vec<EnumInfo<'s>>,
@@ -163,6 +166,7 @@ struct Compiler<'s> {
     compare_later: Vec<(Span, Type)>,
 
     funcs: Vec<Option<Func>>,
+    static_funcs: Vec<Static>,
     consts: Vec<Value>,
     shapes: Vec<Shape>,
     commands: Vec<CommandPlan>,
@@ -280,6 +284,8 @@ impl<'s> Compiler<'s> {
             );
         }
 
+        self.static_types(script);
+
         for (i, def) in script.functions.iter().enumerate() {
             let Signature { params, ret, .. } = self.functions[def.name.text].clone();
             self.systems = def.systems;
@@ -291,6 +297,7 @@ impl<'s> Compiler<'s> {
             self.body(&ret, end, |c, dst| c.block(&def.body, Some(&ret), dst));
             self.funcs[i + 1] = self.end_function();
         }
+        self.static_values(script);
         // A line at the prompt runs only here.
         self.systems = match self.given {
             Some(_) => Systems::here(),
@@ -454,12 +461,18 @@ impl<'s> Compiler<'s> {
                 .dedup_by(|a, b| a.span == b.span && a.message == b.message);
             return Err(self.diags);
         }
+        let code = Code {
+            funcs: self.funcs.into_iter().flatten().collect(),
+            shapes: self.shapes,
+            commands: self.commands,
+            statics: self.static_funcs,
+        };
+        let circles = statics::circles(&code, &self.statics);
+        if !circles.is_empty() {
+            return Err(circles);
+        }
         Ok(Program {
-            code: Arc::new(Code {
-                funcs: self.funcs.into_iter().flatten().collect(),
-                shapes: self.shapes,
-                commands: self.commands,
-            }),
+            code: Arc::new(code),
             consts: self.consts,
             needs: self
                 .needs

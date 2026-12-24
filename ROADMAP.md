@@ -33,12 +33,11 @@ pub fn push() -> Result<()> {
 }
 ```
 
-## 1. `mod` and `static`
+## 1. `mod`
 
 - `mod web;` reads `web.rsh`, or `web/run.rsh`. Its `pub` functions are called as `web::dev()`.
 - The commands of a script are the `pub fn`s of the file that is started. With `pub mod web;`, those of `web` are there as `run web dev`. A plain `mod` adds none, so helpers stay hidden.
 - The directory is set once, for the command that was typed: `run web dev` starts in `web/`, but calling `web::dev()` changes nothing.
-- `static COMMIT: str = cmd!("git rev-parse HEAD").output()?.exit_ok()?.stdout.trim_end();` is there for all functions of the file. It runs when it is first used, so that help and Tab never wait for it. If it fails, the script stops with that error.
 
 ## 2. Names from Rust
 

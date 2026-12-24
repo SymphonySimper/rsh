@@ -38,6 +38,11 @@ pub enum Op {
         dst: Reg,
         index: u32,
     },
+    /// The value of an item for the whole file.
+    Static {
+        dst: Reg,
+        index: u16,
+    },
     /// Copies a register.
     Copy {
         dst: Reg,
@@ -419,6 +424,36 @@ pub struct Code {
     pub funcs: Vec<Func>,
     pub shapes: Vec<Shape>,
     pub commands: Vec<CommandPlan>,
+    pub statics: Vec<Static>,
+}
+
+/// An item with a value for the whole file.
+#[derive(Debug)]
+pub struct Static {
+    pub name: String,
+    /// Computes the value.
+    pub func: u16,
+}
+
+impl Code {
+    /// These functions and all that they can get to.
+    pub fn reach(&self, mut funcs: Vec<u16>) -> Vec<u16> {
+        let mut at = 0;
+        while let Some(func) = funcs.get(at) {
+            for op in &self.funcs[*func as usize].code {
+                let next = match op {
+                    Op::Call { func, .. } | Op::Closure { func, .. } => *func,
+                    Op::Static { index, .. } => self.statics[*index as usize].func,
+                    _ => continue,
+                };
+                if !funcs.contains(&next) {
+                    funcs.push(next);
+                }
+            }
+            at += 1;
+        }
+        funcs
+    }
 }
 
 #[derive(Debug)]

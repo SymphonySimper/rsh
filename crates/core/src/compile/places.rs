@@ -100,6 +100,12 @@ impl<'s> Compiler<'s> {
                     );
                     None
                 }
+                None if self.statics.contains_key(name) => {
+                    let diag = Diag::new(expr.span, format!("`{name}` cannot be changed"));
+                    self.diags
+                        .push(diag.help(format!("change a copy: `let mut copy = {name};`")));
+                    None
+                }
                 None => {
                     self.unknown_name(expr.span, name, false);
                     None

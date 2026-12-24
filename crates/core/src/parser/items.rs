@@ -1,6 +1,8 @@
 //! Functions, structs, enums and types.
 
-use crate::ast::{Block, Enum, Expr, Function, Param, Script, Struct, TypeExpr, TypeKind, Use};
+use crate::ast::{
+    Block, Enum, Expr, Function, Param, Script, Static, Struct, TypeExpr, TypeKind, Use,
+};
 use crate::diag::{Diag, Span};
 use crate::lexer::Tok;
 
@@ -10,6 +12,7 @@ impl<'s> Parser<'s> {
     pub(super) fn script(&mut self) -> PResult<Script<'s>> {
         let mut uses = Vec::new();
         let mut functions = Vec::new();
+        let mut statics = Vec::new();
         let mut structs = Vec::new();
         let mut enums = Vec::new();
         let start = self.token.span;
@@ -28,6 +31,11 @@ impl<'s> Parser<'s> {
                 "fn" | "pub" | "#" if self.token.tok != Tok::RawStr => {
                     functions.push(self.function()?);
                 }
+                "static" if self.at("static") => statics.push(self.static_def()?),
+                "const" if self.at("const") => {
+                    let diag = Diag::new(self.token.span, "rsh has no `const`");
+                    return Err(diag.help("use `static`, which is computed when it is first used"));
+                }
                 "struct" if self.at("struct") => structs.push(self.struct_def()?),
                 "enum" if self.at("enum") => enums.push(self.enum_def()?),
                 _ => self.stmt(&mut stmts, &mut tail)?,
@@ -36,6 +44,7 @@ impl<'s> Parser<'s> {
         Ok(Script {
             uses,
             functions,
+            statics,
             structs,
             enums,
             body: Block {
@@ -115,6 +124,23 @@ impl<'s> Parser<'s> {
             params,
             ret,
             body,
+        })
+    }
+
+    fn static_def(&mut self) -> PResult<Static<'s>> {
+        let start = self.token.span;
+        self.advance()?;
+        let name = self.name("a name")?;
+        self.expect(":")?;
+        let ty = self.type_expr()?;
+        self.expect("=")?;
+        let value = self.expr()?;
+        self.expect(";")?;
+        Ok(Static {
+            span: self.since(start),
+            name,
+            ty,
+            value,
         })
     }
 

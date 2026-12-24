@@ -18,7 +18,7 @@ use crate::commands::Step;
 use crate::exit::Exit;
 use crate::prompt::Shell;
 use crate::value::{Closure, Data, Failure, Value};
-use crate::vm::{Halt, Vm, typed};
+use crate::vm::{Halt, Shared, Statics, Vm, typed};
 
 /// Where output goes, shared by a script and its tasks. Each writes whole
 /// lines.
@@ -116,7 +116,7 @@ pub struct Task {
     seen: AtomicBool,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Whoever crashed while holding it has already been reported.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -159,10 +159,11 @@ impl Task {
 }
 
 fn crashed() -> Halt {
-    Halt::Panic {
+    Halt::Panic(Failure {
         message: "a task crashed, which is a mistake in rsh".to_owned(),
+        code: 1,
         pos: 0,
-    }
+    })
 }
 
 /// Ends a task even if its thread crashes, or others would wait forever.
@@ -185,6 +186,7 @@ pub struct Seed {
     live: bool,
     interrupt: Arc<AtomicBool>,
     shell: Option<Shell>,
+    statics: Shared,
 }
 
 impl Seed {
@@ -199,6 +201,7 @@ impl Seed {
             live: vm.live,
             interrupt: Arc::clone(&vm.interrupt),
             shell: vm.shell,
+            statics: vm.statics.share(),
         }
     }
 
@@ -220,6 +223,7 @@ impl Seed {
         vm.caller_dir = self.caller_dir.clone();
         vm.interrupt = Arc::clone(&self.interrupt);
         vm.shell = self.shell;
+        vm.statics = Statics::of_task(&self.statics);
         vm.in_task = true;
         vm
     }

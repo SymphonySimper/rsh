@@ -2,6 +2,7 @@
 
 mod commands;
 mod output;
+mod statics;
 mod values;
 
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ use crate::ids::Builtin;
 use crate::prompt::{Canvas, Painter, Shell};
 use crate::tasks::{Output, Task};
 use crate::value::{Closure, Data, Failure, Value};
+pub use statics::{Shared, Statics};
 pub use values::compare;
 
 /// Calls inside calls before giving up. Each one costs a few registers.
@@ -27,10 +29,7 @@ const MAX_NESTED: u32 = 200;
 #[derive(Clone, Debug)]
 pub enum Halt {
     /// Something the checker could not rule out, such as dividing by zero.
-    Panic {
-        message: String,
-        pos: u32,
-    },
+    Panic(Failure),
     Exit(i32),
 }
 
@@ -69,6 +68,7 @@ pub struct Vm<'p> {
     pub canvas: Option<Arc<Canvas>>,
     /// What `shell::set_prompt` was given.
     pub painter: Option<Arc<Painter>>,
+    pub statics: Statics,
     /// Tasks started from here.
     pub tasks: Vec<Arc<Task>>,
 }
@@ -106,6 +106,7 @@ impl<'p> Vm<'p> {
             shell: None,
             canvas: None,
             painter: None,
+            statics: Statics::new(program.code.statics.len()),
             tasks: Vec::new(),
         }
     }
@@ -123,10 +124,11 @@ impl<'p> Vm<'p> {
     }
 
     pub fn panic<T>(&self, message: impl Into<String>) -> Run<T> {
-        Err(Halt::Panic {
+        Err(Halt::Panic(Failure {
             message: message.into(),
+            code: 1,
             pos: self.pos,
-        })
+        }))
     }
 
     pub fn failure(&self, message: impl Into<String>, code: i32) -> Value {
@@ -248,6 +250,10 @@ impl<'p> Vm<'p> {
                 Op::Bool { dst, value } => reg!(dst) = Value::Bool(value),
                 Op::Int { dst, value } => reg!(dst) = Value::Int(value.into()),
                 Op::Const { dst, index } => reg!(dst) = program.consts[index as usize].clone(),
+                Op::Static { dst, index } => {
+                    self.pos = func.pos[pc - 1];
+                    reg!(dst) = self.static_value(index, base + func.regs as usize)?;
+                }
                 Op::Copy { dst, src } => reg!(dst) = reg!(src).clone(),
                 Op::Take { dst, src } => reg!(dst) = std::mem::take(&mut reg!(src)),
 

@@ -53,6 +53,7 @@ impl<'s> Compiler<'s> {
         if called {
             known.extend(signatures::functions("").unwrap_or_default());
         }
+        known.extend(self.statics.keys());
         for frame in &self.frames {
             known.extend(frame.locals.iter().map(|l| l.name));
         }
@@ -99,6 +100,9 @@ impl<'s> Compiler<'s> {
         if name == "None" {
             self.emit(Op::None { dst }, span);
             return Type::option(self.types.fresh());
+        }
+        if let Some(ty) = self.static_name(name, dst, span) {
+            return ty;
         }
         if let Some(function) = self.function(name, span) {
             let op = Op::Closure {

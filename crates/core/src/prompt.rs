@@ -108,7 +108,7 @@ impl Canvas {
         let message = match halt {
             // Nobody is waiting for this any more.
             _ if self.interrupt.load(Ordering::Relaxed) => return,
-            Halt::Panic { message, .. } => message,
+            Halt::Panic(e) => e.message,
             Halt::Exit(_) => "`exit` does not work in the prompt".to_owned(),
         };
         self.change(|state| {

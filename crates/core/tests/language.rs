@@ -373,6 +373,71 @@ fn errors_are_values() {
     fails("let l = [1]; print(l[-1]);", "no item -1 in a list of 1");
 }
 
+#[test]
+fn values_for_the_whole_file() {
+    prints(
+        "static DOUBLE: int = { print(\"once\"); half() * 4 };
+        static LIST: List<str> = [\"a\", \"b{DOUBLE}\"];
+        static ADD: fn(int) -> int = |x| x + 1;
+        fn half() -> int { 21 }
+        fn show() { print(DOUBLE); }
+        print(\"first\");
+        show();
+        print(\"{LIST} {LIST[1]} {ADD(1)}\");
+        let mut copy = LIST;
+        copy.push(\"c\");
+        print(LIST.len() + copy.len());",
+        "first\nonce\n84\n[\"a\", \"b84\"] b84 2\n5",
+    );
+    // Tasks share it, also what one of them has computed.
+    prints(
+        "static A: int = { print(\"a\"); 1 };
+        static B: int = { print(\"b\"); 2 };
+        print(A);
+        let tasks = [1, 2, 3, 4, 5, 6, 7, 8].map(|_x| task::spawn(|| A + B));
+        let mut sum = 0;
+        for t in tasks { sum += t.wait(); }
+        print(sum + B);
+        print([1, 2].par_map(|x| x + A));",
+        "a\n1\nb\n26\n[2, 3]",
+    );
+    // Never used, so it never runs.
+    prints("static BAD: int = \"x\".parse_int()?; print(1);", "1");
+    fails(
+        "static BAD: int = \"x\".parse_int()?; fn f() -> int { BAD } f();",
+        "`x` is not a whole number",
+    );
+    let circle = "static A: int = f(); static B: int = A; fn f() -> int { [1].map(|x| x + B)[0] }";
+    refuses(circle, &["`A` needs itself", "`B` needs itself"]);
+    for (src, message) in [
+        ("static A: int = \"x\";", "expected `int`, found `str`"),
+        (
+            "static A: Result<int> = Ok(1);",
+            "a `static` cannot be a `Result`",
+        ),
+        (
+            "static A: int = 1; fn f() { A = 2; }",
+            "`A` cannot be changed",
+        ),
+        (
+            "static A: List<int> = []; A.push(1);",
+            "`A` cannot be changed",
+        ),
+        (
+            "static A: int = 1; static A: int = 1;",
+            "`A` is already defined",
+        ),
+        ("static f: int = 1; fn f() {}", "`f` is already defined"),
+        ("const A: int = 1;", "rsh has no `const`"),
+        (
+            "fn f() { static A: int = 1; }",
+            "`static` is only allowed at the top level",
+        ),
+    ] {
+        refuses(src, &[message]);
+    }
+}
+
 /// The same function for each system. `SYSTEM` is its name.
 fn on_each(function: &str) -> String {
     let one = |system| {

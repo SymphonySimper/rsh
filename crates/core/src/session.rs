@@ -1,7 +1,7 @@
 //! Runs lines one by one, keeping what they define. This is the language side
 //! of the interactive shell.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -26,8 +26,27 @@ use crate::{Outcome, check_config, outcome};
 struct Item {
     name: String,
     text: String,
-    /// Where the function exists. `None` for a type.
-    systems: Option<Systems>,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Type,
+    Static,
+    /// Where it exists.
+    Function(Systems),
+}
+
+impl Kind {
+    /// Whether this stands for something else of the same name from now on.
+    /// Types cannot change, as there may be values of them.
+    fn replaces(self, old: Self) -> bool {
+        match (self, old) {
+            (Self::Static, Self::Static) => true,
+            (Self::Function(new), Self::Function(old)) => !new.and(old).is_empty(),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -35,6 +54,8 @@ pub struct Session {
     items: Vec<Item>,
     variables: Vec<Variable>,
     values: Vec<Value>,
+    /// The `static` items that something has used.
+    statics: HashMap<String, Value>,
     env: BTreeMap<String, String>,
     /// Still going when the line that started them ended.
     tasks: Vec<Arc<Task>>,
@@ -78,7 +99,7 @@ impl Session {
             if task.is_done() && !task.is_seen() {
                 match task.wait(&AtomicBool::new(false)) {
                     Ok(Value::Err(e)) => failed.push(e.message.clone()),
-                    Err(Halt::Panic { message, .. }) => failed.push(message),
+                    Err(Halt::Panic(e)) => failed.push(e.message),
                     _ => {}
                 }
             }
@@ -106,16 +127,22 @@ impl Session {
         let functions = script
             .functions
             .iter()
-            .map(|f| (f.name, f.span, Some(f.systems)));
-        let structs = script.structs.iter().map(|s| (s.name, s.span, None));
-        let enums = script.enums.iter().map(|e| (e.name, e.span, None));
-        let mut new: Vec<_> = functions.chain(structs).chain(enums).collect();
+            .map(|f| (f.name, f.span, Kind::Function(f.systems)));
+        let structs = script.structs.iter().map(|s| (s.name, s.span, Kind::Type));
+        let statics = script.statics.iter();
+        let statics = statics.map(|s| (s.name, s.span, Kind::Static));
+        let enums = script.enums.iter().map(|e| (e.name, e.span, Kind::Type));
+        let mut new: Vec<_> = functions
+            .chain(statics)
+            .chain(structs)
+            .chain(enums)
+            .collect();
         // Types keep their number, which values refer to, so they stay in order.
         new.sort_by_key(|(_, span, _)| span.start);
 
         let replaced = |item: &Item| {
             new.iter()
-                .any(|(name, _, systems)| name.text == item.name && overlap(item.systems, *systems))
+                .any(|(name, _, kind)| name.text == item.name && kind.replaces(item.kind))
         };
         let mut before = String::new();
         for item in self.items.iter().filter(|item| !replaced(item)) {
@@ -125,19 +152,27 @@ impl Session {
         let offset = before.len() as u32;
         let full = before + line;
         let script = parse(&full)?;
-        let result = self.run(&script, offset, out, host, interrupt)?;
+        // A new version is computed again, if it is accepted.
+        let new_statics = script.statics.iter().filter(|s| s.span.start >= offset);
+        let old = new_statics.filter_map(|s| self.statics.remove_entry(s.name.text));
+        let old: Vec<_> = old.collect();
+        let result = self.run(&script, offset, out, host, interrupt);
+        if result.is_err() {
+            self.statics.extend(old);
+        }
+        let result = result?;
 
         let kept: Vec<Item> = new
             .iter()
-            .map(|(name, span, systems)| Item {
+            .map(|(name, span, kind)| Item {
                 name: name.text.to_owned(),
                 text: comments.get(&span.start).cloned().unwrap_or_default() + &text(*span),
-                systems: *systems,
+                kind: *kind,
             })
             .collect();
         self.items.retain(|item| {
             let mut new = kept.iter();
-            !new.any(|new| new.name == item.name && overlap(item.systems, new.systems))
+            !new.any(|new| new.name == item.name && new.kind.replaces(item.kind))
         });
         self.items.extend(kept);
         Ok(result)
@@ -276,9 +311,18 @@ impl Session {
         vm.interrupt = Arc::clone(interrupt);
         vm.shell = self.shell;
         vm.host = Some(host);
+        let statics = &program.code.statics;
+        for (value, item) in vm.statics.values.iter_mut().zip(statics) {
+            *value = self.statics.get(&item.name).cloned();
+        }
         vm.load(self.values.clone());
         let result = vm.run();
         self.env = std::mem::take(&mut vm.env);
+        for (value, item) in vm.statics.values.drain(..).zip(statics) {
+            if let Some(value) = value {
+                self.statics.insert(item.name.clone(), value);
+            }
+        }
         self.tasks.append(&mut vm.tasks);
         self.painter = vm.painter.take().or(self.painter.take());
 
@@ -308,17 +352,22 @@ impl Session {
     }
 
     pub fn is_variable(&self, name: &str) -> bool {
-        self.variables.iter().any(|v| v.name == name)
+        let is_static = |item: &Item| matches!(item.kind, Kind::Static) && item.name == name;
+        self.variables.iter().any(|v| v.name == name) || self.items.iter().any(is_static)
     }
 
     pub fn variables(&self) -> impl Iterator<Item = &str> {
-        self.variables.iter().map(|v| v.name.as_str())
+        let statics = self.items.iter();
+        let statics = statics.filter(|item| matches!(item.kind, Kind::Static));
+        let variables = self.variables.iter().map(|v| v.name.as_str());
+        variables.chain(statics.map(|item| item.name.as_str()))
     }
 
     /// Functions, both built in and defined earlier, and what they do.
     pub fn functions(&self) -> impl Iterator<Item = (&str, &str)> {
         let own = self.items.iter();
-        let own = own.filter(|item| item.systems.is_some_and(Systems::is_here));
+        let own =
+            own.filter(|item| matches!(item.kind, Kind::Function(systems) if systems.is_here()));
         let own = own.map(|item| (item.name.as_str(), "your function"));
         let built_in = reference::members("");
         built_in
@@ -374,11 +423,6 @@ fn literal(value: &Value, ty: &Type) -> Option<String> {
         }
         _ => return None,
     })
-}
-
-/// Whether two functions of one name cannot both be kept. `None` is a type.
-fn overlap(a: Option<Systems>, b: Option<Systems>) -> bool {
-    a.zip(b).is_some_and(|(a, b)| !a.and(b).is_empty())
 }
 
 /// Written again before the function, which is kept as text.

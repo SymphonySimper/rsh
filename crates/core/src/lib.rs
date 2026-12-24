@@ -105,6 +105,6 @@ fn outcome(result: Result<Value, Halt>) -> Outcome {
         Ok(Value::Err(e)) => failed(e.message.clone(), e.pos, e.code),
         Ok(_) => Outcome::Done,
         Err(Halt::Exit(code)) => Outcome::Exit(code),
-        Err(Halt::Panic { message, pos }) => failed(message, pos, 1),
+        Err(Halt::Panic(e)) => failed(e.message, e.pos, e.code),
     }
 }

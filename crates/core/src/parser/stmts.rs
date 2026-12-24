@@ -21,7 +21,7 @@ impl<'s> Parser<'s> {
                     if p.token.tok == Tok::Eof {
                         return Err(Diag::new(start, "this `{` is never closed").incomplete());
                     }
-                    if ["pub", "fn", "struct", "enum"]
+                    if ["pub", "fn", "struct", "enum", "static"]
                         .iter()
                         .any(|item| p.at(item))
                     {

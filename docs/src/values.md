@@ -42,3 +42,26 @@ print("{a} {b}");
 ```
 
 A list is not actually copied until it changes, so this is cheap.
+
+## For the whole file
+
+A `static` is there for all functions of the file:
+
+```rsh
+use std::env;
+
+static CACHE: path = env::home() / ".cache" / "my-tool";
+static COMMIT: str = cmd!("git rev-parse HEAD").output()?.exit_ok()?.stdout.trim_end();
+
+/// Build it
+pub fn build() -> Result<()> {
+    cmd!("docker build --tag {"app:{COMMIT}"} .").status()?.exit_ok()
+}
+
+/// Where it keeps its files
+pub fn cache() {
+    print(CACHE);
+}
+```
+
+Its value is computed when it is first used, and only once. So `cache` above never runs `git`, and neither does `--help`. If it fails, the script stops with that error. It always needs a type, and never changes.
