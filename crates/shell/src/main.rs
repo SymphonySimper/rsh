@@ -139,7 +139,12 @@ fn run() -> io::Result<i32> {
     foreground::protect_shell()?;
     let interrupt = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&interrupt);
-    ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed)).map_err(io::Error::other)?;
+    let handler = move || {
+        flag.store(true, Ordering::SeqCst);
+        #[cfg(unix)]
+        foreground::pass_on_interrupt();
+    };
+    ctrlc::set_handler(handler).map_err(io::Error::other)?;
 
     let data = dirs::data_dir();
     let mut history = History::open(&data);

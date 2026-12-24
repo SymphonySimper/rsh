@@ -4,7 +4,7 @@
 //! a time. That way Ctrl+C reaches them and not the shell.
 
 #[cfg(unix)]
-pub use unix::{Job, protect_shell};
+pub use unix::{Job, pass_on_interrupt, protect_shell};
 
 #[cfg(unix)]
 #[expect(
@@ -15,6 +15,7 @@ mod unix {
     use std::io;
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command};
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
     use nix::errno::Errno;
     use nix::sys::signal::{SigSet, Signal, killpg};
@@ -22,6 +23,18 @@ mod unix {
     use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
     use nix::unistd::{Pid, getpgrp, tcsetpgrp};
     use rsh_core::{End, Exit};
+
+    /// The group that has the terminal, or 0 while that is the shell.
+    static IN_FRONT: AtomicI32 = AtomicI32::new(0);
+
+    /// The shell got Ctrl+C, so the programs did not: it still had the
+    /// terminal while they started.
+    pub fn pass_on_interrupt() {
+        let group = IN_FRONT.load(Ordering::SeqCst);
+        if group != 0 {
+            let _ = killpg(Pid::from_raw(group), Signal::SIGINT);
+        }
+    }
 
     /// Keeps the shell from being paused, as when it takes the terminal back. Call this before starting any thread, as they copy it.
     pub fn protect_shell() -> io::Result<()> {
@@ -55,8 +68,11 @@ mod unix {
 
     impl Job {
         /// Starts programs, which the caller has joined by pipes. The first error
-        /// stops the rest.
-        pub fn start(commands: Vec<Command>) -> Result<Self, (usize, io::Error)> {
+        /// stops the rest, and so does an interrupt.
+        pub fn start(
+            commands: Vec<Command>,
+            interrupt: &AtomicBool,
+        ) -> Result<Self, (usize, io::Error)> {
             let mut job: Option<Self> = None;
             for (i, mut command) in commands.into_iter().enumerate() {
                 let name = command.get_program().to_string_lossy().into_owned();
@@ -90,7 +106,13 @@ mod unix {
                     let _ = give_terminal(pid);
                 }
             }
-            job.ok_or_else(|| (0, io::Error::other("there is nothing to run")))
+            let job = job.ok_or_else(|| (0, io::Error::other("there is nothing to run")))?;
+            // Whoever comes second, this or the handler, sees the other.
+            IN_FRONT.store(job.group.as_raw(), Ordering::SeqCst);
+            if interrupt.load(Ordering::SeqCst) {
+                pass_on_interrupt();
+            }
+            Ok(job)
         }
 
         /// Waits until all programs have ended, then takes the terminal back.
@@ -98,6 +120,7 @@ mod unix {
         pub fn wait(mut self) -> io::Result<Option<Exit>> {
             let modes = tcgetattr(io::stdin());
             let ended = self.wait_all();
+            IN_FRONT.store(0, Ordering::SeqCst);
             give_terminal(getpgrp())?;
             ended?;
             let failed = self.failed();

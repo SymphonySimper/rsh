@@ -68,7 +68,7 @@ impl State {
         helpers: Vec<Helper>,
     ) -> Result<Option<Exit>, Failed> {
         let names = commands.iter().map(name_of).collect::<Vec<_>>();
-        let job = crate::foreground::Job::start(commands).map_err(|(i, e)| {
+        let job = crate::foreground::Job::start(commands, &self.interrupt).map_err(|(i, e)| {
             let why = rsh_core::reason(&e);
             (format!("cannot run `{}`: {why}", names[i]), 126)
         })?;
