@@ -216,7 +216,7 @@ impl Seed {
             code: Arc::clone(&vm.program.code),
             consts: vm.program.consts.iter().map(Plain::from).collect(),
             args: vm.args.clone(),
-            env: vm.env.clone(),
+            env: vm.env.vars().clone(),
             caller_dir: vm.caller_dir.clone(),
             out: Arc::clone(&vm.out),
             live: vm.live,
@@ -240,7 +240,7 @@ impl Seed {
 
     pub fn vm<'p>(&self, program: &'p Program) -> Vm<'p> {
         let mut vm = Vm::new(program, self.args.clone(), Arc::clone(&self.out), self.live);
-        vm.env = self.env.clone();
+        vm.env = self.env.clone().into();
         vm.caller_dir = self.caller_dir.clone();
         vm.interrupt = Arc::clone(&self.interrupt);
         vm.shell = self.shell;

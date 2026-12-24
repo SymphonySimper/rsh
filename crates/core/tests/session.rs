@@ -1,11 +1,10 @@
 //! Lines typed one after another at the prompt.
 
-use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use rsh_core::{Exit, Failed, Host, Outcome, Session, Step};
+use rsh_core::{Env, Exit, Failed, Host, Outcome, Session, Step};
 
 #[derive(Clone, Default)]
 struct Output(Arc<Mutex<Vec<u8>>>);
@@ -26,7 +25,7 @@ impl Write for Output {
 struct Recorder(Vec<Vec<String>>, usize);
 
 impl Host for Recorder {
-    fn line(&mut self, steps: &[Step], _: &BTreeMap<String, String>) -> Result<(), Failed> {
+    fn line(&mut self, steps: &[Step], _: &Env) -> Result<(), Failed> {
         for step in steps {
             let mut words = vec![step.program.clone()];
             words.extend(step.args.iter().cloned());
@@ -35,11 +34,7 @@ impl Host for Recorder {
         Ok(())
     }
 
-    fn status(
-        &mut self,
-        steps: &[Step],
-        env: &BTreeMap<String, String>,
-    ) -> Result<Option<Exit>, Failed> {
+    fn status(&mut self, steps: &[Step], env: &Env) -> Result<Option<Exit>, Failed> {
         self.line(steps, env).map(|()| None)
     }
 

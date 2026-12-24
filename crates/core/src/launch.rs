@@ -156,7 +156,7 @@ impl Source<'_> {
             Arc::new(Mutex::new(launch.out)),
             launch.live,
         );
-        vm.env = launch.env;
+        vm.env = launch.env.into();
         vm.interrupt = launch.interrupt;
         vm.caller_dir = before;
         // Not as it is, as that would have to last as long as what it came from.

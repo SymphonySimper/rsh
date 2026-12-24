@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rsh_core::{
-    Entry, Exit, Failed, Host, Launch, PROJECT, RUNNER, Source, Step, find, find_program,
+    Entry, Env, Exit, Failed, Host, Launch, PROJECT, RUNNER, Source, Step, find, find_program,
     is_script, next_words,
 };
 
@@ -110,15 +110,11 @@ pub fn as_program(step: &mut Step) -> Result<(), Failed> {
 struct Programs<'a>(&'a mut State);
 
 impl Host for Programs<'_> {
-    fn line(&mut self, steps: &[Step], env: &BTreeMap<String, String>) -> Result<(), Failed> {
+    fn line(&mut self, steps: &[Step], env: &Env) -> Result<(), Failed> {
         self.0.line(steps, env)
     }
 
-    fn status(
-        &mut self,
-        steps: &[Step],
-        env: &BTreeMap<String, String>,
-    ) -> Result<Option<Exit>, Failed> {
+    fn status(&mut self, steps: &[Step], env: &Env) -> Result<Option<Exit>, Failed> {
         let exit = self.0.status(steps, env);
         if self.0.interrupted() {
             println!();

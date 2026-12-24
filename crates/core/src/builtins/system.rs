@@ -65,7 +65,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         B::Args => Value::list(vm.args.iter().map(Value::str).collect()),
         B::Var => {
             let name = arg!(0, Str);
-            let set = vm.env.get(name.as_str()).cloned();
+            let set = vm.env.vars().get(name.as_str()).cloned();
             match set.or_else(|| std::env::var(name.as_str()).ok()) {
                 Some(value) => Value::str(value),
                 None => vm.failure(format!("the variable `{name}` is not set"), 1),
@@ -76,7 +76,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
                 return vm.panic(format!("`{name}` cannot be set as an environment variable"));
             }
-            vm.env.insert(name.to_string(), value.to_string());
+            vm.env.set(name.to_string(), value.to_string());
             Value::Unit
         }
         B::Confirm => {
@@ -101,7 +101,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         B::ReadLine => value!(ask::read_line(vm)?.map(|line| option(line.map(Value::str)))),
         B::Open => value!(open_target(&arg!(0, Str)).map(unit)),
         B::Has => {
-            let path = vm.env.get("PATH").map(String::as_str);
+            let path = vm.env.vars().get("PATH").map(String::as_str);
             Value::Bool(find_program(typed!(vm.reg(base), Str), path).is_some())
         }
 

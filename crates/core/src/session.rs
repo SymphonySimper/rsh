@@ -311,7 +311,7 @@ impl Session {
     ) -> Result<Outcome, Rejected> {
         let program = self.compile(script, offset)?;
         let mut vm = Vm::new(&program, Vec::new(), Arc::new(Mutex::new(out)), true);
-        vm.env = std::mem::take(&mut self.env);
+        vm.env = std::mem::take(&mut self.env).into();
         vm.interrupt = Arc::clone(interrupt);
         vm.shell = self.shell;
         vm.host = Some(host);
@@ -321,7 +321,7 @@ impl Session {
         }
         vm.load(self.values.clone());
         let result = vm.run();
-        self.env = std::mem::take(&mut vm.env);
+        self.env = std::mem::take(&mut vm.env).into_vars();
         for (value, item) in vm.statics.values.drain(..).zip(statics) {
             if let Some(value) = value {
                 self.statics.insert(item.name.clone(), value);

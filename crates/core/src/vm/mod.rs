@@ -5,7 +5,6 @@ mod output;
 mod statics;
 mod values;
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::bytecode::{Op, Program};
 use crate::commands::Host;
+use crate::env::Env;
 use crate::ids::Builtin;
 use crate::prompt::{Canvas, Painter, Shell};
 use crate::tasks::{Output, Task};
@@ -44,7 +44,7 @@ pub struct Vm<'p> {
     pub program: &'p Program,
     pub args: Vec<String>,
     /// Changes made by `env::set_var`, passed to every command.
-    pub env: BTreeMap<String, String>,
+    pub env: Env,
     /// Where the user is, if the script is somewhere else.
     pub caller_dir: Option<PathBuf>,
     regs: Vec<Value>,
@@ -91,7 +91,7 @@ impl<'p> Vm<'p> {
         Self {
             program,
             args,
-            env: BTreeMap::new(),
+            env: Env::default(),
             caller_dir: None,
             regs: Vec::with_capacity(64),
             calls: Vec::new(),

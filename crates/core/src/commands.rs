@@ -5,13 +5,13 @@
     reason = "this starts the programs that a script names"
 )]
 
-use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Error, ErrorKind, PipeReader, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use crate::ast::Redirect;
+use crate::env::Env;
 use crate::exit::Exit;
 use crate::pipes::{Pipe, Worker, wait};
 
@@ -40,14 +40,10 @@ pub struct Step {
 /// for its own commands, and to give programs the terminal.
 pub trait Host {
     /// Runs a line of commands.
-    fn line(&mut self, steps: &[Step], env: &BTreeMap<String, String>) -> Result<(), Failed>;
+    fn line(&mut self, steps: &[Step], env: &Env) -> Result<(), Failed>;
 
     /// Runs programs that show their output. Fails if one cannot start.
-    fn status(
-        &mut self,
-        steps: &[Step],
-        env: &BTreeMap<String, String>,
-    ) -> Result<Option<Exit>, Failed>;
+    fn status(&mut self, steps: &[Step], env: &Env) -> Result<Option<Exit>, Failed>;
 
     /// Asks the user for one line. `None` if they give none, or press Ctrl+C,
     /// which also sets the interrupt.
@@ -70,11 +66,7 @@ pub struct Output {
 /// Runs programs joined by pipes, which show their output.
 ///
 /// Without `keyboard`, they find no input instead of the terminal.
-pub fn status(
-    steps: &[Step],
-    env: &BTreeMap<String, String>,
-    keyboard: bool,
-) -> Result<Option<Exit>, Failed> {
+pub fn status(steps: &[Step], env: &Env, keyboard: bool) -> Result<Option<Exit>, Failed> {
     let (workers, started) = start(steps, env, keyboard, None);
     let exit = wait(workers)?;
     started.map(|_| exit)
@@ -82,7 +74,7 @@ pub fn status(
 
 /// Runs programs joined by pipes, and returns what they wrote. As in Rust,
 /// they do not read from the terminal.
-pub fn output(steps: &[Step], env: &BTreeMap<String, String>) -> Result<Output, Failed> {
+pub fn output(steps: &[Step], env: &Env) -> Result<Output, Failed> {
     let unread = |e: Error| (format!("cannot read output: {e}"), 1);
     if let [step] = steps {
         let mut command = step.command(step.find(env).as_deref(), env)?;
@@ -131,7 +123,7 @@ pub fn output(steps: &[Step], env: &BTreeMap<String, String>) -> Result<Output, 
 /// could not.
 fn start<'a>(
     steps: &'a [Step],
-    env: &BTreeMap<String, String>,
+    env: &Env,
     keyboard: bool,
     errors: Option<PipeWriter>,
 ) -> (Vec<Worker<'a>>, Result<Option<PipeReader>, Failed>) {
@@ -174,19 +166,17 @@ fn lossy(bytes: Vec<u8>) -> String {
 
 impl Step {
     /// Where its program is.
-    pub fn find(&self, env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    pub fn find(&self, env: &Env) -> Option<PathBuf> {
         let own = self.env.iter().rfind(|(name, _)| name == "PATH");
-        let path = own.map(|(_, path)| path).or_else(|| env.get("PATH"));
-        find_program(&self.program, path.map(String::as_str))
+        match own {
+            Some((_, path)) => find_program(&self.program, Some(path)),
+            None => env.find(&self.program),
+        }
     }
 
     /// The command with its files opened, but no pipes yet. `found` is what
     /// [`Self::find`] returned.
-    pub fn command(
-        &self,
-        found: Option<&Path>,
-        env: &BTreeMap<String, String>,
-    ) -> Result<Command, Failed> {
+    pub fn command(&self, found: Option<&Path>, env: &Env) -> Result<Command, Failed> {
         let script = found.filter(|file| is_script(file));
         let mut command = match found {
             _ if script.is_some() => Command::new(runner()),
@@ -201,7 +191,7 @@ impl Step {
             std::os::unix::process::CommandExt::arg0(&mut command, &self.program);
         }
         command.args(script);
-        command.args(&self.args).envs(env);
+        command.args(&self.args).envs(env.vars());
         command.envs(self.env.iter().map(|(name, value)| (name, value)));
         if let Some(dir) = &self.dir {
             command.current_dir(dir);
@@ -364,7 +354,6 @@ pub fn signal(status: ExitStatus) -> Option<i32> {
 /// Finds a program the way running it would, without starting it. If there is
 /// none, this looks for a script with that name.
 pub fn find_program(name: &str, path: Option<&str>) -> Option<PathBuf> {
-    let runs = |file: &Path| is_program(file) || is_script(file) && file.is_file();
     if name.contains(std::path::is_separator) {
         return runs(Path::new(name)).then(|| name.into());
     }
@@ -386,6 +375,11 @@ pub fn find_program(name: &str, path: Option<&str>) -> Option<PathBuf> {
         dirs().map(named).find(|file| file.is_file())
     };
     programs.find(|file| runs(file)).or_else(script)
+}
+
+/// Whether this is a file that can be started.
+pub fn runs(file: &Path) -> bool {
+    is_program(file) || is_script(file) && file.is_file()
 }
 
 /// Whether this is a script in rsh, by its name. It needs no first line that
@@ -417,6 +411,8 @@ fn is_program(path: &Path) -> bool {
 
 #[cfg(all(test, windows))]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     #[test]
@@ -433,7 +429,7 @@ mod tests {
             dir: None,
         };
         let path = dir.display().to_string();
-        let output = output(&[step], &BTreeMap::from([("PATH".to_owned(), path)]));
+        let output = output(&[step], &BTreeMap::from([("PATH".to_owned(), path)]).into());
         std::fs::remove_dir_all(&dir).expect("removed");
         assert_eq!(output.expect("it starts").stdout.trim(), "hello you");
     }

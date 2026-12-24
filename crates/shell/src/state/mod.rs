@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-use rsh_core::{Exit, Failed, Host, Pipe, Step, is_script};
+use rsh_core::{Env, Exit, Failed, Host, Pipe, Step, is_script};
 
 use crate::ask;
 use crate::commands::{COMMANDS, FILES};
@@ -330,12 +330,7 @@ impl State {
 impl State {
     /// Runs programs and commands of the shell, joined by pipes. `typed` if the
     /// user did so, and not code that they ran.
-    fn run_all(
-        &mut self,
-        steps: &[Step],
-        env: &BTreeMap<String, String>,
-        typed: bool,
-    ) -> Result<Option<Exit>, Failed> {
+    fn run_all(&mut self, steps: &[Step], env: &Env, typed: bool) -> Result<Option<Exit>, Failed> {
         // Find every program before starting any.
         let alone = steps.len() == 1;
         let parts = steps.iter().enumerate();
@@ -346,7 +341,7 @@ impl State {
             && step.redirects.is_empty()
             && is_script(file)
         {
-            let done = project::run_script(file, &step.program, &step.args, env, self);
+            let done = project::run_script(file, &step.program, &step.args, env.vars(), self);
             return done.map(|()| None);
         }
         // Choosing needs the keyboard, which programs are given otherwise.
@@ -400,7 +395,7 @@ impl State {
 }
 
 impl Host for State {
-    fn line(&mut self, steps: &[Step], env: &BTreeMap<String, String>) -> Result<(), Failed> {
+    fn line(&mut self, steps: &[Step], env: &Env) -> Result<(), Failed> {
         let mut steps = steps.to_vec();
         for step in &mut steps {
             step.external |= self.disabled.contains(&step.program);
@@ -411,7 +406,7 @@ impl Host for State {
             let own = COMMANDS.iter().any(|(name, ..)| *name == step.program);
             if own && !step.external && step.program != "pick" && !shows(&step.program, &step.args)
             {
-                return self.own(&step.program, &step.args, env);
+                return self.own(&step.program, &step.args, env.vars());
             }
         }
         for step in &mut steps {
@@ -432,11 +427,7 @@ impl Host for State {
         Err((String::new(), exit.status()))
     }
 
-    fn status(
-        &mut self,
-        steps: &[Step],
-        env: &BTreeMap<String, String>,
-    ) -> Result<Option<Exit>, Failed> {
+    fn status(&mut self, steps: &[Step], env: &Env) -> Result<Option<Exit>, Failed> {
         let exit = self.run_all(steps, env, false)?;
         if exit.as_ref().is_some_and(Exit::interrupted) {
             // Ctrl+C only reached the program, but is meant for all of it.

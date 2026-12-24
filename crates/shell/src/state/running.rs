@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use rsh_core::{Exit, Failed, Step, Worker, find_program, wait};
+use rsh_core::{Env, Exit, Failed, Step, Worker, find_program, wait};
 
 use crate::commands::COMMANDS;
 use crate::files::{Args, Io};
@@ -21,7 +21,7 @@ impl State {
         step: &Step,
         alone: bool,
         first: bool,
-        env: &BTreeMap<String, String>,
+        env: &Env,
     ) -> Result<Part, Failed> {
         let name = step.program.as_str();
         let program = |unknown: Option<Failed>| {
@@ -35,7 +35,7 @@ impl State {
         }
         let from_file = step.redirects.iter().any(|(kind, _)| kind.is_input());
         let has_input = !first || from_file;
-        if let Some(text) = self.text(name, &step.args, env) {
+        if let Some(text) = self.text(name, &step.args, env.vars()) {
             return text.map(Part::Text);
         }
         if name == "pick" {

@@ -38,6 +38,8 @@ cmd!("cargo test").status()?;
 
 A script does not start if a program that it names is missing. That is not so for one that it asks for with `program::has("name")`, which is optional.
 
+Once a script has run a program, it remembers where that is until it ends, as other shells do. If it then installs a newer one in an earlier directory of `PATH`, it goes on with the old one, unless it sets `PATH` again. At the prompt, each command looks anew.
+
 ## Arguments
 
 `{x}` is always exactly one argument. Spaces, quotes and `*` in it mean nothing special, so there is nothing to quote and nothing to forget. `{..list}` is one argument for each item.

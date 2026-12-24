@@ -14,6 +14,7 @@ mod commands;
 mod compile;
 mod diag;
 mod entry;
+mod env;
 mod exit;
 pub mod facts;
 pub mod files;
@@ -49,6 +50,7 @@ pub use commands::{
 };
 pub use diag::{Diag, Span};
 pub use entry::Entry;
+pub use env::Env;
 pub use exit::{End, Exit};
 pub use launch::{Launch, NOT_VALID, PROJECT, Source};
 pub use parser::Link;

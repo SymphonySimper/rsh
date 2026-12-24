@@ -166,7 +166,7 @@ impl Painter {
         let started = canvas.thread(LIMIT, move |canvas| {
             let program = painter.seed.program();
             let mut vm = painter.seed.vm(&program);
-            vm.env = env;
+            vm.env = env.into();
             vm.shell = Some(shell);
             vm.canvas = Some(Arc::clone(canvas));
             vm.interrupt = Arc::clone(&canvas.interrupt);
