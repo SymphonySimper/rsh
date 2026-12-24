@@ -369,6 +369,30 @@ pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature>
 mod tests {
     use super::*;
 
+    /// One way to do each thing.
+    #[test]
+    fn no_function_has_two_names() {
+        let mut types = Unifier::default();
+        let mut seen: Vec<(B, String)> = Vec::new();
+        for module in MODULES.iter().map(|(module, _)| *module).chain([""]) {
+            for name in functions(module).expect("a module") {
+                let id = function(module, name, &mut types).expect("a function").id;
+                let full = format!("{module}::{name}");
+                let same = seen.iter().find(|(other, _)| *other == id);
+                assert!(same.is_none(), "{full} is the same as {same:?}");
+                seen.push((id, full));
+            }
+        }
+    }
+
+    #[test]
+    fn commands_have_a_function() {
+        for (command, full) in COMMANDS {
+            let (module, name) = full.split_once("::").unwrap_or(("", full));
+            assert!(is_function(module, name), "{command}: {full}");
+        }
+    }
+
     #[test]
     fn listed_names_exist() {
         let mut types = Unifier::default();

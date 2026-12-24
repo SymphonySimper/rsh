@@ -81,3 +81,24 @@ pub const KEYS: [(&str, &str); 9] = [
     ("Alt+Enter", "Start a new row in the same line"),
     ("Ctrl+C", "Drop the line, or stop what is running"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Commands that make no sense in a script. Any other is short for a
+    /// function, which `signatures.rs` in `core` names.
+    const ONLY_HERE: [&str; 11] = [
+        "z", "tasks", "learn", "pick", "which", "history", "help", "exit", "search", "replace",
+        "clear",
+    ];
+
+    #[test]
+    fn others_are_short_for_a_function() {
+        let own = COMMANDS.iter().map(|(name, ..)| *name);
+        for name in own.chain(FILES.iter().map(|(name, ..)| *name)) {
+            let refused = rsh_core::check(&format!("$({name})?;")).is_err();
+            assert_ne!(refused, ONLY_HERE.contains(&name), "{name}");
+        }
+    }
+}
