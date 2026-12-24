@@ -19,6 +19,7 @@ use crate::dirs::{Dirs, matching};
 use crate::files;
 use crate::finder;
 use crate::history;
+use crate::items;
 use crate::later::Later;
 use crate::man;
 use crate::project;
@@ -208,7 +209,7 @@ impl State {
                     return Err(("`z` does not know any directories yet".to_owned(), 1));
                 }
                 // With those that are gone, which `z --list` leaves out.
-                let items = finder::from_list(matching(dirs, &[]));
+                let items = items::from_list(matching(dirs, &[]));
                 choose("Forget a directory", items, &words.join(" "))?
                     .ok_or((String::new(), 130))?
             }
@@ -495,11 +496,7 @@ fn dirs_failed(e: io::Error) -> Failed {
     files::fail("open", "the list of directories", &e)
 }
 
-fn choose(
-    title: &'static str,
-    items: finder::Items,
-    query: &str,
-) -> Result<Option<String>, Failed> {
+fn choose(title: &'static str, items: items::Items, query: &str) -> Result<Option<String>, Failed> {
     let chosen = finder::choose(title, items, query);
     chosen.map_err(|e| (format!("cannot use the terminal: {e}"), 1))
 }

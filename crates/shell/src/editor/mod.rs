@@ -19,7 +19,7 @@ use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use crate::complete::Completions;
 use crate::history::History;
 use crate::prompt::Prompt;
-use crate::{finder, line};
+use crate::{finder, items, line};
 use drawing::size_now;
 use listing::List;
 
@@ -218,7 +218,7 @@ impl Editor<'_> {
             }
             KeyCode::Char('t') if ctrl => {
                 self.close_list();
-                if let Some(path) = finder::choose("Files", finder::files(false), "")? {
+                if let Some(path) = finder::choose("Files", items::files(false), "")? {
                     let quote = line::partial(&self.line[..self.at]).quote;
                     let path = line::escape(&path, quote);
                     self.insert(path.trim_start_matches(['"', '\'']));
@@ -227,7 +227,7 @@ impl Editor<'_> {
             }
             KeyCode::Char('c') if alt => {
                 self.close_list();
-                if let Some(dir) = finder::choose("Directories", finder::files(true), "")? {
+                if let Some(dir) = finder::choose("Directories", items::files(true), "")? {
                     return Ok(Done::Go(dir));
                 }
             }
@@ -275,7 +275,7 @@ impl Editor<'_> {
 
     fn find_line(&mut self) -> io::Result<()> {
         let recent = self.history.entries().iter().rev().cloned();
-        let items = finder::from_list(recent.collect());
+        let items = items::from_list(recent.collect());
         if let Some(line) = finder::choose("History", items, &self.line)? {
             self.line = line;
             self.at = self.line.len();

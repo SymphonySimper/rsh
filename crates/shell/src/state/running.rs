@@ -11,7 +11,7 @@ use rsh_core::{Exit, Failed, Step, find_program};
 
 use crate::commands::COMMANDS;
 use crate::files::{Args, Io};
-use crate::{files, finder};
+use crate::{files, items};
 
 use super::{Helper, Input, Output, State, choose, no_keyboard};
 
@@ -146,8 +146,8 @@ pub(super) fn help_with(
     match part {
         Part::Pick(words) => {
             let (title, items) = match io.input.take() {
-                Some(input) => ("Pick", finder::lines(input)),
-                None => ("Files", finder::files(false)),
+                Some(input) => ("Pick", items::lines(input)),
+                None => ("Files", items::files(false)),
             };
             match choose(title, items, &words)? {
                 Some(line) => {

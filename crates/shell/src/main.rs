@@ -9,6 +9,7 @@ mod finder;
 mod foreground;
 mod git;
 mod history;
+mod items;
 mod later;
 mod line;
 mod man;
