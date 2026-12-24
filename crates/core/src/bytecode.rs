@@ -382,8 +382,8 @@ pub struct Shape {
 #[derive(Debug)]
 pub struct CommandPlan {
     pub stages: Vec<StagePlan>,
-    /// Whether the script uses the output, or it goes to the terminal.
-    pub capture: bool,
+    /// Typed at the prompt, so it runs now. Else it is a value.
+    pub line: bool,
     pub args: u16,
 }
 
@@ -425,7 +425,7 @@ pub struct Program {
     pub code: Arc<Code>,
     /// Apart from the code, as each thread needs its own.
     pub consts: Vec<Value>,
-    /// Programs named in `$(...)`, to look for before running, and which
+    /// Programs named in `cmd!(...)`, to look for before running, and which
     /// command it is.
     pub needs: Vec<(String, Span, u16)>,
     /// What can be started from outside.

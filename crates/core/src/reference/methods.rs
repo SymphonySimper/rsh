@@ -193,7 +193,7 @@ pub const GROUPS: &[Group] = reference! {
         /// ```rsh
         /// use std::fs;
         ///
-        /// let sums = fs::glob("*.iso")?.par_map(|file| $(sha256sum {file}));
+        /// let sums = fs::glob("*.iso")?.par_map(|file| cmd!("sha256sum {file}").output());
         /// for sum in sums {
         ///     print(sum?);
         /// }
@@ -260,6 +260,72 @@ pub const GROUPS: &[Group] = reference! {
         /// Whether the task is done, without waiting.
         is_done();
     }
+    "Command" "Running programs" {
+        /// Runs it, and shows its output. This only fails if the program cannot
+        /// start, so say what should happen when it fails: `.exit_ok()?` stops
+        /// the script.
+        ///
+        /// ```rsh
+        /// cmd!("git push").status()?.exit_ok()?;
+        /// ```
+        ///
+        /// Or ask, if the status is an answer:
+        ///
+        /// ```rsh
+        /// if cmd!("grep -q draft notes.txt").status()?.success() {
+        ///     print("there is work to do");
+        /// }
+        /// ```
+        status();
+        /// Runs it, and gives an `Output` with its `status`, `stdout` and
+        /// `stderr`. The text is all that the program wrote, with the line
+        /// break at the end. The program cannot read from the keyboard.
+        ///
+        /// ```rsh
+        /// let branch = cmd!("git branch --show-current").output()?.exit_ok()?.stdout.trim_end();
+        /// ```
+        output();
+        /// Sets an environment variable for this command only.
+        env(name, value);
+        /// Runs it in another directory.
+        current_dir(dir);
+        /// Sends its output to another command. If any program of a pipe fails,
+        /// the pipe does, except for those that stop because the next one has
+        /// read enough.
+        ///
+        /// ```rsh
+        /// let last = cmd!("git log --oneline").pipe(cmd!("head -n 3")).output()?.exit_ok()?.stdout;
+        /// ```
+        pipe(command);
+        /// Gives it this text to read, exactly as it is.
+        input(text);
+        /// Writes its output to a file. This replaces what was in there.
+        write(file);
+        /// Adds its output to the end of a file.
+        append(file);
+    }
+    "ExitStatus" "How a program ended" {
+        /// Whether the program did not fail.
+        success();
+        /// The number that the program ended with, which is 0 if it did not
+        /// fail. Nothing if a signal stopped it.
+        ///
+        /// ```rsh
+        /// let same = match cmd!("diff -q a.txt b.txt").status()?.code() {
+        ///     Some(0) => true,
+        ///     Some(1) => false,
+        ///     _ => exit(2),
+        /// };
+        /// ```
+        code();
+        /// An error if the program failed, for `?`.
+        exit_ok();
+    }
+    "Output" "What a program wrote" {
+        /// An error if the program failed, which has what it wrote to `stderr`.
+        /// Else the same `Output`.
+        exit_ok();
+    }
     "Prompt" "The prompt" {
         /// Adds text. Nothing is shown for an empty one, not even a space.
         add(text);
@@ -269,7 +335,10 @@ pub const GROUPS: &[Group] = reference! {
         ///
         /// ```rsh
         /// shell::set_prompt(|p| {
-        ///     p.slow(|| $(kubectl config current-context).unwrap_or(""));
+        ///     p.slow(|| match cmd!("kubectl config current-context").output() {
+        ///         Ok(output) => output.stdout.trim_end(),
+        ///         Err(_) => "",
+        ///     });
         ///     p.new_line();
         ///     p.add(">");
         /// });

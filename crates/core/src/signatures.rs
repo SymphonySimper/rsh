@@ -11,11 +11,28 @@ pub struct Signature {
 
 /// The struct that `ls` returns, always the program's first.
 pub const ENTRY: Type = Type::Struct(0);
-pub const ENTRY_FIELDS: [(&str, Type); 4] = [
+const ENTRY_FIELDS: [(&str, Type); 4] = [
     ("name", Type::Str),
     ("path", Type::Path),
     ("size", Type::Int),
     ("is_dir", Type::Bool),
+];
+const OUTPUT_FIELDS: [(&str, Type); 3] = [
+    ("status", Type::ExitStatus),
+    ("stdout", Type::Str),
+    ("stderr", Type::Str),
+];
+
+/// What a command gives that has run, always the second.
+pub const OUTPUT: Type = Type::Struct(1);
+
+/// A name, the type, and the names and types of its fields.
+type Struct = (&'static str, Type, &'static [(&'static str, Type)]);
+
+/// The structs that every script has, in the order of their numbers.
+pub const STRUCTS: [Struct; 2] = [
+    ("Entry", ENTRY, &ENTRY_FIELDS),
+    ("Output", OUTPUT, &OUTPUT_FIELDS),
 ];
 
 /// The functions that every script has.
@@ -160,6 +177,18 @@ pub fn method_names(ty: &Type) -> &'static [&'static str] {
         Type::Option(_) => &["is_none", "is_some", "map", "ok_or", "unwrap", "unwrap_or"],
         Type::Result(_) => &["context", "is_err", "is_ok", "ok", "unwrap", "unwrap_or"],
         Type::Task(_) => &["is_done", "wait"],
+        Type::Command => &[
+            "append",
+            "current_dir",
+            "env",
+            "input",
+            "output",
+            "pipe",
+            "status",
+            "write",
+        ],
+        Type::ExitStatus => &["code", "exit_ok", "success"],
+        ty if *ty == OUTPUT => &["exit_ok"],
         Type::Prompt => &["add", "new_line", "slow"],
         Type::Int => &["abs", "gb", "kb", "max", "mb", "min", "to_float"],
         Type::Float => &["abs", "floor", "round", "to_int"],
@@ -339,6 +368,27 @@ pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature>
                 _ => return None,
             }
         }
+        Type::Command => match name {
+            "status" => (vec![], Type::result(Type::ExitStatus), B::CommandStatus),
+            "output" => (vec![], Type::result(OUTPUT), B::CommandOutput),
+            "env" => (vec![Str, Str], Type::Command, B::CommandEnv),
+            "current_dir" => (vec![Str], Type::Command, B::CommandDir),
+            "pipe" => (vec![Type::Command], Type::Command, B::CommandPipe),
+            "input" => (vec![Str], Type::Command, B::CommandInput),
+            "write" => (vec![Str], Type::Command, B::CommandWrite),
+            "append" => (vec![Str], Type::Command, B::CommandAppend),
+            _ => return None,
+        },
+        Type::ExitStatus => match name {
+            "success" => (vec![], Bool, B::ExitSuccess),
+            "code" => (vec![], Type::option(Int), B::ExitCode),
+            "exit_ok" => (vec![], Type::result(Type::Unit), B::ExitOk),
+            _ => return None,
+        },
+        ty if *ty == OUTPUT => match name {
+            "exit_ok" => (vec![], Type::result(OUTPUT), B::OutputOk),
+            _ => return None,
+        },
         Type::Prompt => match name {
             "add" => (vec![Str], Type::Unit, B::PromptAdd),
             "slow" => (vec![Type::func(vec![], Str)], Type::Unit, B::PromptSlow),

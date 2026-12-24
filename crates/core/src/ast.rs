@@ -167,7 +167,10 @@ pub enum ExprKind<'s> {
     Continue,
     Closure(Vec<Param<'s>>, Box<Expr<'s>>),
     Try(Box<Expr<'s>>),
-    Command(Command<'s>),
+    /// `cmd!("...")`: a program and its arguments.
+    Cmd(Stage<'s>),
+    /// A command typed at the prompt.
+    Line(Command<'s>),
 }
 
 #[derive(Debug)]
@@ -217,7 +220,7 @@ pub enum PatKind<'s> {
     Or(Vec<Pat<'s>>),
 }
 
-/// The contents of `$(...)`: programs joined by `|`.
+/// Programs joined by `|`.
 #[derive(Debug)]
 pub struct Command<'s> {
     pub stages: Vec<Stage<'s>>,

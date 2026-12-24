@@ -319,7 +319,7 @@ fn command_script<'s>(
         stmts: Vec::new(),
         tail: Some(Box::new(Expr {
             span,
-            kind: ExprKind::Command(command),
+            kind: ExprKind::Line(command),
         })),
     };
     Ok((script, next))

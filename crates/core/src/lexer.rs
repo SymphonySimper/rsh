@@ -15,8 +15,6 @@ pub enum Tok {
     Quote,
     /// A complete `r"..."` or `r#"..."#`.
     RawStr,
-    /// An opening `$(`.
-    Command,
     Punct,
 }
 
@@ -109,10 +107,6 @@ impl<'s> Lexer<'s> {
             self.pos += 1;
             return Ok(Tok::Quote);
         }
-        if rest.starts_with("$(") {
-            self.pos += 2;
-            return Ok(Tok::Command);
-        }
         for len in [3, 2] {
             let known: &[&str] = if len == 3 { &PUNCT3 } else { &PUNCT2 };
             if rest.get(..len).is_some_and(|text| known.contains(&text)) {
@@ -132,7 +126,7 @@ impl<'s> Lexer<'s> {
         let diag = Diag::new(span, format!("unexpected character `{first}`"));
         Err(match first {
             '\'' => diag.help("strings use double quotes"),
-            '$' => diag.help("run a program with `$(program args)`"),
+            '$' => diag.help("run a program with `cmd!(\"program args\").status()?.exit_ok()?`"),
             '&' => diag.help("rsh has no references: values are passed directly"),
             _ => diag,
         })

@@ -3,6 +3,7 @@
 use crate::ast::{BinOp, Block, Cond, Expr, ExprKind, Iter, Name, Stmt};
 use crate::bytecode::{Op, Reg};
 use crate::diag::Span;
+use crate::signatures;
 use crate::types::Type;
 
 use super::{Compiler, DISCARD, Local, Loop};
@@ -59,26 +60,17 @@ impl<'s> Compiler<'s> {
                 never
             }
             Stmt::Expr { expr, semicolon } => {
-                // `$(make)?;` shows its output, as the script does not use it.
-                let ty = match &expr.kind {
-                    ExprKind::Command(command) => self.scoped(|c| {
-                        let dst = c.alloc(expr.span);
-                        c.command(command, expr.span, false, dst)
-                    }),
-                    ExprKind::Try(inner) if matches!(inner.kind, ExprKind::Command(_)) => self
-                        .scoped(|c| {
-                            let dst = c.alloc(expr.span);
-                            let ty = Type::result(Type::Unit);
-                            let ty = c.expr(inner, Some(&ty), dst);
-                            c.try_op(&ty, dst, expr.span)
-                        }),
-                    _ => self.expr(expr, None, DISCARD),
-                };
+                let ty = self.expr(expr, None, DISCARD);
                 let ty = self.types.resolve(&ty);
                 match ty {
                     Type::Never => return true,
                     Type::Unit | Type::Unknown => {}
-                    Type::Result(_) => self.unused(expr.span, &ty),
+                    Type::Result(_) | Type::Command | Type::ExitStatus => {
+                        self.unused(expr.span, &ty);
+                    }
+                    ty if ty == signatures::OUTPUT && !is_exit_ok(expr) => {
+                        self.unused(expr.span, &ty);
+                    }
                     _ if !semicolon => self.unused(expr.span, &ty),
                     _ => {}
                 }
@@ -212,4 +204,10 @@ impl<'s> Compiler<'s> {
         self.patch(vec![again], start);
         self.end_loop(next);
     }
+}
+
+/// `output()?.exit_ok()?`, which has looked at the status.
+fn is_exit_ok(expr: &Expr) -> bool {
+    matches!(&expr.kind, ExprKind::Try(inner)
+        if matches!(&inner.kind, ExprKind::Method(_, name, _) if name.text == "exit_ok"))
 }

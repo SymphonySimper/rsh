@@ -27,7 +27,7 @@ What no tool can check:
 
 - The shell never makes the user wait, except for the command they ran. Whatever reads a file, a directory or a program's output for the prompt, Tab or history does so in another thread, as any drive can hang. Nothing moves when it arrives late. Clippy asks for a reason at each call that could: it must be true.
 - A mistake that can be found before running is a check error, never a runtime error.
-- `$(...)` interpolation is always exactly one argument. Never split or glob it.
+- `{x}` in a command is always exactly one argument. Never split or glob it.
 - One file, one subject. Think about splitting a file at 400 lines. To get below the limit, move a subject out, and never squeeze the code.
 - Say everything once. Look for a helper before writing one. Lists such as names, options and keys have one home, and the rest reads it.
 - One way to do each thing, in the code and in the language. No command that does what another does a little differently, and no switches for old behaviour.

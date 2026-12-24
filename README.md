@@ -5,18 +5,20 @@ A shell with a typed, Rust-like scripting language. A script is checked in full 
 ```rust
 #!/usr/bin/env rsh-run
 
+use std::fs;
+
 struct Release { name: str, size: int }
 
 fn releases(dir: str) -> Result<List<Release>> {
-    let files = ls(dir)?.filter(|f| !f.is_dir && f.size > 1.mb());
+    let files = fs::ls(dir)?.filter(|f| !f.is_dir && f.size > 1.mb());
     Ok(files.map(|f| Release { name: f.name, size: f.size }))
 }
 
 fn main() -> Result<()> {
-    let tag = $(git describe --tags)?;
+    let tag = cmd!("git describe --tags").output()?.exit_ok()?.stdout.trim_end();
     for release in releases("dist")? {
         print("{release.name}: {release.size} bytes");
-        $(rsync dist/{release.name} backup:/releases/{tag}/)?;
+        cmd!("rsync dist/{release.name} backup:/releases/{tag}/").status()?.exit_ok()?;
     }
     Ok(())
 }
@@ -35,10 +37,10 @@ See [examples/tour.rsh](examples/tour.rsh) for more of the language, or read the
 
 ## Commands
 
-- `$(program args)` gives a `Result<str>` with the output. As a statement, `$(make)?;` shows the output instead.
+- `cmd!("program args")` is a `Command`, and runs with `.status()?` or `.output()?`, as in Rust. `.exit_ok()?` stops the script if the program fails, and a status that nobody looks at is refused.
 - `{x}` is always one argument, whatever it contains. `{..list}` is one argument per item.
-- `|`, `<`, `>` and `>>` work. If any program in a pipe fails, the whole command does.
-- `*` does not expand: use `{..glob("*.txt")?}`.
+- `.pipe(command)`, `.input(text)`, `.write(file)` and `.append(file)` connect it. If any program in a pipe fails, the whole command does.
+- `*` does not expand: use `{..fs::glob("*.txt")?}`.
 
 ## Using it
 
@@ -62,7 +64,7 @@ rsh-run -c 'print(1 + 1);'
 ```
 
 - **Completion**: Tab completes programs, files, options with descriptions from man pages, `git` branches, variables and methods. Without man pages, as on Windows, `learn cargo build` reads the options from `cargo build --help`.
-- **Finding**: Ctrl+R finds an earlier line, Ctrl+T a file and Alt+C a directory, by typing parts of it. `pick` does the same for any pipe: `cd {$(ls | pick)?}`. Files that git ignores are left out.
+- **Finding**: Ctrl+R finds an earlier line, Ctrl+T a file and Alt+C a directory, by typing parts of it. `pick` does the same for any pipe: `history | pick`. Files that git ignores are left out.
 - **Editor**: Alt+E opens the line in `$VISUAL` or `$EDITOR`, and brings it back when you close it.
 - **Prompt**: the path and the git branch, in your terminal's own colours, and `>` on the next row, which is red after a failure. You can draw it with a function of your own. It never waits for git: in a slow repository, the branch appears at the end of its row a moment later, without moving anything.
 - **Suggestions**: earlier lines appear faint and in italics as you type; Right takes them. Lines that start with a space are not kept.

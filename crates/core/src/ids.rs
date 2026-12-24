@@ -125,6 +125,19 @@ pub enum Builtin {
     Floor,
     AbsFloat,
 
+    CommandStatus,
+    CommandOutput,
+    CommandEnv,
+    CommandDir,
+    CommandPipe,
+    CommandInput,
+    CommandWrite,
+    CommandAppend,
+    ExitSuccess,
+    ExitCode,
+    ExitOk,
+    OutputOk,
+
     Spawn,
 
     ShellStatus,

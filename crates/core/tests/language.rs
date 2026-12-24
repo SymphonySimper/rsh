@@ -503,7 +503,7 @@ fn refuses_wrong_types() {
 fn refuses_unhandled_errors() {
     let message = "this `Result` is not handled: it may be an error";
     refuses("fs::rm(\"x\");", &[message]);
-    refuses("$(true);", &[message]);
+    refuses("cmd!(\"true\").status();", &[message]);
     refuses("fn f() { fs::mkdir(\"x\"); } f();", &[message]);
     refuses(
         "print(fs::read(\"x\"));",
@@ -555,53 +555,190 @@ fn syntax_errors() {
     refuses("println!(\"a\");", &["rsh has no macros"]);
     refuses("print(1 < 2 < 3);", &["comparisons cannot be chained"]);
     refuses("if true {", &["this `{` is never closed"]);
-    refuses("$(gcc *.o)?;", &["`*` does not expand inside `$(...)`"]);
-    refuses("$(printf $HOME)?;", &["`$` does not work inside `$(...)`"]);
-    refuses(
-        "$(make 2> log)?;",
-        &["numbered redirects are not supported"],
-    );
-    refuses("$(a || b)?;", &["`||` does not work inside `$(...)`"]);
     let deep = format!("print({}1{});", "(".repeat(5000), ")".repeat(5000));
     refuses(&deep, &["this is nested too deeply"]);
 }
 
-#[cfg(unix)]
 #[test]
-fn commands() {
-    prints(
-        r#"let x = "a b; $c"; print($(printf "[%s]" {x} pre-{x})?);"#,
-        "[a b; $c][pre-a b; $c]",
+fn refuses_what_commands_cannot_do() {
+    let cases = [
+        ("gcc *.o", "`*` does not work in `cmd!`"),
+        ("printf $HOME", "`$` does not work in `cmd!`"),
+        ("ls ~/x", "`~` does not work in `cmd!`"),
+        ("make 2> log", "`>` does not work in `cmd!`"),
+        ("a || b", "`|` does not work in `cmd!`"),
+        (
+            "git commit -m \\\"x\\\"",
+            "`\"` does not group words in `cmd!`",
+        ),
+        ("echo 'x", "this quote is never closed"),
+        ("  ", "there is no program in this"),
+        ("docker ps --format {{json}}", "braces here hold a value"),
+        ("awk {0}", "this is just `0`"),
+        (
+            "git add a{..[\"x\"]}",
+            "`{..list}` must be an argument on its own",
+        ),
+        ("git add {[\"x\"]}", "a list is not one argument"),
+        (
+            "cat {cmd!(\"ls\")}",
+            "`ls` is a command of the shell, not for scripts",
+        ),
+        (
+            "sort {cmd!(\"git log\")}",
+            "`Command` cannot be an argument",
+        ),
+    ];
+    for (text, message) in cases {
+        let src = format!("cmd!(\"{text}\").status()?.exit_ok()?;");
+        let src = &with_modules(&src);
+        let diags = check(src).expect_err(text);
+        let found = diags.iter().any(|diag| diag.message == message);
+        assert!(found, "{text}: {diags:?}");
+    }
+    refuses(
+        "let text = \"make\"; cmd!(text).status()?.exit_ok()?;",
+        &["`cmd!` needs its text in place"],
     );
-    prints(
-        r#"print($(printf "[%s]" {..["a", "b c"]} "")?);"#,
-        "[a][b c][]",
-    );
-    prints(r#"print($(printf "b\\na\\n" | sort)?);"#, "a\nb");
-    prints(r#"print($(yes | head -n 1)?);"#, "y");
-    prints(
-        r#"env::set("RSH_X", "v"); print($(sh -c 'echo "$RSH_X"')?);"#,
-        "v",
-    );
-    prints(
-        r#"match $(sh -c "exit 7") { Ok(_) => print(0), Err(e) => print(e.code) }"#,
-        "7",
-    );
-    fails("$(false | true)?;", "`false` failed with status 1");
-    fails("$(sh -c 'kill -9 $$')?;", "`sh` was stopped by signal 9");
-    fails(
-        "$(rsh-no-such-program)?;",
-        "program `rsh-no-such-program` not found",
+    refuses("cmd!(\"make", &["this text is never closed"]);
+    refuses(
+        "cmd!(\"a\").write(\"x\").pipe(cmd!(\"b\").input(\"y\")).status()?.exit_ok()?;",
+        &[
+            "nothing is left for the pipe: the output goes to a file",
+            "this program already reads from the pipe",
+        ],
     );
 }
 
 #[test]
+fn refuses_to_ignore_a_program() {
+    refuses("cmd!(\"make\");", &["this command never runs"]);
+    refuses(
+        "cmd!(\"make\").env(\"A\", \"b\");",
+        &["this command never runs"],
+    );
+    refuses(
+        "cmd!(\"make\").status()?;",
+        &["nobody looks at this `ExitStatus`"],
+    );
+    refuses(
+        "cmd!(\"make\").output()?;",
+        &["nobody looks at the status in this `Output`"],
+    );
+    refuses("cmd!(\"make\").output()?.exit_ok()?;", &[]);
+    refuses(
+        "fn f() -> Result<()> { cmd!(\"make\").status() } f()?;",
+        &["expected `Result<()>`, found `Result<ExitStatus>`"],
+    );
+    refuses(
+        "print(cmd!(\"make\"));",
+        &["`Command` cannot be shown as text"],
+    );
+    // A name that only starts the same way.
+    refuses("let cmd = 1; print(cmd != 2);", &[]);
+}
+
+/// What a program wrote.
+const READ: &str = "fn read(c: Command) -> Result<str> { Ok(c.output()?.exit_ok()?.stdout) }";
+
+#[cfg(unix)]
+#[test]
+fn commands() {
+    let reads = |command: &str, expected: &str| {
+        prints(&format!("{READ} print(read({command})?);"), expected);
+    };
+    prints(
+        r#"let x = "a b; $c"; print(cmd!("printf '[%s]' {x} pre-{x} 'as {x}'").output()?.stdout);"#,
+        "[a b; $c][pre-a b; $c][as {x}]",
+    );
+    reads(r#"cmd!("printf '[%s]' {..["a", "b c"]} ''")"#, "[a][b c][]");
+    reads(r##"cmd!(r#"printf '"%s"\n' {"x" + "y"}"#)"##, "\"xy\"");
+    reads(r#"cmd!("printf 'b\na\n'").pipe(cmd!("sort"))"#, "a\nb");
+    reads(r#"cmd!("yes").pipe(cmd!("head -n 1"))"#, "y");
+    reads(
+        r#"cmd!("sh -c 'echo $A$B'").env("A", "1").env("B", "2")"#,
+        "12",
+    );
+    reads(r#"cmd!("sh -c pwd").current_dir("/")"#, "/");
+    fails(
+        r#"cmd!("false").pipe(cmd!("true")).status()?.exit_ok()?;"#,
+        "`false` failed with status 1",
+    );
+    fails(
+        "cmd!(\"sh -c 'kill -9 $$'\").status()?.exit_ok()?;",
+        "`sh` was stopped by signal 9",
+    );
+    fails(
+        "cmd!(\"rsh-no-such-program\").status()?.exit_ok()?;",
+        "program `rsh-no-such-program` not found",
+    );
+    fails(
+        "cmd!(\"sh -c 'echo no such branch >&2; exit 3'\").output()?.exit_ok()?;",
+        "`sh` failed with status 3: no such branch",
+    );
+    prints(
+        r#"env::set("RSH_X", "v"); print(cmd!("sh -c 'echo $RSH_X'").output()?.stdout);"#,
+        "v",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn how_programs_end() {
+    prints(
+        r#"let status = cmd!("sh -c 'exit 7'").status()?;
+        print(status);
+        print(status.success());
+        print(status.code() == Some(7));
+        match status.exit_ok() { Ok(_) => print(0), Err(e) => print(e.code) }
+        print(cmd!("true").status()?.code() == Some(0));
+        print(cmd!("sh -c 'kill -9 $$'").status()?.code().is_none());
+        let both = cmd!("sh -c 'echo out; echo err >&2; exit 2'").output()?;
+        print("{both.stdout.trim()} {both.stderr.trim()} {both.status}");"#,
+        "exit status: 7\nfalse\ntrue\n7\ntrue\ntrue\nout err exit status: 2",
+    );
+    // More than fits in a pipe, from both at once and from several programs.
+    prints(
+        r#"let make = "yes 0123456789 | head -c 300000 | tee /dev/stderr";
+        let one = cmd!("sh -c {make}").output()?;
+        print("{one.stdout.len()} {one.stderr.len()}");
+        let two = cmd!("sh -c {make}").pipe(cmd!("sh -c {"tee /dev/stderr"}")).output()?;
+        print("{two.stdout.len()} {two.stderr.len()}");"#,
+        "300000 300000\n300000 600000",
+    );
+    prints(
+        r#"let c = cmd!("sh -c 'echo $A'"); let with = c.env("A", "x");
+        print("[{c.output()?.stdout.trim()}] [{with.output()?.stdout.trim()}]");
+        let work = task::spawn(|| with.output()); print(work.wait()?.stdout);"#,
+        "[] [x]\nx",
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn text_for_programs() {
-    prints("let t = \"b a\"; print($(tr ab xy <<< {t})?);", "y x");
-    let large = "let t = \"0123456789\".repeat(50000); print($(wc -c <<< {t})?.trim());";
-    prints(large, "500001");
+    prints(
+        "print(cmd!(\"tr ab xy\").input(\"b a\").output()?.stdout);",
+        "y x",
+    );
+    let large = "let t = \"0123456789\".repeat(50000);
+        print(cmd!(\"wc -c\").input(t).output()?.stdout.trim());";
+    prints(large, "500000");
     // One that does not read it all.
-    prints("$(true <<< {\"x\".repeat(500000)})?;", "");
+    prints(
+        "cmd!(\"true\").input(\"x\".repeat(500000)).status()?.exit_ok()?;",
+        "",
+    );
+    let file = std::env::temp_dir().join(format!("rsh-out-{}", std::process::id()));
+    let src = format!(
+        "let file = path(\"{}\");
+        cmd!(\"printf one\").pipe(cmd!(\"tr o 0\")).write(file).status()?.exit_ok()?;
+        cmd!(\"printf two\").append(file).status()?.exit_ok()?;
+        print(fs::read(file)?);
+        fs::rm(file)?;",
+        file.display()
+    );
+    prints(&src, "0netwo");
 }
 
 #[test]
@@ -615,16 +752,14 @@ fn keeps_the_shell_module_out() {
 #[test]
 fn keeps_shell_commands_out() {
     refuses(
-        "$(cp a b)?; $(git log | cat)?;",
+        "let _a = [cmd!(\"cp a b\"), cmd!(\"git log\").pipe(cmd!(\"cat\"))];",
         &[
             "`cp` is a command of the shell, not for scripts",
             "`cat` is a command of the shell, not for scripts",
         ],
     );
     // With `^` it is the program.
-    refuses("$(^cp a b)?; $(git log | ^cat)?;", &[]);
-    prints("print($(^cat <<< {\"text\"})?);", "text");
-    refuses("$(^ cp);", &["expected a program right after `^`"]);
+    refuses("let _a = [cmd!(\"^cp a b\"), cmd!(\"^cat\")];", &[]);
 }
 
 #[test]
@@ -735,7 +870,7 @@ fn links() {
         let broken = dir / "broken";
         print(broken.is_symlink() && !broken.exists() && broken.resolve().is_err());
         for entry in fs::ls(dir)? { print(entry.path.relative_to(dir)?); }
-        print($(printf %s {dir / "real.txt"})? == (dir / "real.txt").to_str());
+        print(cmd!("printf %s {dir / "real.txt"}").output()?.stdout == (dir / "real.txt").to_str());
         fs::rm_all(dir)?;
     "#;
     prints(
@@ -763,8 +898,8 @@ fn tasks() {
         print("{grown.wait()} {list.len()}");
         // Several at once, in order.
         print([5, 3, 1].par_map(|n| { time::sleep(n.to_float() / 200.0); n * base }));
-        let failed = task::spawn(|| $(false));
-        print(failed.wait().is_err());
+        let failed = task::spawn(|| cmd!("false").status());
+        print(!failed.wait()?.success());
         fn twice(x: int) -> int { x * 2 }
         print([1, 2].par_map(twice));
         "#,

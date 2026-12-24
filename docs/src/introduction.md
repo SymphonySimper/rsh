@@ -14,7 +14,7 @@ fn releases(dir: str) -> Result<List<Release>> {
 
 for release in releases("dist")? {
     print("{release.name}: {release.size} bytes");
-    $(rsync dist/{release.name} backup:/releases/)?;
+    cmd!("rsync dist/{release.name} backup:/releases/").status()?.exit_ok()?;
 }
 ```
 

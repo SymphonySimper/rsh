@@ -209,9 +209,12 @@ impl<'s> Compiler<'s> {
         dst: Reg,
         span: Span,
     ) -> Type {
-        if matches!(name.text, "push" | "pop" | "append" | "push_str")
-            && let Some(ty) = self.mutating(recv, name, args, dst, span)
-        {
+        let changes = match name.text {
+            "push" | "pop" | "push_str" => true,
+            "append" => !self.may_be_command(recv),
+            _ => false,
+        };
+        if changes && let Some(ty) = self.mutating(recv, name, args, dst, span) {
             return ty;
         }
         let base = self.alloc(recv.span);
@@ -249,6 +252,15 @@ impl<'s> Compiler<'s> {
                     self.diags.push(match (&ty, name.text) {
                         (Type::Option(_) | Type::Result(_), _) => {
                             diag.help("use the value inside with `?` or `match`")
+                        }
+                        (Type::Command, "run" | "spawn" | "exec") => {
+                            diag.help("use `.status()?.exit_ok()?`")
+                        }
+                        (Type::Command, "arg" | "args") => {
+                            diag.help("write arguments in the text: `cmd!(\"ls {dir} {..more}\")`")
+                        }
+                        (Type::List(_), "append") => {
+                            diag.help("keep the list in a variable first: `let mut list = ...;`")
                         }
                         (_, "sort") => diag.help("use `sorted()`, which returns a new list"),
                         (Type::Path, text)
@@ -292,6 +304,11 @@ impl<'s> Compiler<'s> {
                         Diag::new(name.span, format!("`{key}` values have no order"))
                             .help("sort by a number or text: `sorted_by(|x| x.size)`"),
                     );
+                }
+            }
+            Builtin::CommandPipe => {
+                if let [arg] = args {
+                    self.check_pipe(recv, arg);
                 }
             }
             Builtin::ListContains => self.compare_later.push((span, ty.clone())),

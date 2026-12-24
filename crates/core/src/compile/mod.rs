@@ -163,9 +163,10 @@ impl<'s> Compiler<'s> {
 
     fn script(&mut self, script: &Script<'s>) {
         self.uses(&script.uses);
-        let entry = signatures::ENTRY_FIELDS;
-        self.add_struct("Entry", entry.to_vec());
-        self.named.insert("Entry", signatures::ENTRY);
+        for (name, ty, fields) in signatures::STRUCTS {
+            self.add_struct(name, fields.to_vec());
+            self.named.insert(name, ty);
+        }
 
         // Names first, so that types can refer to each other in any order.
         // Shapes are numbered by position, so that adding a type at the prompt
@@ -220,7 +221,7 @@ impl<'s> Compiler<'s> {
                 }
                 fields.push((name.text, self.type_expr(ty)));
             }
-            let info = &mut self.structs[i + 1];
+            let info = &mut self.structs[i + signatures::STRUCTS.len()];
             let shape = &mut self.shapes[info.shape as usize];
             shape.fields = fields.iter().map(|(name, _)| (*name).to_owned()).collect();
             shape.len = fields.len() as u16;

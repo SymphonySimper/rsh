@@ -1,5 +1,6 @@
 #!/usr/bin/env rsh-run
 // A tour.
+use std::env;
 use std::fs;
 
 struct Release { name: str, size: int, tags: List<str> }
@@ -45,11 +46,11 @@ match load("/nope") {
     Err(e) => print("failed: {e.message} ({e.code})"),
 }
 let name = "two words; $(rm)";
-$(printf "<%s>\n" {name} {..["x", "y z"]} 'lit*' ~/q)?;
-let up = $(tr a-z A-Z <<< {name})?;
+cmd!("printf '<%s>\n' {name} {..["x", "y z"]} 'lit*' {env::home() / "q"}").status()?.exit_ok()?;
+let up = cmd!("tr a-z A-Z").input(name).output()?.exit_ok()?.stdout;
 print("got {up}");
 if let Some(rest) = up.strip_prefix("TWO ") { print(rest); }
-let code = match $(sh -c "exit 3") { Ok(_) => 0, Err(e) => e.code };
+let code = cmd!("sh -c 'exit 3'").status()?.code().unwrap_or(1);
 print("code {code}");
 let mut i = 0;
 while true { i += 1; if i % 2 == 0 { continue; } if i > 6 { break; } print(i); }

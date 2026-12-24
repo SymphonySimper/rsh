@@ -315,8 +315,8 @@ fn runs_the_commands_of_a_project() {
 enum Os { Linux, Windows }
 /// Build it
 pub fn build(os: Os, fast: bool) { print("built {os} {fast} {path("notes.txt").exists()}"); }
-pub fn fail() -> Result<()> { $(sh -c "exit 3")?; Ok(()) }
-pub fn wait() { let _r = $(sleep 60); print("went on"); }
+pub fn fail() -> Result<()> { cmd!("sh -c 'exit 3'").status()?.exit_ok()?; Ok(()) }
+pub fn wait() { let _r = cmd!("sleep 60").status(); print("went on"); }
 "#;
     assert!(t.run("run").contains("there is no `run.rsh` here"));
     fs::write(&file, text).expect("a file");
@@ -330,7 +330,6 @@ pub fn wait() { let _r = $(sleep 60); print("went on"); }
     assert_eq!(t.run("run build linux --fast"), "built Linux true true");
     assert!(t.run("pwd").ends_with("sub"));
     assert_eq!(t.run("run build linux | cat"), "built Linux false true");
-    assert_eq!(t.run("print($(run build linux)?.len())"), "22");
     assert!(t.run("run build --fats").contains("did you mean `--fast`?"));
     assert!(t.run("run fail").contains("`sh` failed with status 3"));
     assert_eq!(t.run("shell::status()"), "3");
@@ -339,6 +338,36 @@ pub fn wait() { let _r = $(sleep 60); print("went on"); }
     t.send("\x03");
     t.until("prompt", |screen| screen.ends_with("\n>"));
     assert!(!t.text().contains("went on"));
+    assert_eq!(t.run("shell::status()"), "130");
+}
+
+#[test]
+fn runs_commands_from_code() {
+    let t = Terminal::new("cmd");
+    let exit = "cmd!(\"sh -c 'exit 4'\").status()?";
+    assert_eq!(t.run(exit), "exit status: 4");
+    assert_eq!(t.run("shell::status()"), "0");
+    let shown = t.run(&format!("{exit}.exit_ok()?"));
+    assert!(shown.contains("`sh` failed with status 4"), "{shown}");
+    assert_eq!(t.run("shell::status()"), "4");
+    // Programs get the terminal, except when their output is kept.
+    assert_eq!(
+        t.run("cmd!(\"sh -c 'test -t 0 && echo yes'\").status()?.success()"),
+        "yes\ntrue"
+    );
+    assert_eq!(
+        t.run("cmd!(\"sh -c 'test -t 0'\").output()?.status.success()"),
+        "false"
+    );
+    // Files, and not the commands of the shell.
+    t.send("\x15\x0clet _c = cmd!(\"tail not\t");
+    t.wait("cmd!(\"tail notes.txt");
+    // Ctrl+C stops the line, and not only the program.
+    t.send("\x15\x0cfor i in 0..9 { print(i); let _s = cmd!(\"sleep 60\").status(); }\r");
+    t.wait("\n0");
+    t.send("\x03");
+    t.until("prompt", |screen| screen.ends_with("\n>"));
+    assert!(!t.text().contains("\n1"));
     assert_eq!(t.run("shell::status()"), "130");
 }
 
@@ -365,8 +394,9 @@ fn public_functions_are_commands() {
         t.run("greet-all linux | cat")
             .contains("has no output for others")
     );
-    t.run("pub fn again() -> Result<()> { $(again) }");
-    assert!(t.run("again").contains("functions are nested too deeply"));
+    // `cmd!` is for programs only.
+    t.run("pub fn again() -> Result<()> { cmd!(\"again\").status()?.exit_ok() }");
+    assert!(t.run("again").contains("program `again` not found"));
     // It comes before a command of the shell, which `^` skips as well.
     t.run("pub fn pwd() { print(\"mine\"); }");
     assert_eq!(t.run("pwd"), "mine");
@@ -573,7 +603,6 @@ fn picks_in_pipes() {
     let t = Terminal::new("pick");
     for line in [
         "printf 'red\\ngreen\\nblue\\n' | pick",
-        "echo {$(printf 'red\\ngreen\\nblue\\n' | pick)?}",
         "printf 'red\\ngreen\\nblue\\n' | pick | cat",
     ] {
         t.send("\x15\x0c");
@@ -586,7 +615,6 @@ fn picks_in_pipes() {
         t.send("\r");
         t.until("the choice", |s| s.ends_with("\ngreen\n~\n>"));
     }
-    assert_eq!(t.run("echo {$(ls notes.txt)?}"), "notes.txt");
 }
 
 #[test]

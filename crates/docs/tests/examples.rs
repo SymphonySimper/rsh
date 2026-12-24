@@ -145,7 +145,10 @@ fn cheat_sheet_is_right() {
             }
             let alone = mistakes("", &format!("{BEFORE}{code}"));
             let ended = mistakes("", &format!("{BEFORE}{code};"));
-            assert!(alone.is_empty() || ended.is_empty(), "{code}\n{ended}");
+            // A command that is still to be run.
+            let kept = mistakes("", &format!("{BEFORE}let _c = {code};"));
+            let right = [&alone, &ended, &kept].iter().any(|m| m.is_empty());
+            assert!(right, "{code}\n{ended}");
         }
     }
     assert!(count > 60, "only {count} snippets were found");

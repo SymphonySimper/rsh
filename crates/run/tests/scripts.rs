@@ -75,7 +75,7 @@ pub fn fmt(file: path, to: Option<path>, color: bool = true) -> Result<()> {
     Ok(())
 }
 
-pub fn deploy() -> Result<()> { $(rsh-no-such-program)?; Ok(()) }
+pub fn deploy() -> Result<()> { cmd!("rsh-no-such-program").status()?.exit_ok()?; Ok(()) }
 
 pub fn stop() { helper(); }
 

@@ -1,5 +1,6 @@
 //! A recursive-descent parser. It stops at the first syntax error.
 
+mod cmd;
 mod commands;
 mod exprs;
 mod items;
@@ -37,8 +38,6 @@ struct Parser<'s> {
     depth: u32,
     /// Whether `Name {` starts a struct literal. Not in `if Name {`.
     struct_ok: bool,
-    /// Whether this is a command at the prompt instead of `$(...)`.
-    line: bool,
     link: Option<(Link, usize)>,
 }
 
@@ -50,7 +49,6 @@ impl<'s> Parser<'s> {
             prev_end: 0,
             depth: 0,
             struct_ok: true,
-            line: false,
             link: None,
         }
     }
@@ -92,7 +90,6 @@ impl<'s> Parser<'s> {
         let found = match self.token.tok {
             Tok::Eof => "the end of the script".to_owned(),
             Tok::Quote => "a string".to_owned(),
-            Tok::Command => "a command".to_owned(),
             _ => format!("`{}`", self.text()),
         };
         // A missing `;` or `)` belongs after the previous token.

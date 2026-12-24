@@ -20,51 +20,20 @@ fn main() -> Result<()> {
 #[cfg(target_os = "linux")]
 pub fn build_system(host: Option<str>) -> Result<()> {
     let host = host.unwrap_or(os::hostname());
-    cmd!("sudo nixos-rebuild switch --flake .#{host}").run()
+    cmd!("sudo nixos-rebuild switch --flake .#{host}").status()?.exit_ok()
 }
 
 /// Push the current branch
 pub fn push() -> Result<()> {
-    let branch = cmd!("git branch --show-current").read()?;
+    let branch = cmd!("git branch --show-current").output()?.exit_ok()?.stdout.trim_end();
     if io::confirm("Push {branch}?")? {
-        cmd!("git push origin {branch}").run()?;
+        cmd!("git push origin {branch}").status()?.exit_ok()?;
     }
     Ok(())
 }
 ```
 
-## 1. `Command` instead of `$(...)`
-
-`cmd!("...")` is a value of the type `Command`: one program and its arguments. Nothing runs until a method says so.
-
-| Method | What it does | In Rust |
-| --- | --- | --- |
-| `.status()?` | runs it and shows the output, gives an `ExitStatus` with `.success()` and `.code()` | the same |
-| `.output()?` | runs it, gives an `Output` with `status`, `stdout` and `stderr` | the same, but the output is text |
-| `.env(name, value)` | sets a variable for this command only | the same |
-| `.current_dir(path)` | runs it in another directory | the same |
-| `.run()?` | like `.status()`, but fails if the program does | not there |
-| `.read()?` | gives what it wrote, without the last line break, and fails if the program does | not there |
-| `.pipe(command)` | sends its output to another command | not there |
-| `.input(text)` | gives it text to read | not there |
-| `.write(file)`, `.append(file)` | sends its output to a file | not there |
-
-In Rust, `.status()?` and `.output()?` only fail if the program cannot start. A script nearly always wants to stop when a program fails, so most use `.run()` and `.read()`. The other two are for programs whose status is an answer:
-
-```rsh
-if cmd!("grep -q TODO {file}").status()?.success() {
-    print("{file} has open tasks");
-}
-```
-
-- `{x}` is always one argument, and `{..list}` is one for each item. Text in single quotes stays as it is, so `'{{json .}}'` works.
-- In a pipe, any program that fails counts, except one that stops because the next has read enough.
-- These are mistakes that the check finds: a command that never runs, an `ExitStatus` that nobody looks at, `cmd!` with anything but text written in place, and `|`, `<`, `>`, `&&` or `*` without quotes. Each says what to write instead.
-- At the prompt, `git log | wc -l` stays, as the short form of the same `Command`s. `$(...)` goes away there too: `cd {cmd!("git rev-parse --show-toplevel").read()?}`.
-
-Open: on Windows, a program may report a failure when the next one stops reading. There is no signal that tells it apart from a real one.
-
-## 2. The same shape for every file
+## 1. The same shape for every file
 
 - Code is only in functions. Only a line at the prompt stands alone.
 - `main` runs when no command is given. In `config.rsh`, that is when the shell starts. Without `main`, the commands are listed.
@@ -73,7 +42,7 @@ Open: on Windows, a program may report a failure when the next one stops reading
 - Default values for parameters go away. An `Option` can be left out, and the function decides what that means. The `///` comment says so, as the help cannot know.
 - Commands of `run.rsh` run in its directory, and `env::caller_dir()` is where the user is. Every other script runs where the user is, also one with commands. The directory is set once, for the command that was typed: `run web dev` starts in `web/`, but calling `web::dev()` changes nothing. A `path` argument starts where the user is.
 
-## 3. Code for all systems is checked on all systems
+## 2. Code for all systems is checked on all systems
 
 `#[cfg(target_os = "windows")]` before a function, with `not(...)` and `any(...)`, as in Rust. The names are those of `os::name()`. There is no `unix`, as that is a second way to say the same.
 
@@ -81,13 +50,13 @@ Unlike in Rust, functions for other systems are checked too, in every script. A 
 
 Only the programs for this system have to be installed. A command for another system is not listed.
 
-## 4. `mod` and `static`
+## 3. `mod` and `static`
 
 - `mod web;` reads `web.rsh`, or `web/run.rsh`. Its `pub` functions are called as `web::dev()`.
 - The commands of a script are the `pub fn`s of the file that is started. With `pub mod web;`, those of `web` are there as `run web dev`. A plain `mod` adds none, so helpers stay hidden.
-- `static COMMIT: str = cmd!("git rev-parse HEAD").read()?;` is there for all functions of the file. It runs when it is first used, so that help and Tab never wait for it. If it fails, the script stops with that error.
+- `static COMMIT: str = cmd!("git rev-parse HEAD").output()?.exit_ok()?.stdout.trim_end();` is there for all functions of the file. It runs when it is first used, so that help and Tab never wait for it. If it fails, the script stops with that error.
 
-## 5. Names from Rust
+## 4. Names from Rust
 
 | Now | Then |
 | --- | --- |
@@ -101,14 +70,18 @@ Only the programs for this system have to be installed. A command for another sy
 
 `ls`, `cp`, `cd` and the others stay as commands at the prompt. What Rust does not have, or does differently, keeps its own name: `fs::glob` and `fs::append`, but also `fs::ls`, which gives a list, and `env::home`, which is never missing.
 
-## 6. The system, and questions
+## 5. The system, and questions
 
 - `os::name()`, `os::distro()` (an `Option`), `os::version()`, `os::hostname()`, `os::user()`, `env::config_dir()` and `env::rsh_version()`. They read files or ask the system, and start no program.
 - `io::confirm(question)`, `io::input(question)` and `io::choose(question, list)`. Without a keyboard they fail, and never guess an answer.
 
-## 7. Tab for scripts
+## 6. Tab for scripts
 
 Tab completes the commands and options of every rsh script on `PATH`, not only those of `run.rsh`.
+
+## Open
+
+In a pipe on Windows, a program may report a failure when the next one stops reading. There is no signal that tells it apart from a real one.
 
 ## Tried on real scripts
 
@@ -121,25 +94,25 @@ use std::os;
 #[cfg(target_os = "linux")]
 pub fn build_system(host: Option<str>) -> Result<()> {
     let host = host.unwrap_or(os::hostname());
-    cmd!("sudo nixos-rebuild switch --flake .#{host}").run()
+    cmd!("sudo nixos-rebuild switch --flake .#{host}").status()?.exit_ok()
 }
 
 /// Delete old generations, of the system and of this user
 #[cfg(target_os = "linux")]
 pub fn clean() -> Result<()> {
-    cmd!("sudo nix-collect-garbage -d").run()?;
-    cmd!("nix-collect-garbage -d").run()
+    cmd!("sudo nix-collect-garbage -d").status()?.exit_ok()?;
+    cmd!("nix-collect-garbage -d").status()?.exit_ok()
 }
 
 /// Format the code
 #[cfg(not(target_os = "windows"))]
 pub fn fmt(args: List<str>) -> Result<()> {
-    cmd!("nix fmt {..args}").run()
+    cmd!("nix fmt {..args}").status()?.exit_ok()
 }
 
 #[cfg(target_os = "linux")]
 pub fn gnome_nested_shell() -> Result<()> {
-    cmd!("dbus-run-session gnome-shell --devkit --wayland").env("SHELL_DEBUG", "all").run()
+    cmd!("dbus-run-session gnome-shell --devkit --wayland").env("SHELL_DEBUG", "all").status()?.exit_ok()
 }
 ```
 
@@ -151,7 +124,7 @@ A script with commands, `vidconv shrink a.mp4`:
 /// Make a video smaller
 pub fn shrink(file: path) -> Result<()> {
     let out = file.with_extension("small.mp4");
-    cmd!("ffmpeg -i {file} -vcodec libx265 -crf 28 {out}").run()
+    cmd!("ffmpeg -i {file} -vcodec libx265 -crf 28 {out}").status()?.exit_ok()
 }
 
 /// Turn a video into a GIF, 720 wide by default
@@ -159,7 +132,7 @@ pub fn to_gif(file: path, width: Option<int>) -> Result<()> {
     let width = width.unwrap_or(720);
     let filter = "fps=10,scale={width}:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse";
     let out = file.with_extension("gif");
-    cmd!("ffmpeg -i {file} -vf {filter} -loop 0 {out}").run()
+    cmd!("ffmpeg -i {file} -vf {filter} -loop 0 {out}").status()?.exit_ok()
 }
 ```
 
@@ -172,8 +145,8 @@ A script that does one thing, `ocr --lang deu`:
 fn main(image: Option<path>, lang: Option<str>) -> Result<()> {
     let lang = lang.unwrap_or("eng");
     match image {
-        Some(image) => cmd!("tesseract {image} - -l {lang}").run(),
-        None => cmd!("wl-paste").pipe(cmd!("tesseract stdin - -l {lang}")).run(),
+        Some(image) => cmd!("tesseract {image} - -l {lang}").status()?.exit_ok(),
+        None => cmd!("wl-paste").pipe(cmd!("tesseract stdin - -l {lang}")).status()?.exit_ok(),
     }
 }
 ```
@@ -203,8 +176,8 @@ fn main() -> Result<()> {
 fn open(name: str, dir: path) -> Result<()> {
     // Without the `=`, tmux also takes a name that only starts like this.
     if !cmd!("tmux has-session -t ={name}").status()?.success() {
-        cmd!("tmux new-session -d -s {name} -c {dir}").run()?;
+        cmd!("tmux new-session -d -s {name} -c {dir}").status()?.exit_ok()?;
     }
-    cmd!("tmux switch-client -t {name}:").run()
+    cmd!("tmux switch-client -t {name}:").status()?.exit_ok()
 }
 ```

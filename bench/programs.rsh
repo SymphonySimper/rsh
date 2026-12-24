@@ -1,3 +1,3 @@
 for i in 0..200 {
-    $(true)?;
+    cmd!("true").status()?.exit_ok()?;
 }

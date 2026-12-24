@@ -127,7 +127,7 @@ pub const GROUPS: &[Group] = reference! {
         /// use std::program;
         ///
         /// if program::has("notify-send") {
-        ///     $({"notify-send"} done)?;
+        ///     cmd!("{"notify-send"} done").status()?.exit_ok()?;
         /// }
         /// ```
         has(program);
@@ -200,9 +200,9 @@ pub const GROUPS: &[Group] = reference! {
         /// ```rsh
         /// use std::task;
         ///
-        /// let build = task::spawn(|| $(cargo build));
+        /// let build = task::spawn(|| cmd!("cargo build").status());
         /// print("building...");
-        /// build.wait()?;
+        /// build.wait()?.exit_ok()?;
         /// ```
         spawn(work);
     }

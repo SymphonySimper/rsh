@@ -184,7 +184,7 @@ fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Lists a directory by name. Its fields match `signatures::ENTRY_FIELDS`.
+/// Lists a directory by name. Its fields match `signatures::STRUCTS`.
 pub(crate) fn list(path: &str) -> io::Result<Vec<Value>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(path)? {

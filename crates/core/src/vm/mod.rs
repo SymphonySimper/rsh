@@ -539,12 +539,10 @@ impl<'p> Vm<'p> {
                     index,
                 } => {
                     self.pos = func.pos[pc - 1];
-                    self.flush()?;
                     let plan = &shared.commands[index as usize];
                     let top = base + func.regs as usize;
                     let value = self.command(plan, base + at as usize, top)?;
                     reg!(dst) = value;
-                    check_interrupt!();
                 }
 
                 Op::TryOk { src } if !matches!(reg!(src), Value::Err(_)) => {}

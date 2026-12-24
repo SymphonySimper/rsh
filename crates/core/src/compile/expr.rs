@@ -290,12 +290,8 @@ impl<'s> Compiler<'s> {
                 let ty = self.expr(inner, None, dst);
                 self.try_op(&ty, dst, span)
             }
-            ExprKind::Command(command) => {
-                // `$(make)` as the last line of a `Result<()>` function.
-                let streams = matches!(want.map(|t| self.types.resolve(t)), Some(Type::Result(t))
-                    if self.types.resolve(&t) == Type::Unit);
-                self.command(command, span, !streams, dst)
-            }
+            ExprKind::Cmd(program) => self.cmd(program, span, dst),
+            ExprKind::Line(command) => self.line(command, span, dst),
         }
     }
 

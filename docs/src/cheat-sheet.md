@@ -1,6 +1,6 @@
 # bash, fish and rsh
 
-The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of these end with `?`.
+The same things in three shells. In rsh, most of what can fail gives a `Result`, so many of these end with `?`.
 
 ## Variables and text
 
@@ -30,7 +30,7 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 | Add to it | `items+=(c)` | `set -a items c` | `items.push("c");` |
 | Take one | `${items[0]}` | `$items[1]` | `items[0]` |
 | Count | `${#items[@]}` | `count $items` | `items.len()` |
-| Pass each as an argument | `git add "${list[@]}"` | `git add $list` | `$(git add {..list})?;` |
+| Pass each as an argument | `git add "${list[@]}"` | `git add $list` | `cmd!("git add {..list}")` |
 | Is something in it | `[[ " ${items[*]} " == *" a "* ]]` | `contains a $items` | `items.contains("a")` |
 
 ## Conditions and loops
@@ -53,19 +53,21 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 
 | To | bash | fish | rsh |
 | --- | --- | --- | --- |
-| Run one | `make all` | `make all` | `$(make all)?;` |
-| Keep its output | `out=$(date)` | `set out (date)` | `let out = $(date)?;` |
-| Pass a variable as one argument | `less "$file"` | `less $file` | `$(less {file})?;` |
-| Stop at the first failure | `set -euo pipefail` | no such option | always happens, with a question mark after the command |
-| Go on after a failure | `make \|\| true` | `make; or true` | `let _done = $(make).is_ok();` |
-| The exit status | `$?` | `$status` | `match $(make) { Ok(_) => 0, Err(e) => e.code }` |
-| Pipe | `git log \| wc -l` | `git log \| wc -l` | `$(git log \| wc -l)?;` |
-| Pass text to a program | `tr a-z A-Z <<< "$text"` | `echo $text \| tr a-z A-Z` | `$(tr a-z A-Z <<< {text})?` |
-| Write output to a file | `date > "$file"` | `date > $file` | `$(date > {file})?;` |
+| Run one | `make all` | `make all` | `cmd!("make all").status()?.exit_ok()?;` |
+| Keep its output | `out=$(date)` | `set out (date)` | `let out = cmd!("date").output()?.stdout.trim_end();` |
+| Pass a variable as one argument | `less "$file"` | `less $file` | `cmd!("less {file}")` |
+| Stop at the first failure | `set -euo pipefail` | no such option | always, as the check finds each status that nobody looks at |
+| Go on after a failure | `make \|\| true` | `make; or true` | `let _status = cmd!("make").status()?;` |
+| The exit status | `$?` | `$status` | `cmd!("make").status()?.code()` |
+| Pipe | `git log \| wc -l` | `git log \| wc -l` | `cmd!("git log").pipe(cmd!("wc -l"))` |
+| Pass text to a program | `tr a-z A-Z <<< "$text"` | `echo $text \| tr a-z A-Z` | `cmd!("tr a-z A-Z").input(text)` |
+| Write output to a file | `date > "$file"` | `date > $file` | `cmd!("date").write(file)` |
 | Is it installed | `command -v git` | `type -q git` | `program::has("git")` |
-| Run in the background | `make &` | `make &` | `let _t = task::spawn(\|\| $(make));` |
-| Wait for it | `wait` | `wait` | `task::spawn(\|\| $(make)).wait()?;` |
-| Many at once | `xargs -P8 -n1 gzip` | `xargs -P8 -n1 gzip` | `list.par_map(\|f\| $(gzip {f}))` |
+| Run in the background | `make &` | `make &` | `let _t = task::spawn(\|\| cmd!("make").status());` |
+| Wait for it | `wait` | `wait` | `task::spawn(\|\| cmd!("make").status()).wait()?.exit_ok()?;` |
+| Many at once | `xargs -P8 -n1 gzip` | `xargs -P8 -n1 gzip` | `list.par_map(\|f\| cmd!("gzip {f}").status())` |
+
+A `Command` does nothing until `.status()?` or `.output()?` runs it. See [Running programs](programs.md).
 
 ## Files and paths
 
@@ -90,14 +92,14 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 
 ## At the prompt
 
-Here you type commands without `$(...)`, as in the others.
+Here you type commands as they are, as in the others.
 
 | To | bash | fish | rsh |
 | --- | --- | --- | --- |
 | Run a program | `git status` | `git status` | `git status` |
 | Run a program, not a built-in | `command ls -Z` | `command ls -Z` | `^ls -Z` |
 | Use a variable | `ls "$name"` | `ls $name` | `ls {name}` |
-| Use output as an argument | `cd "$(ls \| fzf)"` | `cd (ls \| fzf)` | `cd {$(ls \| pick)?}` |
+| Use output as an argument | `cd "$(git rev-parse --show-toplevel)"` | `cd (git rev-parse --show-toplevel)` | `cd {cmd!("git rev-parse --show-toplevel").output()?.stdout.trim_end()}` |
 | Only if it worked | `make && ./app` | `make && ./app` | `make && ./app` |
 | Only if it failed | `make \|\| git status` | `make \|\| git status` | `make \|\| git status` |
 | Files that match | `ls *.txt` | `ls *.txt` | `ls *.txt` |

@@ -139,6 +139,9 @@ pub fn owner(ty: &Type) -> &'static str {
         Type::Option(_) => "Option",
         Type::Result(_) => "Result",
         Type::Task(_) => "Task",
+        Type::Command => "Command",
+        Type::ExitStatus => "ExitStatus",
+        ty if *ty == signatures::OUTPUT => "Output",
         Type::Prompt => "Prompt",
         Type::Int => "int",
         Type::Float => "float",
@@ -154,6 +157,9 @@ fn receiver(owner: &str, types: &mut Unifier) -> Type {
         "Option" => Type::option(types.fresh()),
         "Result" => Type::result(types.fresh()),
         "Task" => Type::task(types.fresh()),
+        "Command" => Type::Command,
+        "ExitStatus" => Type::ExitStatus,
+        "Output" => signatures::OUTPUT,
         "Prompt" => Type::Prompt,
         "int" => Type::Int,
         "float" => Type::Float,
@@ -200,8 +206,7 @@ impl Names {
             Type::Option(t) => one("Option", self.show(&t)),
             Type::Result(t) => one("Result", self.show(&t)),
             Type::Task(t) => one("Task", self.show(&t)),
-            // The only struct here is what `ls` gives.
-            Type::Struct(_) => "Entry".to_owned(),
+            Type::Struct(i) => signatures::STRUCTS[i as usize].0.to_owned(),
             Type::Fn(f) => {
                 let params: Vec<String> = f.params.iter().map(|p| self.show(p)).collect();
                 let ret = match &f.ret {
@@ -232,7 +237,19 @@ mod tests {
     fn covers_everything() {
         let modules = signatures::MODULES.iter().map(|(name, _)| *name);
         let types = [
-            "", "str", "path", "List", "Option", "Result", "Task", "Prompt", "int", "float",
+            "",
+            "str",
+            "path",
+            "Command",
+            "ExitStatus",
+            "Output",
+            "List",
+            "Option",
+            "Result",
+            "Task",
+            "Prompt",
+            "int",
+            "float",
         ];
         for owner in modules.chain(types) {
             let mut types = Unifier::default();

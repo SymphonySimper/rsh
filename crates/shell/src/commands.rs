@@ -107,7 +107,8 @@ mod tests {
     fn others_are_short_for_a_function() {
         let own = COMMANDS.iter().map(|(name, ..)| *name);
         for name in own.chain(FILES.iter().map(|(name, ..)| *name)) {
-            let refused = rsh_core::check(&format!("$({name})?;")).is_err();
+            let refused =
+                rsh_core::check(&format!("cmd!(\"{name}\").status()?.exit_ok()?;")).is_err();
             assert_ne!(refused, ONLY_HERE.contains(&name), "{name}");
         }
     }

@@ -377,7 +377,7 @@ impl Shell {
                 status
             }
             Outcome::Failed(diag, status) => {
-                if !std::mem::take(&mut self.state.quiet) && !diag.message.is_empty() {
+                if !diag.message.is_empty() {
                     eprintln!("{}", show(&diag).trim_end());
                 }
                 status

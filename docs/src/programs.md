@@ -1,17 +1,42 @@
 # Running programs
 
-`$(...)` runs a program, and gives its output without the line break at the end:
+`cmd!("...")` is a program and its arguments. It runs once you say how, as in Rust:
 
 ```rsh
-let branch = $(git branch --show-current)?;
-let changed = $(git status --short | wc -l)?.trim().parse_int()?;
+cmd!("cargo build --release").status()?.exit_ok()?;
+
+let branch = cmd!("git branch --show-current").output()?.exit_ok()?.stdout.trim_end();
 ```
 
-As a statement on its own, the output goes to the terminal instead:
+- `status()` shows what the program writes, and gives an `ExitStatus`.
+- `output()` keeps what it writes, and gives an `Output` with `status`, `stdout` and `stderr`. The text is complete, with the line break at the end, so you often want `.trim_end()`.
+
+## Failure
+
+Both only fail if the program cannot start. When the program itself fails, that is up to you. `.exit_ok()?` stops the script:
 
 ```rsh
-$(cargo build --release)?;
+fn publish() -> Result<()> {
+    cmd!("cargo test").status()?.exit_ok()?;
+    cmd!("git push").status()?.exit_ok()
+}
 ```
+
+For some programs, the status is an answer:
+
+```rsh
+if cmd!("grep -q draft notes.txt").status()?.success() {
+    print("not finished yet");
+}
+```
+
+You cannot forget about it. A status that nobody looks at is refused, and so is a command that never runs:
+
+```rsh,refused
+cmd!("cargo test").status()?;
+```
+
+A script does not start if a program that it names is missing. Test for one that is optional with `program::has("name")`.
 
 ## Arguments
 
@@ -20,19 +45,45 @@ $(cargo build --release)?;
 ```rsh
 let message = "it's done; $(really)";
 let files = ["a b.txt", "c.txt"];
-$(git add {..files})?;
-$(git commit -m {message})?;
+cmd!("git add {..files}").status()?.exit_ok()?;
+cmd!("git commit -m {message}").status()?.exit_ok()?;
 ```
 
-`*` does not expand in a script. Use `{..fs::glob("*.txt")?}`, which fails clearly if something is wrong. At the prompt, `*` works.
+Text in single quotes is one argument too, and stays as it is, also with braces:
+
+```rsh
+cmd!("docker ps --format '{{.Names}} {{.Status}}'").status()?.exit_ok()?;
+```
+
+Nothing else is special. `*`, `|`, `>`, `&&`, `$` and `~` are refused without quotes, and the message says what to write instead. For files that match, that is `{..fs::glob("*.txt")?}`.
 
 ## Pipes and files
 
-`|`, `<`, `>` and `>>` work as in other shells. `<<<` passes text instead of a file. If any program in a pipe fails, the whole command does. A program that stops early because the next one has seen enough, as with `head`, has not failed.
+`.pipe` sends the output to another command, `.input` gives a program text to read, and `.write` and `.append` send the output to a file:
 
 ```rsh
-$(sort < names.txt | uniq > unique.txt)?;
-let loud = $(tr a-z A-Z <<< "some text")?;
+cmd!("sort names.txt").pipe(cmd!("uniq")).write("unique.txt").status()?.exit_ok()?;
+
+let loud = cmd!("tr a-z A-Z").input("some text").output()?.exit_ok()?.stdout;
+```
+
+If any program in a pipe fails, the whole command does. A program that stops early because the next one has seen enough, as with `head`, has not failed.
+
+`.env` sets a variable for this command only, and `.current_dir` runs it somewhere else. In a pipe, they are for all programs before them.
+
+```rsh
+cmd!("npm run build").env("NODE_ENV", "production").current_dir("web").status()?.exit_ok()?;
+```
+
+A command is a value like any other. Each of these methods gives a new one, and leaves the old as it is:
+
+```rsh
+fn quietly(command: Command) -> Result<()> {
+    command.env("CI", "1").output()?.exit_ok()?;
+    Ok(())
+}
+
+quietly(cmd!("cargo doc"))?;
 ```
 
 ## Commands of the shell
@@ -45,17 +96,4 @@ use std::fs;
 fs::cp("notes.txt", "backup")?;
 ```
 
-So `$(cp notes.txt backup)` is refused, and the message names the function. If you need the program of that name after all, write `^` before it: `$(^cp -a notes backup)`. This works at the prompt too, where `^ls` runs the program and `ls` the command of the shell. Other programs need no `^`.
-
-## Failure
-
-A program that fails gives an error with its exit status:
-
-```rsh
-match $(grep -q TODO notes.txt) {
-    Ok(_) => print("there is more to do"),
-    Err(e) => print("grep ended with {e.code}"),
-}
-```
-
-A script does not start if a program that it names is missing. Test for one that is optional with `program::has("name")`.
+So `cmd!("cp notes.txt backup")` is refused, and the message names the function. If you need the program of that name after all, write `^` before it: `cmd!("^cp -a notes backup")`. This works at the prompt too, where `^ls` runs the program and `ls` the command of the shell. Other programs need no `^`.

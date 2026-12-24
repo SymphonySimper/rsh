@@ -9,6 +9,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::bytecode::Shape;
+use crate::commands::Step;
+use crate::exit::{self, Exit};
 use crate::tasks::Task;
 
 /// Copying a value is cheap: text and lists are shared until changed.
@@ -28,6 +30,9 @@ pub enum Value {
     Fn(Rc<Closure>),
     Err(Rc<Failure>),
     Task(Arc<Task>),
+    Command(Rc<Vec<Step>>),
+    /// How a program ended. Nothing if it did not fail.
+    Exit(Rc<Option<Exit>>),
 }
 
 /// A struct, or an enum variant with fields.
@@ -111,6 +116,8 @@ impl Value {
             }
             Self::Fn(_) => write!(out, "fn"),
             Self::Task(_) => write!(out, "task"),
+            Self::Command(_) => write!(out, "command"),
+            Self::Exit(exit) => write!(out, "{}", exit::show(Option::as_ref(exit))),
             Self::Err(e) => write!(out, "{}", e.message),
         };
     }
@@ -129,6 +136,8 @@ impl PartialEq for Value {
             (Self::Data(a), Self::Data(b)) => a.shape == b.shape && a.fields == b.fields,
             (Self::Err(a), Self::Err(b)) => a.message == b.message && a.code == b.code,
             (Self::Task(a), Self::Task(b)) => Arc::ptr_eq(a, b),
+            (Self::Command(a), Self::Command(b)) => a == b,
+            (Self::Exit(a), Self::Exit(b)) => a == b,
             _ => false,
         }
     }

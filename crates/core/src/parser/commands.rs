@@ -1,14 +1,15 @@
-//! `$(...)`, and lines at the prompt.
+//! Commands typed at the prompt.
 
 use crate::ast::{Command, Redirect, Stage, StrPart, Word, WordPart};
 use crate::diag::{Diag, Span};
 use crate::lexer::{Lexer, Tok, Token};
 
+use super::cmd::whole_splice;
 use super::{PResult, Parser};
 
 impl<'s> Parser<'s> {
-    /// Reads the rest of `$(...)`, leaving the lexer after the `)`.
-    pub(super) fn command(&mut self, open: Span) -> PResult<Command<'s>> {
+    /// Reads one command, up to what joins it to the next.
+    fn command(&mut self) -> PResult<Command<'s>> {
         let mut stages = Vec::new();
         let mut stage = Stage::default();
         loop {
@@ -19,54 +20,40 @@ impl<'s> Parser<'s> {
             let rest = self.lexer.rest();
             let here = Span::new(start, start + 1);
             let Some(c) = rest.chars().next() else {
-                if !self.line {
-                    return Err(Diag::new(open, "this `$(` is never closed").incomplete());
-                }
                 if stage.words.is_empty() {
                     return Err(Diag::new(here, "expected a program here").incomplete());
                 }
                 stages.push(stage);
                 return Ok(Command { stages });
             };
-            if self.line {
-                let link = [
-                    ("&&", Link::IfDone),
-                    ("||", Link::IfFailed),
-                    (";", Link::Always),
-                ];
-                let link = link.into_iter().find(|(text, _)| rest.starts_with(text));
-                if let Some((text, link)) = link {
-                    if stage.words.is_empty() {
-                        let message = format!("expected a program before `{text}`");
-                        return Err(Diag::new(here, message));
-                    }
-                    stages.push(stage);
-                    let next = start + text.len();
-                    let more = !self.lexer.src[next..].trim().is_empty();
-                    if !more && link != Link::Always {
-                        return Err(Diag::new(here, "expected a program after this").incomplete());
-                    }
-                    self.link = more.then_some((link, next));
-                    return Ok(Command { stages });
+            let link = [
+                ("&&", Link::IfDone),
+                ("||", Link::IfFailed),
+                (";", Link::Always),
+            ];
+            let link = link.into_iter().find(|(text, _)| rest.starts_with(text));
+            if let Some((text, link)) = link {
+                if stage.words.is_empty() {
+                    let message = format!("expected a program before `{text}`");
+                    return Err(Diag::new(here, message));
                 }
+                stages.push(stage);
+                let next = start + text.len();
+                let more = !self.lexer.src[next..].trim().is_empty();
+                if !more && link != Link::Always {
+                    return Err(Diag::new(here, "expected a program after this").incomplete());
+                }
+                self.link = more.then_some((link, next));
+                return Ok(Command { stages });
             }
             match c {
-                ')' if self.line => {
-                    return Err(Diag::new(here, "unmatched `)`").help("quote it: `')'`"));
-                }
-                ')' | '|' => {
+                ')' => return Err(Diag::new(here, "unmatched `)`").help("quote it: `')'`")),
+                '|' => {
                     self.lexer.pos += 1;
                     if stage.words.is_empty() {
-                        return Err(Diag::new(here, format!("expected a program before `{c}`")));
-                    }
-                    if rest.starts_with("||") {
-                        return Err(Diag::new(here, "`||` does not work inside `$(...)`")
-                            .help("use `if $(first).is_err() { ... }`"));
+                        return Err(Diag::new(here, "expected a program before `|`"));
                     }
                     stages.push(std::mem::take(&mut stage));
-                    if c == ')' {
-                        return Ok(Command { stages });
-                    }
                 }
                 '<' | '>' => {
                     let kind = if rest.starts_with(">>") {
@@ -93,7 +80,7 @@ impl<'s> Parser<'s> {
                 '^' if stage.words.is_empty() && !stage.external => {
                     self.lexer.pos += 1;
                     let next = self.lexer.peek();
-                    if next.is_none_or(|c| c.is_whitespace() || ")|<>;&".contains(c)) {
+                    if next.is_none_or(|c| c.is_whitespace() || "|<>;&".contains(c)) {
                         return Err(Diag::new(here, "expected a program right after `^`"));
                     }
                     stage.external = true;
@@ -106,14 +93,14 @@ impl<'s> Parser<'s> {
         }
     }
 
-    pub(super) fn word(&mut self) -> PResult<Word<'s>> {
+    fn word(&mut self) -> PResult<Word<'s>> {
         let start = self.lexer.pos;
         let mut parts = Vec::new();
         let mut text = String::new();
         // An empty `""` is still an argument.
         let mut quoted = false;
         let mut star = None;
-        // At the prompt, `f(x)` in a word is just text.
+        // `f(x)` in a word is just text.
         let mut open = 0;
         while let Some(c) = self.lexer.peek() {
             let at = self.lexer.pos;
@@ -122,13 +109,13 @@ impl<'s> Parser<'s> {
                 open += 1;
             }
             let ends = match c {
-                ')' if self.line && open > 0 => {
+                ')' if open > 0 => {
                     open -= 1;
                     false
                 }
                 ')' | '|' | '<' | '>' => true,
-                ';' => self.line,
-                '&' => self.line && self.lexer.rest().starts_with("&&"),
+                ';' => true,
+                '&' => self.lexer.rest().starts_with("&&"),
                 _ => c.is_whitespace(),
             };
             if ends {
@@ -188,32 +175,26 @@ impl<'s> Parser<'s> {
                 {
                     parts.push(WordPart::Home);
                 }
-                '*' if self.line => {
+                '*' => {
                     star = Some(here);
                     text.push(c);
                 }
-                '*' => {
-                    return Err(Diag::new(here, "`*` does not expand inside `$(...)`").help(
-                        "use `{..glob(\"*.txt\")?}` for matching files, or quote it: `'*'`",
+                '$' if self.lexer.peek() == Some('(') => {
+                    return Err(Diag::new(here, "`$(...)` is from other shells").help(
+                        "use the output of a program with `{cmd!(\"...\").output()?.stdout.trim()}`",
                     ));
                 }
-                '$' if self.line && self.lexer.peek() == Some('(') => {
-                    return Err(Diag::new(here, "`$(...)` is code, which goes in `{}` here")
-                        .help("write `{$(...)?}`"));
-                }
                 '$' => {
-                    return Err(Diag::new(here, "`$` does not work inside `$(...)`")
+                    return Err(Diag::new(here, "`$` does not work here")
                         .help("use `{name}` for a variable, or quote it: `'$'`"));
                 }
-                '&' if self.line => {
+                '&' => {
                     return Err(Diag::new(here, "`&` only works at the end of a line")
                         .help("it runs the whole line in the background, after a space; quote it in an argument: `'&'`"));
                 }
-                '&' | ';' | '`' => {
-                    return Err(
-                        Diag::new(here, format!("`{c}` does not work inside `$(...)`"))
-                            .help(format!("quote it if it is part of an argument: `'{c}'`")),
-                    );
+                '`' => {
+                    return Err(Diag::new(here, "a backtick does not work here")
+                        .help("quote it if it is part of an argument"));
                 }
                 _ => text.push(c),
             }
@@ -230,9 +211,7 @@ impl<'s> Parser<'s> {
         if !text.is_empty() || (quoted && parts.is_empty()) {
             parts.push(WordPart::Text(text));
         }
-        if parts.len() > 1 && parts.iter().any(|p| matches!(p, WordPart::Splice(_))) {
-            return Err(Diag::new(span, "`{..list}` must be an argument on its own"));
-        }
+        whole_splice(&parts, span)?;
         if let Some(star) = star
             && (quoted
                 || parts
@@ -243,7 +222,7 @@ impl<'s> Parser<'s> {
                 star,
                 "`*` cannot be mixed with quotes or `{...}` in one argument",
             )
-            .help("use `{..glob(\"...\")?}`"));
+            .help("use `{..fs::glob(\"...\")?}`"));
         }
         Ok(Word {
             span,
@@ -274,7 +253,6 @@ pub fn parse_line(src: &str, start: usize) -> PResult<(Command<'_>, Option<(Link
         span: here,
     };
     let mut parser = Parser::new(lexer, token);
-    parser.line = true;
-    let command = parser.command(here)?;
+    let command = parser.command()?;
     Ok((command, parser.link))
 }

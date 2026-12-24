@@ -39,8 +39,8 @@ There is a space between parts, and an empty one is left out. [`style`](function
 
 ```rsh
 fn cluster() -> str {
-    match $(kubectl config current-context) {
-        Ok(name) => style::cyan(name),
+    match cmd!("kubectl config current-context").output() {
+        Ok(output) => style::cyan(output.stdout.trim_end()),
         Err(_) => "",
     }
 }
@@ -71,7 +71,7 @@ Type parts of what you are looking for, in order: `smrs` finds `src/main.rs`.
 - `pick` lets you choose a line of any output:
 
 ```text
-> cd {$(ls | pick)?}
+> history | pick
 ```
 
 Several words must all match. `'word` matches exactly, `^word` at the start, `word$` at the end, and `!word` leaves out what matches.
@@ -130,10 +130,10 @@ pub fn z(words: List<str>) -> Result<()> {
     let dir = if words.len() == 1 && path(words[0]).is_dir() {
         words[0]
     } else {
-        $(zoxide query -- {..words})?
+        cmd!("zoxide query -- {..words}").output()?.exit_ok()?.stdout.trim_end()
     };
     fs::cd(dir)?;
-    $(zoxide add -- {fs::cwd()?})
+    cmd!("zoxide add -- {fs::cwd()?}").status()?.exit_ok()
 }
 ```
 
@@ -145,7 +145,6 @@ pub fn z(words: List<str>) -> Result<()> {
 env::set("EDITOR", "hx");
 
 fn gs() -> Result<()> {
-    $(git status --short --branch)?;
-    Ok(())
+    cmd!("git status --short --branch").status()?.exit_ok()
 }
 ```

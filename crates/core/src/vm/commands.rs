@@ -1,27 +1,35 @@
-//! `$(...)`, and lines that are commands.
+//! Commands: as values, and as lines at the prompt.
 
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+
+use crate::ast::Redirect;
 use crate::bytecode::CommandPlan;
-use crate::commands::{self, Failed, Step};
+use crate::commands::{self, Step};
 use crate::entry::Asked;
-use crate::value::Value;
+use crate::exit::Exit;
+use crate::ids::Builtin as B;
+use crate::signatures::{OUTPUT, STRUCTS};
+use crate::value::{Data, Value};
 
-use super::{Run, Vm};
+use super::{Halt, Run, Vm, typed};
 
 impl<'p> Vm<'p> {
-    /// Runs a command that has its arguments from the register `from`. Those
-    /// from `top` are free.
+    /// Makes a command that has its arguments from the register `from`, or
+    /// runs it if it is a line. The registers from `top` are free.
     pub(super) fn command(&mut self, plan: &CommandPlan, from: usize, top: usize) -> Run<Value> {
         let args = &self.regs[from..from + plan.args as usize];
-        let result = commands::resolve(plan, args);
-        // At the prompt, each `pub fn` is a command.
-        if self.shell.is_some()
-            && let Ok(steps) = &result
-            && let Some(at) = steps.iter().find_map(|step| self.own(step))
-        {
+        let steps = match commands::resolve(plan, args) {
+            Ok(steps) if plan.line => steps,
+            Ok(steps) => return Ok(Value::Command(steps.into())),
+            Err((message, _)) if !plan.line => return self.panic(message),
+            Err((message, code)) => return Ok(self.failure(message, code)),
+        };
+        self.flush()?;
+        // Each `pub fn` is a command.
+        if let Some(at) = steps.iter().find_map(|step| self.own(step)) {
             return match steps.as_slice() {
-                [step] if step.redirects.is_empty() && !plan.capture => {
-                    self.call_own(at, &step.args, top)
-                }
+                [step] if step.redirects.is_empty() => self.call_own(at, &step.args, top),
                 _ => {
                     let name = &self.program.entries[at].name;
                     let message = format!("`{name}` is a function, which has no output for others");
@@ -29,14 +37,147 @@ impl<'p> Vm<'p> {
                 }
             };
         }
-        let result: Result<String, Failed> = result.and_then(|steps| match &mut self.host {
-            Some(host) => host.run(&steps, &self.env, plan.capture),
-            None => commands::run(&steps, plan.capture, &self.env, !self.in_task),
-        });
+        let result = match &mut self.host {
+            Some(host) => host.line(&steps, &self.env),
+            None => Ok(()),
+        };
+        self.stop_if_interrupted()?;
         Ok(match result {
-            Ok(text) => Value::str(text),
+            Ok(()) => Value::Unit,
             Err((message, code)) => self.failure(message, code),
         })
+    }
+
+    fn stop_if_interrupted(&self) -> Run<()> {
+        if self.interrupt.load(Ordering::Relaxed) {
+            return Err(Halt::Exit(130));
+        }
+        Ok(())
+    }
+
+    /// The methods of `Command`, `ExitStatus` and `Output`, with the arguments
+    /// in the registers from `base`.
+    pub fn command_method(&mut self, id: B, base: usize) -> Run<Value> {
+        let recv = self.take(base);
+        Ok(match (id, recv) {
+            (B::ExitSuccess, Value::Exit(exit)) => Value::Bool(exit.is_none()),
+            (B::ExitCode, Value::Exit(exit)) => {
+                match exit.as_ref().as_ref().map_or(Some(0), Exit::code) {
+                    Some(code) => Value::Int(code.into()),
+                    None => Value::None,
+                }
+            }
+            (B::ExitOk, Value::Exit(exit)) => match exit.as_ref() {
+                Some(exit) => self.failure(exit.message(), exit.status()),
+                None => Value::Unit,
+            },
+            (B::OutputOk, Value::Data(output)) => self.output_ok(output),
+            (_, Value::Command(steps)) => self.with_command(id, steps, base)?,
+            _ => unreachable!("the checker knows the type"),
+        })
+    }
+
+    /// Says what the program has said about it.
+    fn output_ok(&self, output: Rc<Data>) -> Value {
+        let [Value::Exit(exit), _, Value::Str(errors)] = output.fields.as_slice() else {
+            return Value::Data(output);
+        };
+        let Some(exit) = exit.as_ref() else {
+            return Value::Data(output);
+        };
+        let mut message = exit.message();
+        let errors = errors.trim();
+        if !errors.is_empty() {
+            message.push(':');
+            message.push(if errors.contains('\n') { '\n' } else { ' ' });
+            message.push_str(errors);
+        }
+        self.failure(message, exit.status())
+    }
+
+    fn with_command(&mut self, id: B, mut steps: Rc<Vec<Step>>, base: usize) -> Run<Value> {
+        let mut text = |i: usize| typed!(self.take(base + i), Str).to_string();
+        match id {
+            B::CommandStatus => return self.run_command(&steps),
+            B::CommandOutput => return self.read_command(&steps),
+            B::CommandEnv => {
+                let (name, value) = (text(1), text(2));
+                if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
+                    let message = format!("`{name}` cannot be set as an environment variable");
+                    return self.panic(message);
+                }
+                for step in Rc::make_mut(&mut steps) {
+                    step.env.push((name.clone(), value.clone()));
+                }
+            }
+            B::CommandDir => {
+                let dir = text(1);
+                for step in Rc::make_mut(&mut steps) {
+                    step.dir = Some(dir.clone());
+                }
+            }
+            B::CommandPipe => {
+                let next = typed!(self.take(base + 1), Command);
+                if steps.last().is_some_and(Step::to_file) {
+                    return self.panic("nothing is left for the pipe: the output goes to a file");
+                }
+                if next.first().is_some_and(Step::has_input) {
+                    let name = &next[0].program;
+                    return self.panic(format!("`{name}` cannot read from a pipe and its input"));
+                }
+                Rc::make_mut(&mut steps).extend_from_slice(&next);
+            }
+            B::CommandInput => {
+                let input = (Redirect::Text, text(1));
+                if let Some(step) = Rc::make_mut(&mut steps).first_mut() {
+                    step.redirect(input);
+                }
+            }
+            _ => {
+                let write = id == B::CommandWrite;
+                let kind = if write {
+                    Redirect::Write
+                } else {
+                    Redirect::Append
+                };
+                let file = (kind, text(1));
+                if let Some(step) = Rc::make_mut(&mut steps).last_mut() {
+                    step.redirect(file);
+                }
+            }
+        }
+        Ok(Value::Command(steps))
+    }
+
+    fn run_command(&mut self, steps: &[Step]) -> Run<Value> {
+        self.flush()?;
+        let result = match &mut self.host {
+            Some(host) => host.status(steps, &self.env),
+            None => commands::status(steps, &self.env, !self.in_task),
+        };
+        self.stop_if_interrupted()?;
+        Ok(match result {
+            Ok(exit) => Value::Exit(exit.into()),
+            Err((message, code)) => self.failure(message, code),
+        })
+    }
+
+    fn read_command(&mut self, steps: &[Step]) -> Run<Value> {
+        self.flush()?;
+        let result = commands::output(steps, &self.env);
+        self.stop_if_interrupted()?;
+        let output = match result {
+            Ok(output) => output,
+            Err((message, code)) => return Ok(self.failure(message, code)),
+        };
+        let shape = STRUCTS.iter().position(|(_, ty, _)| *ty == OUTPUT);
+        let fields = vec![
+            Value::Exit(output.exit.into()),
+            Value::str(output.stdout),
+            Value::str(output.stderr),
+        ];
+        let shape = shape.unwrap_or_default() as u16;
+        Ok(Value::Data(Rc::new(Data { shape, fields })))
     }
 
     /// The function that this runs, if any.

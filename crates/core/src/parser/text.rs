@@ -8,14 +8,6 @@ use super::{PResult, Parser};
 impl<'s> Parser<'s> {
     /// Reads the expression after a `{`, leaving the lexer after the `}`.
     pub(super) fn interpolation(&mut self) -> PResult<Expr<'s>> {
-        // The code in it is the same in a script and at the prompt.
-        let line = std::mem::replace(&mut self.line, false);
-        let expr = self.interpolated();
-        self.line = line;
-        expr
-    }
-
-    fn interpolated(&mut self) -> PResult<Expr<'s>> {
         let open = Span::new(self.lexer.pos - 1, self.lexer.pos);
         self.advance()?;
         if self.at("}") {
@@ -29,7 +21,7 @@ impl<'s> Parser<'s> {
         Ok(expr)
     }
 
-    fn escape(&mut self) -> PResult<char> {
+    pub(super) fn escape(&mut self) -> PResult<char> {
         let start = self.lexer.pos - 1;
         let Some(c) = self.lexer.peek() else {
             return Err(Diag::new(Span::new(start, start + 1), "unfinished escape"));

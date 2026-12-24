@@ -2,6 +2,7 @@
 
 use crate::ast::{Name, TypeExpr, TypeKind};
 use crate::diag::{Diag, Span};
+use crate::signatures;
 use crate::types::Type;
 
 use super::Compiler;
@@ -21,8 +22,14 @@ impl<'s> Compiler<'s> {
     }
 
     pub(super) fn name_type(&mut self, name: Name<'s>, ty: Type) {
-        const BUILT_IN: [&str; 8] = [
-            "int", "float", "bool", "str", "List", "Option", "Result", "Error",
+        const BUILT_IN: [&str; 7] = [
+            "Command",
+            "Error",
+            "ExitStatus",
+            "List",
+            "Option",
+            "Result",
+            "Task",
         ];
         if BUILT_IN.contains(&name.text) || self.named.insert(name.text, ty).is_some() {
             self.error(
@@ -76,6 +83,8 @@ impl<'s> Compiler<'s> {
             "str" => Type::Str,
             "path" => Type::Path,
             "Error" => Type::Error,
+            "Command" => Type::Command,
+            "ExitStatus" => Type::ExitStatus,
             _ => self.named.get(name).cloned().unwrap_or_else(|| {
                 let diag = Diag::new(ty.span, format!("unknown type `{name}`"));
                 self.diags.push(match name {
@@ -105,6 +114,8 @@ impl<'s> Compiler<'s> {
             Type::Option(t) => format!("Option<{}>", self.show(&t)),
             Type::Result(t) => format!("Result<{}>", self.show(&t)),
             Type::Task(t) => format!("Task<{}>", self.show(&t)),
+            Type::Command => "Command".to_owned(),
+            Type::ExitStatus => "ExitStatus".to_owned(),
             Type::Prompt => "Prompt".to_owned(),
             Type::Struct(i) => self.structs[i as usize].name.to_owned(),
             Type::Enum(i) => self.enums[i as usize].name.to_owned(),
@@ -129,6 +140,14 @@ impl<'s> Compiler<'s> {
         );
         let (want, got) = (self.types.resolve(want), self.types.resolve(got));
         self.diags.push(match (&want, &got) {
+            (_, Type::Command) => diag.help("run it, with `.status()?` or `.output()?`"),
+            (Type::Result(want), Type::Result(got))
+                if self.types.resolve(want) == Type::Unit
+                    && [Type::ExitStatus, signatures::OUTPUT]
+                        .contains(&self.types.resolve(got)) =>
+            {
+                diag.help("fail if the program does: `.status()?.exit_ok()`")
+            }
             (_, Type::Result(_) | Type::Option(_))
                 if !matches!(want, Type::Result(_) | Type::Option(_)) =>
             {
@@ -150,6 +169,14 @@ impl<'s> Compiler<'s> {
         let diag = match ty {
             Type::Result(_) => Diag::new(span, "this `Result` is not handled: it may be an error")
                 .help("add `?` to stop on failure, or use `match`"),
+            Type::Command => Diag::new(span, "this command never runs")
+                .help("add `.status()?.exit_ok()?` to run it, and stop if it fails"),
+            Type::ExitStatus => Diag::new(span, "nobody looks at this `ExitStatus`")
+                .help("add `.exit_ok()?` to stop if the program fails, or test `.success()`"),
+            ty if *ty == signatures::OUTPUT => {
+                Diag::new(span, "nobody looks at the status in this `Output`")
+                    .help("add `.exit_ok()?` to stop if the program fails")
+            }
             _ => Diag::new(
                 span,
                 format!("this value of type `{}` is not used", self.show(ty)),
@@ -168,6 +195,7 @@ impl<'s> Compiler<'s> {
             Type::Option(_) => "handle `None` first, with `?`, `match` or `unwrap_or`",
             Type::Result(_) => "handle the error first, with `?` or `match`",
             Type::Fn(_) => "call the function",
+            Type::Command => "run it first, with `.status()?` or `.output()?`",
             Type::Task(_) => "use its result, which `.wait()` returns",
             Type::Unit => "it has no value",
             _ => return,

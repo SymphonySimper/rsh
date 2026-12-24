@@ -325,6 +325,18 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             let (list, by) = (arg!(0, List), vm.take(base + 1));
             Value::list(tasks::par_map(vm, &list, &by)?)
         }
+        B::CommandStatus
+        | B::CommandOutput
+        | B::CommandEnv
+        | B::CommandDir
+        | B::CommandPipe
+        | B::CommandInput
+        | B::CommandWrite
+        | B::CommandAppend
+        | B::ExitSuccess
+        | B::ExitCode
+        | B::ExitOk
+        | B::OutputOk => vm.command_method(id, base)?,
         B::TaskWait => arg!(0, Task).wait(&vm.interrupt)?,
         B::TaskIsDone => Value::Bool(arg!(0, Task).is_done()),
         B::Sleep => {

@@ -2,16 +2,15 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::io::{PipeReader, Read, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
-use rsh_core::{Failed, Step, find_program};
+use rsh_core::{Exit, Failed, Step, find_program};
 
 use crate::commands::COMMANDS;
 use crate::files::{Args, Io};
-use crate::foreground::status_of;
 use crate::{files, finder};
 
 use super::{Helper, Input, Output, State, choose, no_keyboard};
@@ -60,45 +59,30 @@ impl State {
         program(step, path, env)
     }
 
-    /// An empty message means that the status says it all.
-    pub(super) fn settle(&mut self, result: Result<(), Failed>) -> Result<(), Failed> {
-        self.quiet = matches!(&result, Err((message, _)) if message.is_empty());
-        result
-    }
-
+    /// Gives the terminal to programs until they have ended.
     #[cfg(unix)]
     pub(super) fn start(
         &mut self,
         commands: Vec<Command>,
         helpers: Vec<Helper>,
-    ) -> Result<(), Failed> {
-        let programs: Vec<String> = commands
-            .iter()
-            .map(|c| c.get_program().to_string_lossy().into_owned())
-            .collect();
+    ) -> Result<Option<Exit>, Failed> {
+        let names = commands.iter().map(name_of).collect::<Vec<_>>();
         let job = crate::foreground::Job::start(commands).map_err(|(i, e)| {
-            (
-                format!("cannot run `{}`: {}", programs[i], rsh_core::reason(&e)),
-                126,
-            )
+            let why = rsh_core::reason(&e);
+            (format!("cannot run `{}`: {why}", names[i]), 126)
         })?;
-        let status = job.wait();
-        let status = status.map_err(|e| (format!("lost `{}`: {e}", programs[0]), 1))?;
+        let failed = job.wait();
+        let failed = failed.map_err(|e| (format!("lost `{}`: {e}", names[0]), 1))?;
         let helped = finish(helpers);
-        if status == 0 {
-            return helped;
+        if failed.is_none() {
+            helped?;
         }
-        // It has said why.
-        self.quiet = true;
-        if status == 130 {
-            println!();
-        }
-        let message = match programs.as_slice() {
-            [only] => format!("`{only}` failed with status {status}"),
-            _ => format!("the pipe failed with status {status}"),
-        };
-        Err((message, status))
+        Ok(failed)
     }
+}
+
+fn name_of(command: &Command) -> String {
+    command.get_program().to_string_lossy().into_owned()
 }
 
 /// `path` is where the program was found.
@@ -120,42 +104,37 @@ pub(super) enum Part {
     Program(Command),
 }
 
-/// Runs programs without giving them the terminal, and returns the output if there is a
-/// pipe to read it from.
+/// Runs programs without giving them the terminal.
 pub(super) fn run_plain(
     commands: Vec<Command>,
     helpers: Vec<Helper>,
-    output: Option<PipeReader>,
-) -> Result<String, Failed> {
+) -> Result<Option<Exit>, Failed> {
     let mut children = Vec::new();
-    let mut failed = Ok(());
+    let mut started = Ok(());
     for mut command in commands {
-        let name = command.get_program().to_string_lossy().into_owned();
+        let name = name_of(&command);
         match command.spawn() {
             Ok(child) => children.push((name, child)),
             Err(e) => {
                 let message = format!("cannot run `{name}`: {}", rsh_core::reason(&e));
-                failed = Err((message, 126));
+                started = Err((message, 126));
                 break;
             }
         }
     }
-    let mut bytes = Vec::new();
-    if let Some(mut output) = output {
-        let read = output.read_to_end(&mut bytes);
-        read.map_err(|e| (format!("cannot read output: {e}"), 1))?;
-    }
+    let mut failed = None;
     for (name, mut child) in children {
-        let status = child.wait().map_or(1, status_of);
-        if status != 0 && failed.is_ok() {
-            failed = Err((format!("`{name}` failed with status {status}"), status));
-        }
+        let status = child.wait();
+        let status = status.map_err(|e| (format!("lost `{name}`: {e}"), 1))?;
+        let exit = Exit::of(&name, status).filter(|exit| !exit.by_pipe());
+        failed = failed.or(exit);
     }
-    finish(helpers).and(failed)?;
-    let mut text =
-        String::from_utf8(bytes).map_err(|_| ("the output is not valid text".to_owned(), 1))?;
-    text.truncate(text.trim_end_matches(['\n', '\r']).len());
-    Ok(text)
+    let helped = finish(helpers);
+    started?;
+    if failed.is_none() {
+        helped?;
+    }
+    Ok(failed)
 }
 
 /// Runs one of the shell's own commands.

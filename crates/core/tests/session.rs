@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use rsh_core::{Failed, Host, Outcome, Session, Step};
+use rsh_core::{Exit, Failed, Host, Outcome, Session, Step};
 
 #[derive(Clone, Default)]
 struct Output(Arc<Mutex<Vec<u8>>>);
@@ -26,18 +26,21 @@ impl Write for Output {
 struct Recorder(Vec<Vec<String>>);
 
 impl Host for Recorder {
-    fn run(
-        &mut self,
-        steps: &[Step],
-        _: &BTreeMap<String, String>,
-        _: bool,
-    ) -> Result<String, Failed> {
+    fn line(&mut self, steps: &[Step], _: &BTreeMap<String, String>) -> Result<(), Failed> {
         for step in steps {
             let mut words = vec![step.program.clone()];
             words.extend(step.args.iter().cloned());
             self.0.push(words);
         }
-        Ok(String::new())
+        Ok(())
+    }
+
+    fn status(
+        &mut self,
+        steps: &[Step],
+        env: &BTreeMap<String, String>,
+    ) -> Result<Option<Exit>, Failed> {
+        self.line(steps, env).map(|()| None)
     }
 
     fn disable(&mut self, _: &str) -> Result<(), String> {
@@ -123,7 +126,7 @@ fn failures_keep_the_old_state() {
 
 #[test]
 fn notices_unfinished_lines() {
-    for line in ["if true {", "let x = 1 +", "print(\"a", "f(1,", "$(ls"] {
+    for line in ["if true {", "let x = 1 +", "print(\"a", "f(1,", "cmd!(\"ls"] {
         assert_eq!(
             lines(&mut Session::default(), &[line]),
             ["incomplete"],
@@ -194,7 +197,7 @@ fn runs_command_lines() {
 #[test]
 fn nests_commands_in_arguments() {
     // Inside `{}` the rules are those of a script, and then change back.
-    let line = "echo {$(echo 'a b' | cat)?} (x) ; echo two";
+    let line = "echo {cmd!(\"printf 'a; b'\").output()?.stdout} (x) ; echo two";
     let commands = Session::split(line).expect("valid");
     assert_eq!(commands.len(), 2);
 }

@@ -148,12 +148,8 @@ impl<'s> Parser<'s> {
                 self.advance()?;
                 ExprKind::Str(vec![StrPart::Text(body)])
             }
-            Tok::Command => {
-                let command = self.command(start)?;
-                self.advance()?;
-                ExprKind::Command(command)
-            }
             Tok::Eof => return Err(self.unexpected("an expression")),
+            Tok::Word if self.at_cmd() => self.cmd()?,
             Tok::Word => self.word_expr()?,
             Tok::Punct => self.punct_expr()?,
         };

@@ -4,9 +4,8 @@ use std::collections::BTreeMap;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
-use rsh_core::{Entry, Failed, Host, Launch, Source, Step};
+use rsh_core::{Entry, Exit, Failed, Host, Launch, Source, Step};
 
 use crate::complete::Item;
 use crate::state::State;
@@ -82,20 +81,20 @@ pub fn as_program(step: &mut Step) -> Result<(), Failed> {
 struct Programs<'a>(&'a mut State);
 
 impl Host for Programs<'_> {
-    fn run(
+    fn line(&mut self, steps: &[Step], env: &BTreeMap<String, String>) -> Result<(), Failed> {
+        self.0.line(steps, env)
+    }
+
+    fn status(
         &mut self,
         steps: &[Step],
         env: &BTreeMap<String, String>,
-        capture: bool,
-    ) -> Result<String, Failed> {
-        let mut steps = steps.to_vec();
-        steps.iter_mut().for_each(|step| step.external = true);
-        let result = self.0.run(&steps, env, capture);
-        if matches!(result, Err((_, 130))) {
-            // Ctrl+C only reached the program, but is meant for all of it.
-            self.0.interrupt.store(true, Ordering::Relaxed);
+    ) -> Result<Option<Exit>, Failed> {
+        let exit = self.0.status(steps, env);
+        if self.0.interrupted() {
+            println!();
         }
-        result
+        exit
     }
 
     fn disable(&mut self, name: &str) -> Result<(), String> {

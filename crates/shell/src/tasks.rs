@@ -13,8 +13,6 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::foreground::status_of;
-
 /// Tells the program that it is such a shell.
 pub const FLAG: &str = "--task";
 /// How much output to keep of each: the end says how it went.
@@ -228,7 +226,7 @@ fn run(
     }
     let status = child.wait()?;
     let _ = drained.recv_timeout(DRAIN);
-    Ok(status_of(status))
+    Ok(rsh_core::Exit::of("", status).map_or(0, |exit| exit.status()))
 }
 
 /// On Linux by a name that still works when a new version was installed.

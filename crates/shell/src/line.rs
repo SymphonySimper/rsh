@@ -21,9 +21,7 @@ pub fn is_code(line: &str, is_variable: impl Fn(&str) -> bool) -> bool {
             return after.is_some_and(|after| after.is_empty() || after.starts_with('.'));
         }
         return line.starts_with(['(', '[', '{', '!'])
-            || ["$(", "//", "/*"]
-                .iter()
-                .any(|start| line.starts_with(start))
+            || ["//", "/*"].iter().any(|start| line.starts_with(start))
             || line.strip_prefix('-').is_some_and(starts_number);
     }
     if starts_number(word) {
@@ -34,7 +32,7 @@ pub fn is_code(line: &str, is_variable: impl Fn(&str) -> bool) -> bool {
     if KEYWORDS.contains(&word) && (ends || rest.starts_with(['{', ';', '('])) {
         return true;
     }
-    if rest.starts_with('(') || rest.starts_with("::") {
+    if rest.starts_with('(') || rest.starts_with("::") || word == "cmd" && rest.starts_with('!') {
         return true;
     }
     if !is_variable(word) {
@@ -180,7 +178,7 @@ mod tests {
             "1 + 2",
             "-4",
             "\"a\".len()",
-            "$(ls)?",
+            "cmd!(\"ls\").status()?",
             "if x { }",
             "E::A",
             "[1, 2]",

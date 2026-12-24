@@ -7,12 +7,13 @@
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Error, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 
 use crate::ast::Redirect;
 use crate::bytecode::{CommandPlan, PlanPart, PlanWord, StagePlan};
+use crate::exit::Exit;
 use crate::glob;
 use crate::value::Value;
 
@@ -20,28 +21,41 @@ use crate::value::Value;
 pub type Failed = (String, i32);
 
 /// One program of a command, ready to start.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     /// Not a command of the shell, even if it has one with this name.
     pub external: bool,
     pub program: String,
     pub args: Vec<String>,
     pub redirects: Vec<(Redirect, String)>,
+    /// Variables for this program only.
+    pub env: Vec<(String, String)>,
+    /// Where it runs, if that is not where the script does.
+    pub dir: Option<String>,
 }
 
 /// Runs commands in place of the usual way. The interactive shell needs this
 /// for its own commands, and to give programs the terminal.
 pub trait Host {
-    /// Returns the output if `capture` is set, and else shows it.
-    fn run(
+    /// Runs a line of commands.
+    fn line(&mut self, steps: &[Step], env: &BTreeMap<String, String>) -> Result<(), Failed>;
+
+    /// Runs programs that show their output. Fails if one cannot start.
+    fn status(
         &mut self,
         steps: &[Step],
         env: &BTreeMap<String, String>,
-        capture: bool,
-    ) -> Result<String, Failed>;
+    ) -> Result<Option<Exit>, Failed>;
 
     /// Turns off a command of the shell.
     fn disable(&mut self, name: &str) -> Result<(), String>;
+}
+
+/// What programs wrote, and how they ended.
+pub struct Output {
+    pub exit: Option<Exit>,
+    pub stdout: String,
+    pub stderr: String,
 }
 
 /// Fills in the arguments of a command.
@@ -52,76 +66,111 @@ pub fn resolve(plan: &CommandPlan, args: &[Value]) -> Result<Vec<Step>, Failed> 
         .collect()
 }
 
-/// Runs programs joined by pipes. Fails if any of them does.
+/// Runs programs joined by pipes, which show their output.
 ///
 /// Without `keyboard`, they find no input instead of the terminal.
-pub fn run(
+pub fn status(
     steps: &[Step],
-    capture: bool,
     env: &BTreeMap<String, String>,
     keyboard: bool,
-) -> Result<String, Failed> {
-    let mut children: Vec<(String, Child)> = Vec::with_capacity(steps.len());
-    let result = start(steps, capture, env, keyboard, &mut children);
-
-    // Wait for whatever started, even if a later program did not.
-    let mut failed = None;
-    let last = children.len().saturating_sub(1);
-    let complete = children.len() == steps.len();
-    for (i, (name, child)) in children.iter_mut().enumerate() {
-        match child.wait() {
-            Ok(status) => {
-                // `yes | head` stops `yes` early, which is not a failure.
-                let early = !(complete && i == last) && stopped_by_pipe(status);
-                if !status.success() && !early {
-                    failed = Some(describe(name, status));
-                }
-            }
-            Err(e) => failed = Some((format!("cannot wait for `{name}`: {e}"), 1)),
-        }
-    }
-    let mut text = result?;
-    if let Some(failed) = failed {
-        return Err(failed);
-    }
-    text.truncate(text.trim_end_matches(['\n', '\r']).len());
-    Ok(text)
-}
-
-fn start(
-    steps: &[Step],
-    capture: bool,
-    env: &BTreeMap<String, String>,
-    keyboard: bool,
-    children: &mut Vec<(String, Child)>,
-) -> Result<String, Failed> {
+) -> Result<Option<Exit>, Failed> {
+    let mut children = Vec::with_capacity(steps.len());
     let mut input = None;
-    for (i, step) in steps.iter().enumerate() {
+    let started = steps.iter().enumerate().try_for_each(|(i, step)| {
         let mut command = step.command(env)?;
-        let reads = |(kind, _): &(Redirect, String)| kind.is_input();
-        if i == 0 && !keyboard && !step.redirects.iter().any(reads) {
+        if i == 0 && !keyboard && !step.has_input() {
             command.stdin(Stdio::null());
         }
-        if let Some(output) = input.take()
-            && !step.redirects.iter().any(|(kind, _)| kind.is_input())
-        {
-            command.stdin(Stdio::from(output));
+        let last = i + 1 == steps.len();
+        input = step.spawn(command, input.take(), last, &mut children)?;
+        Ok(())
+    });
+    let exit = wait(children)?;
+    started.map(|()| exit)
+}
+
+/// Runs programs joined by pipes, and returns what they wrote. As in Rust,
+/// they do not read from the terminal.
+pub fn output(steps: &[Step], env: &BTreeMap<String, String>) -> Result<Output, Failed> {
+    let unread = |e: Error| (format!("cannot read output: {e}"), 1);
+    if let [step] = steps {
+        let mut command = step.command(env)?;
+        if !step.has_input() {
+            command.stdin(Stdio::null());
         }
-        let to_file = step.redirects.iter().any(|(kind, _)| !kind.is_input());
-        if (i + 1 < steps.len() || capture) && !to_file {
+        if !step.to_file() {
             command.stdout(Stdio::piped());
         }
-        let mut child = command.spawn().map_err(|e| step.cannot_start(&e))?;
-        input = child.stdout.take();
-        children.push((step.program.clone(), child));
+        command.stderr(Stdio::piped());
+        let child = command.spawn().map_err(|e| step.cannot_start(&e))?;
+        let output = child.wait_with_output().map_err(unread)?;
+        return Ok(Output {
+            exit: Exit::of(&step.program, output.status),
+            stdout: text(output.stdout)?,
+            stderr: lossy(output.stderr),
+        });
     }
-    let mut text = Vec::new();
-    if let Some(mut output) = input {
-        output
-            .read_to_end(&mut text)
-            .map_err(|e| (format!("cannot read output: {e}"), 1))?;
+
+    let (mut errors, writer) = std::io::pipe().map_err(unread)?;
+    // Nobody may wait for room in one pipe while this reads the other.
+    let errors = std::thread::Builder::new().spawn(move || {
+        let mut bytes = Vec::new();
+        errors.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let errors = errors.map_err(unread)?;
+    let mut children = Vec::with_capacity(steps.len());
+    let mut input = None;
+    let started = steps.iter().enumerate().try_for_each(|(i, step)| {
+        let mut command = step.command(env)?;
+        if i == 0 && !step.has_input() {
+            command.stdin(Stdio::null());
+        }
+        command.stderr(writer.try_clone().map_err(unread)?);
+        input = step.spawn(command, input.take(), false, &mut children)?;
+        Ok(())
+    });
+    drop(writer);
+    let mut bytes = Vec::new();
+    let read = match input.filter(|_| started.is_ok()) {
+        Some(mut output) => output.read_to_end(&mut bytes).map(drop),
+        None => Ok(()),
+    };
+    let exit = wait(children)?;
+    started?;
+    read.map_err(unread)?;
+    let errors = errors.join().unwrap_or_else(|_| Ok(Vec::new()));
+    Ok(Output {
+        exit,
+        stdout: text(bytes)?,
+        stderr: lossy(errors.map_err(unread)?),
+    })
+}
+
+fn text(bytes: Vec<u8>) -> Result<String, Failed> {
+    String::from_utf8(bytes).map_err(|_| ("the output is not valid text".to_owned(), 1))
+}
+
+/// Messages are for people, so whatever can be read of them is enough.
+fn lossy(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+/// Waits for programs, also if one after them did not start. Returns the last
+/// that failed.
+fn wait(children: Vec<(&str, Child)>) -> Result<Option<Exit>, Failed> {
+    let last = children.len().saturating_sub(1);
+    let mut failed = None;
+    let mut lost = Ok(());
+    for (i, (name, mut child)) in children.into_iter().enumerate() {
+        match child.wait() {
+            Ok(status) => {
+                let exit = Exit::of(name, status).filter(|exit| i == last || !exit.by_pipe());
+                failed = exit.or(failed);
+            }
+            Err(e) => lost = Err((format!("cannot wait for `{name}`: {e}"), 1)),
+        }
     }
-    String::from_utf8(text).map_err(|_| ("the output is not valid text".to_owned(), 1))
+    lost.map(|()| failed)
 }
 
 impl Step {
@@ -129,6 +178,10 @@ impl Step {
     pub fn command(&self, env: &BTreeMap<String, String>) -> Result<Command, Failed> {
         let mut command = Command::new(&self.program);
         command.args(&self.args).envs(env);
+        command.envs(self.env.iter().map(|(name, value)| (name, value)));
+        if let Some(dir) = &self.dir {
+            command.current_dir(dir);
+        }
         for (kind, path) in &self.redirects {
             let file = open(*kind, path)?;
             if kind.is_input() {
@@ -140,7 +193,43 @@ impl Step {
         Ok(command)
     }
 
-    pub fn cannot_start(&self, error: &std::io::Error) -> Failed {
+    pub fn has_input(&self) -> bool {
+        self.redirects.iter().any(|(kind, _)| kind.is_input())
+    }
+
+    /// Whether its output goes to a file.
+    pub fn to_file(&self) -> bool {
+        self.redirects.iter().any(|(kind, _)| !kind.is_input())
+    }
+
+    /// Replaces what it reads, or where it writes.
+    pub fn redirect(&mut self, new: (Redirect, String)) {
+        let input = new.0.is_input();
+        self.redirects.retain(|(kind, _)| kind.is_input() != input);
+        self.redirects.push(new);
+    }
+
+    /// Starts it, reading `input`. Returns its output, unless that is shown.
+    fn spawn<'a>(
+        &'a self,
+        mut command: Command,
+        input: Option<ChildStdout>,
+        shown: bool,
+        children: &mut Vec<(&'a str, Child)>,
+    ) -> Result<Option<ChildStdout>, Failed> {
+        if let Some(input) = input.filter(|_| !self.has_input()) {
+            command.stdin(input);
+        }
+        if !shown && !self.to_file() {
+            command.stdout(Stdio::piped());
+        }
+        let mut child = command.spawn().map_err(|e| self.cannot_start(&e))?;
+        let output = child.stdout.take();
+        children.push((&self.program, child));
+        Ok(output)
+    }
+
+    pub fn cannot_start(&self, error: &Error) -> Failed {
         let name = &self.program;
         if error.kind() == ErrorKind::NotFound {
             (format!("program `{name}` not found"), 127)
@@ -161,15 +250,12 @@ pub fn open(kind: Redirect, path: &str) -> Result<File, Failed> {
     opened.map_err(|e| (format!("cannot open `{path}`: {}", reason(&e)), 1))
 }
 
-/// A pipe with text in it, which ends with a new line as from any program.
+/// A pipe with text in it.
 fn feed(text: &str) -> std::io::Result<File> {
     /// Fits in the pipe of every system, so nobody has to read it first.
     const SMALL: usize = 4096;
     let (reader, mut writer) = std::io::pipe()?;
-    let mut text = text.to_owned();
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
+    let text = text.to_owned();
     let small = text.len() <= SMALL;
     // A program that stops reading early is fine.
     let mut write = move || drop(writer.write_all(text.as_bytes()));
@@ -190,7 +276,7 @@ fn prepare(stage: &StagePlan, args: &[Value]) -> Result<Step, Failed> {
     for word in &stage.words {
         if let [PlanPart::Splice(arg)] = word.parts.as_slice() {
             if let Value::List(items) = &args[*arg as usize] {
-                words.extend(items.iter().map(text));
+                words.extend(items.iter().map(shown));
             }
         } else if word.glob {
             let pattern = build(word, args)?;
@@ -210,12 +296,21 @@ fn prepare(stage: &StagePlan, args: &[Value]) -> Result<Step, Failed> {
         .filter(|name| !name.is_empty())
         .ok_or_else(|| ("there is no program to run".to_owned(), 127))?;
     let redirects = stage.redirects.iter();
-    let redirects = redirects.map(|(kind, word)| Ok((*kind, build(word, args)?)));
+    let redirects = redirects.map(|(kind, word)| {
+        let mut target = build(word, args)?;
+        // At the prompt, text is like the output of a program.
+        if *kind == Redirect::Text && !target.ends_with('\n') {
+            target.push('\n');
+        }
+        Ok((*kind, target))
+    });
     Ok(Step {
         external: stage.external,
         program,
         args: words.collect(),
         redirects: redirects.collect::<Result<_, Failed>>()?,
+        env: Vec::new(),
+        dir: None,
     })
 }
 
@@ -224,7 +319,9 @@ fn build(word: &PlanWord, args: &[Value]) -> Result<String, Failed> {
     for part in &word.parts {
         match part {
             PlanPart::Text(text) => out.push_str(text),
-            PlanPart::Arg(arg) | PlanPart::Splice(arg) => out.push_str(&text(&args[*arg as usize])),
+            PlanPart::Arg(arg) | PlanPart::Splice(arg) => {
+                out.push_str(&shown(&args[*arg as usize]))
+            }
             PlanPart::Home => {
                 let home = std::env::home_dir().ok_or(("there is no home directory".into(), 1))?;
                 out.push_str(&home.to_string_lossy());
@@ -234,7 +331,7 @@ fn build(word: &PlanWord, args: &[Value]) -> Result<String, Failed> {
     Ok(out)
 }
 
-fn text(value: &Value) -> String {
+fn shown(value: &Value) -> String {
     let mut out = String::new();
     // Arguments are never structs or enums, so there are no names to look up.
     value.show(&[], &mut out);
@@ -299,7 +396,7 @@ fn is_address(target: &str) -> bool {
 }
 
 /// An I/O error without the `(os error 2)` at the end.
-pub fn reason(error: &std::io::Error) -> String {
+pub fn reason(error: &Error) -> String {
     let text = error.to_string();
     let end = text.find(" (os error").unwrap_or(text.len());
     // Windows ends its messages with a full stop.
@@ -310,32 +407,18 @@ pub fn reason(error: &std::io::Error) -> String {
     text
 }
 
-fn describe(name: &str, status: ExitStatus) -> Failed {
-    match status.code() {
-        Some(code) => (format!("`{name}` failed with status {code}"), code),
-        None => {
-            let signal = signal(status).unwrap_or(0);
-            (
-                format!("`{name}` was stopped by signal {signal}"),
-                128 + signal,
-            )
-        }
-    }
-}
-
+/// The signal that stopped a program.
 #[cfg(unix)]
-fn signal(status: ExitStatus) -> Option<i32> {
+pub fn signal(status: ExitStatus) -> Option<i32> {
     std::os::unix::process::ExitStatusExt::signal(&status)
 }
 
+/// Windows has none, but a status for Ctrl+C.
 #[cfg(not(unix))]
-fn signal(_: ExitStatus) -> Option<i32> {
-    None
-}
-
-fn stopped_by_pipe(status: ExitStatus) -> bool {
-    const SIGPIPE: i32 = 13;
-    signal(status) == Some(SIGPIPE)
+pub fn signal(status: ExitStatus) -> Option<i32> {
+    const CONTROL_C: i32 = 0xC000_013A_u32 as i32;
+    const SIGINT: i32 = 2;
+    (status.code() == Some(CONTROL_C)).then_some(SIGINT)
 }
 
 /// Finds a program the way running it would, without starting it.

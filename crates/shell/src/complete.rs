@@ -127,14 +127,17 @@ impl Completer {
         let mut from = 0;
         if line::is_code(line, |name| session.is_variable(name)) {
             // A command inside code.
-            let command = line.rfind("$(").filter(|at| !line[*at..].contains(')'));
-            let Some(at) = command else {
+            const START: &str = "cmd!(\"";
+            let start = line.rfind(START).map(|at| at + START.len());
+            let Some(start) = start.filter(|at| !line[*at..].contains('"')) else {
                 let _ = sender.send(code(line, session));
                 return receiver;
             };
-            from = at + 2;
+            from = start;
         }
-        let now = line::partial(&line[from..]);
+        let mut now = line::partial(&line[from..]);
+        // Those are programs, and not commands of the shell.
+        now.external |= from > 0;
         if let Some(at) = now.code {
             let _ = sender.send(shift(code(&line[from + at..], session), from + at));
             return receiver;

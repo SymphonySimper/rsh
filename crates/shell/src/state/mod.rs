@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-use rsh_core::{Failed, Host, Redirect, Step};
+use rsh_core::{Exit, Failed, Host, Step};
 
 use crate::commands::{COMMANDS, FILES};
 use crate::dirs::{Dirs, matching};
@@ -38,8 +38,6 @@ pub struct State {
     pub interrupt: Arc<AtomicBool>,
     /// The status to leave with.
     pub exit: Option<i32>,
-    /// The last failure has been shown, or needs no message.
-    pub quiet: bool,
     previous: Option<PathBuf>,
     pub tasks: Tasks,
     /// Commands that the user does not want.
@@ -57,7 +55,6 @@ impl State {
             data,
             interrupt,
             exit: None,
-            quiet: false,
             previous: None,
             tasks: Tasks::default(),
             disabled: Vec::new(),
@@ -324,63 +321,32 @@ impl State {
     }
 }
 
-impl Host for State {
-    fn run(
+impl State {
+    /// Runs programs and commands of the shell, joined by pipes.
+    fn run_all(
         &mut self,
         steps: &[Step],
         env: &BTreeMap<String, String>,
-        capture: bool,
-    ) -> Result<String, Failed> {
-        let done = |()| String::new();
-        self.quiet = false;
-        let mut steps = steps.to_vec();
-        for step in &mut steps {
-            step.external |= self.disabled.contains(&step.program);
-        }
-        if let ([step], false) = (steps.as_slice(), capture)
-            && step.redirects.is_empty()
-        {
-            let own = COMMANDS.iter().any(|(name, ..)| *name == step.program);
-            if own && !step.external && step.program != "pick" && !shows(&step.program, &step.args)
-            {
-                return self.own(&step.program, &step.args, env).map(done);
-            }
-        }
-        for step in &mut steps {
-            if step.program == "run" && !step.external && !wants_help(&step.args) {
-                project::as_program(step)?;
-            }
-        }
-        let steps = steps.as_slice();
+    ) -> Result<Option<Exit>, Failed> {
         // Find every program before starting any.
         let alone = steps.len() == 1;
         let parts = steps.iter().enumerate();
         let parts = parts.map(|(i, step)| self.part(step, alone, i == 0, env));
         let parts = parts.collect::<Result<Vec<_>, _>>()?;
-        if capture && parts.iter().all(|part| matches!(part, Part::Program(_))) {
-            return rsh_core::run_steps(steps, true, env, true);
-        }
         // Choosing needs the keyboard, which programs are given otherwise.
         let picks = parts.iter().any(|part| matches!(part, Part::Pick(_)));
-        let mut output = None;
         let mut commands = Vec::new();
         let mut helpers: Vec<(Part, Input, Output)> = Vec::new();
         let mut input: Option<PipeReader> = None;
-        let pipe = || io::pipe().map_err(|e| (format!("cannot make a pipe: {e}"), 1));
         for (i, (step, part)) in steps.iter().zip(parts).enumerate() {
-            let from_file = step.redirects.iter().any(|(kind, _)| kind.is_input());
-            let to_file = step.redirects.iter().any(|(kind, _)| !kind.is_input());
-            let from = input.take().filter(|_| !from_file);
+            let from = input.take().filter(|_| !step.has_input());
             let mut to = None;
             if i + 1 < steps.len() {
-                let (reader, writer) = pipe()?;
+                let pipe = io::pipe().map_err(|e| (format!("cannot make a pipe: {e}"), 1));
+                let (reader, writer) = pipe?;
                 input = Some(reader);
                 // With output in a file, the next one gets an empty pipe.
-                to = (!to_file).then_some(writer);
-            } else if capture && !to_file {
-                let (reader, writer) = pipe()?;
-                output = Some(reader);
-                to = Some(writer);
+                to = (!step.to_file()).then_some(writer);
             }
             if let Part::Program(mut command) = part {
                 if let Some(from) = from {
@@ -396,19 +362,20 @@ impl Host for State {
             let mut to = to.map(|to| Box::new(to) as Box<dyn Write + Send>);
             for (kind, path) in &step.redirects {
                 let file = rsh_core::open(*kind, path)?;
-                match kind {
-                    Redirect::Read => from = Some(Box::new(file)),
-                    _ => to = Some(Box::new(file)),
+                if kind.is_input() {
+                    from = Some(Box::new(file));
+                } else {
+                    to = Some(Box::new(file));
                 }
             }
             helpers.push((part, from, to));
         }
 
-        if commands.is_empty() && helpers.len() == 1 && !capture {
-            let results = helpers
-                .into_iter()
-                .map(|(part, from, to)| help_with(part, from, to, &self.interrupt));
-            return self.settle(results.collect()).map(done);
+        if commands.is_empty() && helpers.len() == 1 {
+            let mut helpers = helpers.into_iter();
+            let done =
+                helpers.try_for_each(|(part, from, to)| help_with(part, from, to, &self.interrupt));
+            return done.map(|()| None);
         }
         let helpers: Vec<Helper> = helpers
             .into_iter()
@@ -418,15 +385,58 @@ impl Host for State {
             })
             .collect();
         #[cfg(unix)]
-        if self.attended && !commands.is_empty() && !capture && !picks {
-            return self.start(commands, helpers).map(done);
+        if self.attended && !commands.is_empty() && !picks {
+            return self.start(commands, helpers);
         }
         let _ = picks;
-        let result = run_plain(commands, helpers, output);
-        // A program that fails has said why, unless nobody is looking.
-        let told = !capture && self.attended;
-        self.quiet = matches!(&result, Err((message, _)) if message.is_empty() || told && message.contains("` failed with status "));
-        result
+        run_plain(commands, helpers)
+    }
+}
+
+impl Host for State {
+    fn line(&mut self, steps: &[Step], env: &BTreeMap<String, String>) -> Result<(), Failed> {
+        let mut steps = steps.to_vec();
+        for step in &mut steps {
+            step.external |= self.disabled.contains(&step.program);
+        }
+        if let [step] = steps.as_slice()
+            && step.redirects.is_empty()
+        {
+            let own = COMMANDS.iter().any(|(name, ..)| *name == step.program);
+            if own && !step.external && step.program != "pick" && !shows(&step.program, &step.args)
+            {
+                return self.own(&step.program, &step.args, env);
+            }
+        }
+        for step in &mut steps {
+            if step.program == "run" && !step.external && !wants_help(&step.args) {
+                project::as_program(step)?;
+            }
+        }
+        let Some(exit) = self.run_all(&steps, env)? else {
+            return Ok(());
+        };
+        if !self.attended {
+            return Err((exit.message(), exit.status()));
+        }
+        if exit.interrupted() {
+            println!();
+        }
+        // It has said why.
+        Err((String::new(), exit.status()))
+    }
+
+    fn status(
+        &mut self,
+        steps: &[Step],
+        env: &BTreeMap<String, String>,
+    ) -> Result<Option<Exit>, Failed> {
+        let exit = self.run_all(steps, env)?;
+        if exit.as_ref().is_some_and(Exit::interrupted) {
+            // Ctrl+C only reached the program, but is meant for all of it.
+            self.interrupt.store(true, Ordering::Relaxed);
+        }
+        Ok(exit)
     }
 
     fn disable(&mut self, name: &str) -> Result<(), String> {
