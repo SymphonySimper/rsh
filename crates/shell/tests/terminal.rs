@@ -762,6 +762,17 @@ fn ctrl_c_stops_programs_and_loops() {
 }
 
 #[test]
+fn a_program_can_have_its_own_path() {
+    let t = Terminal::new("own-path");
+    t.program("greet", "echo hello");
+    t.run("let dir = env::var(\"PATH\")?.split(\":\")[0];");
+    t.run("env::set_var(\"PATH\", \"/usr/bin:/bin\");");
+    assert_eq!(t.run("greet"), "error: program `greet` not found");
+    let line = "cmd!(\"greet\").env(\"PATH\", \"{dir}:/bin\").status()?.exit_ok()?";
+    assert_eq!(t.run(line), "hello");
+}
+
+#[test]
 fn finds() {
     let t = Terminal::new("find");
     // A file, then a directory.

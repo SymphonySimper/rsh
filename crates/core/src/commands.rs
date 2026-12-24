@@ -85,7 +85,7 @@ pub fn status(
 pub fn output(steps: &[Step], env: &BTreeMap<String, String>) -> Result<Output, Failed> {
     let unread = |e: Error| (format!("cannot read output: {e}"), 1);
     if let [step] = steps {
-        let mut command = step.command(env)?;
+        let mut command = step.command(step.find(env).as_deref(), env)?;
         if !step.has_input() {
             command.stdin(Stdio::null());
         }
@@ -138,7 +138,7 @@ fn start<'a>(
     let mut workers = Vec::with_capacity(steps.len());
     let mut input = None;
     let started = steps.iter().enumerate().try_for_each(|(i, step)| {
-        let mut command = step.command(env)?;
+        let mut command = step.command(step.find(env).as_deref(), env)?;
         if let Some(errors) = &errors {
             let errors = errors.try_clone();
             command.stderr(errors.map_err(|e| (format!("cannot read output: {e}"), 1))?);
@@ -173,13 +173,22 @@ fn lossy(bytes: Vec<u8>) -> String {
 }
 
 impl Step {
-    /// The command with its files opened, but no pipes yet.
-    pub fn command(&self, env: &BTreeMap<String, String>) -> Result<Command, Failed> {
+    /// Where its program is.
+    pub fn find(&self, env: &BTreeMap<String, String>) -> Option<PathBuf> {
         let own = self.env.iter().rfind(|(name, _)| name == "PATH");
         let path = own.map(|(_, path)| path).or_else(|| env.get("PATH"));
-        let found = find_program(&self.program, path.map(String::as_str));
-        let script = found.as_ref().filter(|file| is_script(file));
-        let mut command = match &found {
+        find_program(&self.program, path.map(String::as_str))
+    }
+
+    /// The command with its files opened, but no pipes yet. `found` is what
+    /// [`Self::find`] returned.
+    pub fn command(
+        &self,
+        found: Option<&Path>,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Command, Failed> {
+        let script = found.filter(|file| is_script(file));
+        let mut command = match found {
             _ if script.is_some() => Command::new(runner()),
             // Nobody has to look for it again. And Windows would not find
             // `npm`, which is `npm.cmd` in fact.

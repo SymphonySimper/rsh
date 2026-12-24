@@ -23,11 +23,16 @@ impl State {
         first: bool,
         env: &BTreeMap<String, String>,
     ) -> Result<Part, Failed> {
-        if step.external {
-            let file = resolve(&step.program, env)?;
-            return Ok(Part::Program(file, step.command(env)?));
-        }
         let name = step.program.as_str();
+        let program = |unknown: Option<Failed>| {
+            let missing = || unknown.unwrap_or_else(|| not_found(name));
+            let file = step.find(env).ok_or_else(missing)?;
+            let command = step.command(Some(&file), env)?;
+            Ok(Part::Program(file, command))
+        };
+        if step.external {
+            return program(None);
+        }
         let from_file = step.redirects.iter().any(|(kind, _)| kind.is_input());
         let has_input = !first || from_file;
         if let Some(text) = self.text(name, &step.args, env) {
@@ -56,8 +61,7 @@ impl State {
             Some(Err(message)) => Some((message, 2)),
             None => None,
         };
-        let file = resolve(name, env).map_err(|missing| unknown.unwrap_or(missing))?;
-        Ok(Part::Program(file, step.command(env)?))
+        program(unknown)
     }
 
     /// Gives the terminal to programs until they have ended.
@@ -191,12 +195,14 @@ pub(super) fn help_with(
 
 pub(super) fn resolve(name: &str, env: &BTreeMap<String, String>) -> Result<PathBuf, Failed> {
     let path = env.get("PATH").map(String::as_str);
-    find_program(name, path).ok_or_else(|| {
-        // Many expect it, but only some systems have a program for it.
-        let hint = match name {
-            "echo" => ": use `print(...)`, or `program <<< {text}`",
-            _ => "",
-        };
-        (format!("program `{name}` not found{hint}"), 127)
-    })
+    find_program(name, path).ok_or_else(|| not_found(name))
+}
+
+fn not_found(name: &str) -> Failed {
+    // Many expect it, but only some systems have a program for it.
+    let hint = match name {
+        "echo" => ": use `print(...)`, or `program <<< {text}`",
+        _ => "",
+    };
+    (format!("program `{name}` not found{hint}"), 127)
 }
