@@ -264,6 +264,13 @@ impl Completer {
     }
 
     fn flags(&mut self, words: &[String], state: &State) -> Vec<Item> {
+        if COMMANDS.iter().any(|(name, ..)| *name == words[0]) {
+            let mut items = vec![Item::new("--help", "Show how to use it")];
+            if words[0] == "z" {
+                items.push(Item::new("--list", "List directories, best first"));
+            }
+            return items;
+        }
         if let Some((_, known, about)) = FILES.iter().find(|(name, ..)| *name == words[0]) {
             let letters = known.chars().map(|c| {
                 // The description explains each, as in "-a: hidden too".

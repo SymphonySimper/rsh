@@ -244,6 +244,15 @@ fn moves_between_directories() {
     t.run("z work");
     assert!(t.run("pwd").ends_with("projects/alpha"));
     assert_eq!(t.run("z nowhere"), "error: no directory matches `nowhere`");
+    let list = t.run("z --list proj");
+    assert_eq!(list.lines().count(), 2, "{list}");
+    assert!(
+        t.run("z -l bet | search -F projects")
+            .ends_with("projects/beta")
+    );
+    assert!(t.run("z --help").starts_with("z [-l] <words>"));
+    assert!(t.run("cd --help").starts_with("cd [dir]"));
+    assert!(t.run("z --nope").contains("does not know the option"));
 }
 
 #[test]

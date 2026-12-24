@@ -10,8 +10,8 @@ pub const COMMANDS: [(&str, &str, &str); 14] = [
     ),
     (
         "z",
-        "<words>",
-        "Go to a directory you have been to, by part of its name",
+        "[-l] <words>",
+        "Go to a directory you have been to, by part of its name. -l: list them, best first",
     ),
     ("mark", "<name> [dir]", "Name a directory for `z`"),
     ("unmark", "<name>", "Remove such a name"),
@@ -31,7 +31,7 @@ pub const COMMANDS: [(&str, &str, &str); 14] = [
     (
         "pick",
         "[words]",
-        "Choose a line of a pipe, or a file, by typing parts of it",
+        "Fuzzy finder: choose a line of a pipe, or a file. Ctrl+R opens it for earlier lines, Ctrl+T for files, Alt+C for directories",
     ),
     ("which", "<name>", "Show what a command runs"),
     ("history", "", "Show earlier lines"),

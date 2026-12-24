@@ -16,7 +16,7 @@ use rsh_jobs::{Left, pty};
 use rsh_core::{Failed, Host, Redirect, Step, find_program, reference};
 
 use crate::commands::{COMMANDS, FILES, KEYS};
-use crate::dirs::{Dir, Dirs};
+use crate::dirs::{Dir, Dirs, matching};
 use crate::files::{self, Args, Io};
 use crate::finder;
 use crate::later::Later;
@@ -183,6 +183,11 @@ impl State {
                 if args.len() == 1 && (first == "-" || std::path::Path::new(first).is_dir()) {
                     return self.own("cd", args, env);
                 }
+                if let Some(option) = args.iter().find(|arg| arg.starts_with('-')) {
+                    return bad(format!(
+                        "`z` does not know the option `{option}`: `z --help` shows those it has"
+                    ));
+                }
                 let here = std::env::current_dir().unwrap_or_default();
                 match self.dirs.find(args, &here) {
                     Ok(Some(dir)) => {
@@ -299,7 +304,26 @@ impl State {
         env: &BTreeMap<String, String>,
     ) -> Option<Result<String, Failed>> {
         let mut out = String::new();
+        if let [only] = args
+            && matches!(only.as_str(), "--help" | "-h")
+        {
+            return about_command(name).map(Ok);
+        }
         match name {
+            "z" if matches!(args.first().map(String::as_str), Some("-l" | "--list")) => {
+                let here = std::env::current_dir().unwrap_or_default();
+                let dirs = self.known_dirs();
+                for dir in matching(&dirs, &args[1..], &here) {
+                    // Only paths, so that `z -l | pick` works.
+                    if std::path::Path::new(&dir.path).is_dir() {
+                        out += &format!("{}\n", dir.path);
+                    }
+                }
+                if out.is_empty() {
+                    let why = "no directory matches: `cd` adds those you go to";
+                    return Some(Err((why.to_owned(), 1)));
+                }
+            }
             "jobs" => {
                 for job in &self.jobs {
                     let state = if job.paused { "paused " } else { "running" };
@@ -465,7 +489,8 @@ impl Host for State {
             && step.redirects.is_empty()
         {
             let own = COMMANDS.iter().any(|(name, ..)| *name == step.program);
-            if own && step.program != "pick" && self.text(&step.program, &[], env).is_none() {
+            if own && step.program != "pick" && self.text(&step.program, &step.args, env).is_none()
+            {
                 return self.own(&step.program, &step.args, env).map(done);
             }
         }
@@ -742,6 +767,13 @@ fn safe_for_pty(command: &Command, args: &[String]) -> bool {
         .all(|arg| !arg.is_empty() && arg.chars().all(safe))
 }
 
+/// How to use one of the shell's own commands.
+fn about_command(name: &str) -> Option<String> {
+    let (_, usage, about) = COMMANDS.iter().find(|(own, ..)| *own == name)?;
+    let usage = format!("{name} {usage}");
+    Some(format!("{}\n  {about}\n", usage.trim_end()))
+}
+
 /// Explains built-in functions, and methods as `len` or `str.len`.
 fn help_about(names: &[String]) -> Result<String, Failed> {
     let mut out = String::new();
@@ -758,8 +790,8 @@ fn help_about(names: &[String]) -> Result<String, Failed> {
                 }
             }
         }
-        let own = COMMANDS.iter().chain(&FILES);
-        for (own, _, about) in own.filter(|(own, ..)| *own == name) {
+        out += &about_command(name).unwrap_or_default();
+        for (own, _, about) in FILES.iter().filter(|(own, ..)| own == name) {
             out += &format!("{own}\n  {about}\n");
         }
         if out.len() == before {

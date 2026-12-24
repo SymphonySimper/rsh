@@ -43,7 +43,9 @@ Several words must all match. `'word` matches exactly, `^word` at the start, `wo
 
 ## Going places
 
-`cd` remembers where you have been, and `z` goes back by parts of the name: `z proj api`. `mark work` gives the current directory a name for `z work`.
+`cd` remembers where you have been, and `z` goes back by parts of the name: `z proj api`. `mark work` gives the current directory a name for `z work`. `z --list` shows the directories it knows, best first, and `z --list | pick` lets you look through them.
+
+Each of the shell's own commands explains itself with `--help`, and `help` lists them all.
 
 ## Longer lines
 
