@@ -14,11 +14,11 @@ use rsh_core::{Session, reference};
 use crate::commands::{COMMANDS, FILES};
 use crate::dirs::{Dirs, matching};
 use crate::files;
+use crate::git::{refs, takes_branch};
 use crate::later::Later;
 use crate::line::{self, Partial};
 use crate::man::{self, Flag};
 use crate::project;
-use crate::prompt::git_dir;
 use crate::state::{State, page_name};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -280,7 +280,7 @@ impl Lookup {
             );
         }
         if program == "git" && takes_branch(args) {
-            items = select(git_refs(), word);
+            items = select(refs(), word);
         }
         if items.is_empty() || !args.is_empty() {
             items.extend(paths(word, false));
@@ -529,63 +529,4 @@ fn functions(session: &Session) -> Vec<Item> {
 fn variables(session: &Session) -> Vec<Item> {
     let names = session.variables();
     names.map(|name| Item::new(name, "variable")).collect()
-}
-
-fn takes_branch(args: &[String]) -> bool {
-    const COMMANDS: [&str; 10] = [
-        "checkout",
-        "switch",
-        "merge",
-        "rebase",
-        "branch",
-        "log",
-        "diff",
-        "show",
-        "reset",
-        "cherry-pick",
-    ];
-    args.first()
-        .is_some_and(|first| COMMANDS.contains(&first.as_str()))
-}
-
-fn git_refs() -> Vec<Item> {
-    let here = std::env::current_dir().unwrap_or_default();
-    let Some(mut git) = git_dir(&here) else {
-        return Vec::new();
-    };
-    // Worktrees share their branches.
-    if let Ok(common) = fs::read_to_string(git.join("commondir")) {
-        git = git.join(common.trim());
-    }
-    let kinds = [
-        ("heads", "branch"),
-        ("remotes", "remote branch"),
-        ("tags", "tag"),
-    ];
-    let mut found = Vec::new();
-    for (kind, help) in kinds {
-        let mut names = BTreeSet::new();
-        let root = git.join("refs").join(kind);
-        collect_files(&root, "", &mut names);
-        let packed = fs::read_to_string(git.join("packed-refs")).unwrap_or_default();
-        let prefix = format!("refs/{kind}/");
-        let packed = packed.lines().filter_map(|line| line.split_once(' '));
-        names.extend(packed.filter_map(|(_, name)| Some(name.strip_prefix(&prefix)?.to_owned())));
-        found.extend(names.iter().map(|name| Item::new(name, help)));
-    }
-    found
-}
-
-fn collect_files(dir: &Path, prefix: &str, names: &mut BTreeSet<String>) {
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        let name = format!("{prefix}{name}");
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            collect_files(&entry.path(), &format!("{name}/"), names);
-        } else {
-            names.insert(name);
-        }
-    }
 }
