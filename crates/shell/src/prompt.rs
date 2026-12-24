@@ -40,7 +40,8 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    pub fn new(canvas: Arc<Canvas>) -> Self {
+    /// If the function is late, `expected` rows are kept free above the text.
+    pub fn new(canvas: Arc<Canvas>, expected: usize) -> Self {
         canvas.wait(WHOLE, SLOW);
         let mut prompt = Self {
             canvas,
@@ -51,10 +52,10 @@ impl Prompt {
         // Without a last row, there must still be something to type after.
         let (above, last) = match rows.split_last() {
             Some((last, above)) if prompt.canvas.has_ended() => (above.len(), row(last, None)),
-            _ => (
-                rows.iter().filter(|row| !row.is_empty()).count(),
-                String::new(),
-            ),
+            _ => {
+                let known = rows.iter().filter(|row| !row.is_empty()).count();
+                (known.max(expected), String::new())
+            }
         };
         let mark = if last.is_empty() { ">" } else { &last };
         (prompt.mark, prompt.mark_width) = (format!("{mark} "), width(mark) + 1);
@@ -100,8 +101,15 @@ impl Prompt {
 
     /// The rows above the text, in at most `width` columns.
     pub fn titles(&self, width: usize) -> impl Iterator<Item = String> {
-        self.rows()
-            .take(self.above)
+        // The last row is the one to type on, however late it is.
+        let last = self.rows().count() - 1;
+        let known = if self.canvas.has_ended() {
+            last
+        } else {
+            last + 1
+        };
+        let rows = self.rows().take(known).chain(std::iter::repeat(&[][..]));
+        rows.take(self.above)
             .map(move |parts| row(parts, Some(width)))
     }
 }

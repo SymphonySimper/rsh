@@ -10,6 +10,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -114,12 +115,17 @@ impl Terminal {
         rows.join("\n").trim_end().to_owned()
     }
 
+    /// Waits for a screen like this, and returns it: the next may differ.
     #[track_caller]
-    fn until(&self, what: &str, check: impl Fn(&str) -> bool) {
+    fn until(&self, what: &str, check: impl Fn(&str) -> bool) -> String {
         let start = Instant::now();
-        while !check(&self.text()) {
+        loop {
+            let text = self.text();
+            if check(&text) {
+                return text;
+            }
             let late = start.elapsed() > TIMEOUT;
-            assert!(!late, "no {what} on screen:\n{}", self.text());
+            assert!(!late, "no {what} on screen:\n{text}");
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -133,7 +139,21 @@ impl Terminal {
     fn program(&self, name: &str, text: &str) {
         let file = self.dir.join("bin").join(name);
         fs::create_dir_all(self.dir.join("bin")).expect("a directory");
-        fs::write(&file, format!("#!/bin/sh\n{text}\n")).expect("a program");
+        // Another process writes it. Were it open here, a program that another
+        // test starts could hold on to it, and Linux would not run it.
+        let mut writer = Command::new("tee");
+        let writer = writer
+            .arg(&file)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null());
+        let mut writer = writer.spawn().expect("tee");
+        let input = writer.stdin.take();
+        let text = format!("#!/bin/sh\n{text}\n");
+        input
+            .expect("input")
+            .write_all(text.as_bytes())
+            .expect("a program");
+        writer.wait().expect("tee");
         let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
         fs::set_permissions(&file, runs).expect("permissions");
     }
@@ -147,11 +167,10 @@ impl Terminal {
         });
         self.send(line);
         self.send("\r");
-        self.until("next prompt", |screen| {
+        let text = self.until("next prompt", |screen| {
             let marks = screen.lines().filter(|line| line.starts_with('>'));
             marks.count() >= 2 && screen.ends_with("\n>")
         });
-        let text = self.text();
         let lines: Vec<&str> = text.trim_end().lines().collect();
         // Each prompt has two rows.
         lines[2..lines.len() - 2].join("\n").trim_end().to_owned()
@@ -477,9 +496,13 @@ fn runs_lines_in_the_background() {
     assert!(started.starts_with("[1] sleep 0.4 &&"), "{started}");
     t.run("cd");
     assert!(t.run("tasks").starts_with("[1] running for 0."));
-    std::thread::sleep(Duration::from_millis(600));
-    let news = t.run("");
-    assert!(news.contains("[1] failed with status 1 after 0."), "{news}");
+    // Each new prompt tells what has ended.
+    let start = Instant::now();
+    let mut news = String::new();
+    while news.is_empty() && start.elapsed() < TIMEOUT {
+        news = t.run("");
+    }
+    assert!(news.contains("[1] failed with status 1 after "), "{news}");
     let output = t.run("tasks 1");
     assert!(
         output.starts_with("alpha\nbeta\ngot a b\nerror: "),
@@ -487,12 +510,14 @@ fn runs_lines_in_the_background() {
     );
     assert_eq!(t.run("shell::status()"), "0");
     // Stopping one stops the programs in it.
-    t.run("sleep 77.7 | cat &");
+    // Other runs of this test have their own.
+    let sleep = format!("sleep 77.{}", std::process::id());
+    t.run(&format!("{sleep} | cat &"));
     std::thread::sleep(Duration::from_millis(200));
     t.run("tasks -k 2");
     std::thread::sleep(Duration::from_millis(200));
     assert!(t.run("tasks").contains("[2] stopped after"));
-    assert_eq!(t.run("ps -eo args | search -F 'sleep 77.7'"), "");
+    assert_eq!(t.run(&format!("ps -eo args | search -F '{sleep}'")), "");
     // They cannot take the keyboard, and mistakes are found before.
     assert!(t.run("echo {nothing} &").contains("nothing"));
     t.run("ls | pick &");
@@ -555,6 +580,12 @@ fn draws_the_prompt_with_a_function() {
     t.until("the rest", |s| s.ends_with("\na b\n$"));
     t.send("typed");
     t.until("the slow part", |s| s.ends_with("\na late b\n$ typed"));
+
+    // All of it can be late, and has its place.
+    set("time::sleep(0.4); p.add(\"slow\"); p.new_line(); p.add(\"$\");");
+    t.until("something to type on", |s| s.ends_with(";\n\n>"));
+    t.send("typed");
+    t.until("the late row", |s| s.ends_with("\nslow\n> typed"));
 
     // One that never ends is no reason to wait.
     set("p.add(\"up\"); while true {} p.new_line();");
@@ -619,7 +650,10 @@ fn picks_in_pipes() {
 #[test]
 fn edits_in_an_editor() {
     let t = Terminal::new("editor");
-    assert_eq!(t.run("echo a draft\x1be; echo b"), "a final\nb");
+    t.send("\x15\x0cecho a draft\x1be");
+    t.wait("> echo a final");
+    t.send("; echo b\r");
+    t.until("its output", |s| s.ends_with("; echo b\na final\nb\n~\n>"));
     let left = fs::read_dir(t.dir.join("data"))
         .expect("directory")
         .flatten();

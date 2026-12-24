@@ -46,6 +46,8 @@ struct Shell {
     state: State,
     completer: Completer,
     status: i32,
+    /// How many rows the last prompt had above the text.
+    rows: usize,
 }
 
 #[expect(clippy::disallowed_methods, reason = "the end of the shell")]
@@ -228,6 +230,8 @@ impl Shell {
             state,
             completer: Completer::default(),
             status: 0,
+            // As in the usual one.
+            rows: 1,
         }
     }
 
@@ -270,7 +274,12 @@ impl Shell {
     /// fails.
     fn prompt(&mut self) -> Prompt {
         self.session.shell = Some(prompt::facts(self.status));
-        let paint = |shell: &Self| Prompt::new(shell.session.paint().unwrap_or_default());
+        let paint = |shell: &mut Self| {
+            let canvas = shell.session.paint().unwrap_or_default();
+            let prompt = Prompt::new(canvas, shell.rows);
+            shell.rows = prompt.above();
+            prompt
+        };
         let prompt = paint(self);
         let Some(message) = prompt.failure() else {
             return prompt;
