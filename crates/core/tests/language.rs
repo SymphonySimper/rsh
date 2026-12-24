@@ -1119,3 +1119,17 @@ fn tasks_print_whole_lines() {
             .all(|l| l.starts_with("line ") && l.ends_with(" end"))
     );
 }
+
+#[test]
+fn the_computer() {
+    let here = std::env::consts::OS;
+    prints(
+        "print(os::name());
+        print(os::hostname() != \"\" && os::user() != \"\" && !os::hostname().contains(\"\\n\"));
+        print(os::distro().is_some() == (os::name() == \"linux\"));
+        let _version: Option<str> = os::version();
+        print(env::config_dir().is_absolute());",
+        &format!("{here}\ntrue\ntrue\ntrue"),
+    );
+    prints("print(env::rsh_version());", env!("CARGO_PKG_VERSION"));
+}

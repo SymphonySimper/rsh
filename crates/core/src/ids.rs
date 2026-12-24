@@ -40,6 +40,13 @@ pub enum Builtin {
     Path,
     Home,
     TempDir,
+    ConfigDir,
+    RshVersion,
+    OsName,
+    OsDistro,
+    OsVersion,
+    OsHostname,
+    OsUser,
     Symlink,
 
     PathJoin,

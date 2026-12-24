@@ -57,6 +57,10 @@ pub const GROUPS: &[Group] = reference! {
         caller_dir();
         /// The user's home directory.
         home();
+        /// Where programs keep the settings of this user: `~/.config` or what `XDG_CONFIG_HOME` says, and `%APPDATA%` on Windows.
+        config_dir();
+        /// The version of rsh that runs the script.
+        rsh_version();
         /// The directory for temporary files.
         temp_dir();
     }
@@ -124,7 +128,23 @@ pub const GROUPS: &[Group] = reference! {
         /// Reads one line that the user types, or `None` at the end of the input.
         input();
     }
-    "os" "`os`: the desktop" {
+    "os" "`os`: the computer" {
+        /// The system: `linux`, `macos` or `windows`, the names that `target_os` has.
+        name();
+        /// Which Linux it is, such as `nixos` or `ubuntu`. `None` on other systems.
+        distro();
+        /// The version of the system, such as `24.04`, or `10.0.22621` on Windows. `None` if it has none, like Arch.
+        version();
+        /// The name of this computer.
+        ///
+        /// ```rsh
+        /// use std::os;
+        ///
+        /// print("{os::user()} on {os::hostname()}");
+        /// ```
+        hostname();
+        /// The name of the user.
+        user();
         /// Opens a file, a directory or an address such as `https://example.com`, as a double click would.
         ///
         /// It does not wait for the program that shows it, and does not know whether that worked. A missing file is an error.

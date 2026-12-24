@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
-use rsh_core::{Diag, Failed, Link, NOT_VALID, Outcome, Rejected, Session, Sources};
+use rsh_core::{Diag, Failed, Link, NOT_VALID, Outcome, Rejected, Session, Sources, facts};
 
 use complete::{Completer, Completions};
 use editor::Read;
@@ -209,17 +209,7 @@ fn fresh_row() -> io::Result<()> {
 }
 
 fn config_file() -> Option<PathBuf> {
-    let set = |name| {
-        std::env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    let base = if cfg!(windows) {
-        set("APPDATA")
-    } else {
-        set("XDG_CONFIG_HOME").or_else(|| Some(std::env::home_dir()?.join(".config")))
-    };
-    Some(base?.join("rsh").join("config.rsh"))
+    Some(facts::config_dir()?.join("rsh").join("config.rsh"))
 }
 
 impl Shell {

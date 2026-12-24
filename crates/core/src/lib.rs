@@ -14,6 +14,7 @@ mod compile;
 mod diag;
 mod entry;
 mod exit;
+pub mod facts;
 pub mod files;
 mod glob;
 mod ids;

@@ -16,7 +16,7 @@ use crate::files::{self, Full};
 use crate::ids::Builtin as B;
 use crate::value::Value;
 use crate::vm::{Halt, Vm, typed};
-use crate::{glob, paths};
+use crate::{facts, glob, paths};
 
 pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
     macro_rules! arg {
@@ -189,6 +189,22 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         B::Home => match std::env::home_dir().filter(|home| !home.as_os_str().is_empty()) {
             Some(home) => path_value(vm, &paths::tidy(&home)),
             None => return vm.panic("this user has no home directory"),
+        },
+        B::ConfigDir => match facts::config_dir() {
+            Some(dir) => path_value(vm, &paths::tidy(&dir)),
+            None => return vm.panic("this user has no home directory"),
+        },
+        B::RshVersion => Value::str(env!("CARGO_PKG_VERSION")),
+        B::OsName => Value::str(facts::os()),
+        B::OsDistro => option(facts::distro().map(Value::str)),
+        B::OsVersion => option(facts::version().map(Value::str)),
+        B::OsHostname => match facts::hostname() {
+            Some(name) => Value::str(name),
+            None => return vm.panic("cannot find the name of this computer"),
+        },
+        B::OsUser => match facts::user() {
+            Some(name) => Value::str(name),
+            None => return vm.panic("cannot find the name of this user"),
         },
         B::TempDir => path_value(vm, &paths::tidy(&std::env::temp_dir())),
         B::Symlink => {

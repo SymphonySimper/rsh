@@ -33,9 +33,8 @@ pub fn push() -> Result<()> {
 }
 ```
 
-## 1. The system, and questions
+## 1. Questions
 
-- `os::name()`, `os::distro()` (an `Option`), `os::version()`, `os::hostname()`, `os::user()`, `env::config_dir()` and `env::rsh_version()`. They read files or ask the system, and start no program.
 - `io::confirm(question)`, `io::input(question)` and `io::choose(question, list)`. Without a keyboard they fail, and never guess an answer.
 
 ## 2. Tab for scripts

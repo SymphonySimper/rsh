@@ -68,3 +68,19 @@ error: `notify` does not exist on `linux` and `windows`
 ```
 
 All functions of one name have the same parameters and the same result. Only the programs for the system that runs the script must be installed.
+
+## About this computer
+
+```rsh
+use std::{env, os};
+
+print("{os::user()} on {os::hostname()}, with {os::name()}");
+if let Some(distro) = os::distro() {
+    print("{distro} {os::version().unwrap_or("without a version")}");
+}
+let settings = env::config_dir() / "my-tool.toml";
+```
+
+These read files of the system and start no program, so they take no time. `env::home()`, `env::temp_dir()` and `env::rsh_version()` are there too.
+
+To do something else on another system, prefer `#[cfg(...)]` over comparing `os::name()`: only that is checked for all of them.
