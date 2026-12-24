@@ -271,6 +271,13 @@ fn moves_between_directories() {
 }
 
 #[test]
+fn enter_alone_gives_a_prompt() {
+    let t = Terminal::new("enter", false);
+    assert_eq!(t.run(""), "");
+    assert_eq!(t.run("echo hi"), "hi");
+}
+
+#[test]
 fn leaves_programs_and_returns() {
     both("jobs", |t| {
         t.send("\x15\x0c");

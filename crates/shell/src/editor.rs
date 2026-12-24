@@ -306,7 +306,8 @@ impl Editor<'_> {
     }
 
     fn enter(&mut self, helper: &mut dyn Helper) -> Done {
-        if helper.is_incomplete(&self.line) {
+        // Without a line there is nothing to continue: give a new prompt.
+        if !self.line.trim().is_empty() && helper.is_incomplete(&self.line) {
             self.at = self.line.len();
             self.insert("\n");
             return Done::No;
