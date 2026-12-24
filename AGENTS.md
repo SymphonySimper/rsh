@@ -60,3 +60,5 @@ Follow the Linux kernel style:
 `just test`, `just build`, `just docs` (builds into `target/book/`), `just bench`, `just windows` (builds into `dist/`).
 
 Wine cannot run programs from `rsh.exe` as it is: its console does not know `--inheritcursor`, which `portable-pty` always asks for.
+
+Run Wine without a display, so that it opens no windows on the user's desktop: unset `DISPLAY` and `WAYLAND_DISPLAY`, and set `WINEDLLOVERRIDES="mscoree,mshtml="` to skip its installers.
