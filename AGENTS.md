@@ -11,6 +11,7 @@ Performance is the top priority, then memory use: measure every change.
 - `crates/shell`: `rsh`, the interactive shell (line editor, completion, `z`, everyday commands).
 - `crates/docs`: `rsh-docs`, which writes the reference pages for `docs/`. Not shipped.
 - `docs/`: the documentation site, built with mdBook.
+- `ROADMAP.md`: what is planned, and how it should work. Remove an item in the commit that does it.
 - `bench/`: scripts compared with bash and dash.
 
 ## Rules
@@ -22,6 +23,14 @@ Performance is the top priority, then memory use: measure every change.
 - Linux, macOS and Windows are all targets. Keep platform-specific code isolated.
 - A mistake that can be found before running is a check error, never a runtime error.
 - `$(...)` interpolation is always exactly one argument. Never split or glob it.
+
+## Clean code
+
+- One file, one subject. Think about splitting a file at 400 lines. `just test` refuses more than 600 in `src`: move a subject into its own file, never raise the limit or squeeze the code.
+- Say everything once. Look for a helper before writing one, and move code that is needed twice to where both can use it. Lists such as names, options and keys have one home, and the rest reads it.
+- One way to do each thing, in the code and in the language. No aliases, and no command that does what another does a little differently.
+- Delete what is no longer used. No code that is commented out, no switches for old behaviour, no unfinished parts "for later": those go in `ROADMAP.md`.
+- Moving code and changing it are separate commits.
 
 ## Commits
 

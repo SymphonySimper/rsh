@@ -11,6 +11,7 @@ build:
 
 # Run every test and lint
 test:
+    scripts/check-sizes.sh
     cargo test --workspace --quiet
     cargo clippy --workspace --all-targets --quiet -- -D warnings
 
