@@ -12,7 +12,7 @@ use crate::bytecode::Builtin as B;
 use crate::commands::{find_program, reason};
 use crate::files::{self, Full};
 use crate::prompt::{self, Painter, Part};
-use crate::value::{Data, Failure, Value};
+use crate::value::{Failure, Value};
 use crate::vm::{Halt, Vm, compare, typed};
 use crate::{glob, paths, tasks};
 
@@ -167,7 +167,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         }
         B::Ls => {
             let path = arg!(0, Str);
-            match list_dir(&path) {
+            match files::list(&path) {
                 Ok(entries) => Value::list(entries),
                 Err(e) => vm.failure(format!("cannot list `{path}`: {}", reason(&e)), 1),
             }
@@ -564,33 +564,4 @@ fn path_value(vm: &Vm, path: &Path) -> Value {
         Some(path) => Value::str(path),
         None => vm.failure("the path is not valid text", 1),
     }
-}
-
-/// Lists a directory by name. Its fields match `signatures::ENTRY_FIELDS`.
-fn list_dir(path: &str) -> io::Result<Vec<Value>> {
-    let mut entries = Vec::new();
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        // Follow links, but still list the broken ones.
-        let info = fs::metadata(entry.path()).or_else(|_| entry.metadata())?;
-        let full = if path == "." {
-            name.clone()
-        } else {
-            // With one kind of separator on Windows, whatever was asked for.
-            paths::tidy(&entry.path()).to_string_lossy().into_owned()
-        };
-        entries.push((name, full, info));
-    }
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    let entries = entries.into_iter().map(|(name, path, info)| {
-        let fields = vec![
-            Value::str(name),
-            Value::str(path),
-            Value::Int(info.len() as i64),
-            Value::Bool(info.is_dir()),
-        ];
-        Value::Data(Rc::new(Data { shape: 0, fields }))
-    });
-    Ok(entries.collect())
 }

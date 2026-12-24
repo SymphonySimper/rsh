@@ -4,9 +4,12 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use crate::commands::{Failed, reason};
+use crate::paths;
+use crate::value::{Data, Value};
 
 /// What to do with a directory that has something in it.
 #[derive(Clone, Copy)]
@@ -174,4 +177,33 @@ fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
     } else {
         std::os::windows::fs::symlink_file(target, to)
     }
+}
+
+/// Lists a directory by name. Its fields match `signatures::ENTRY_FIELDS`.
+pub(crate) fn list(path: &str) -> io::Result<Vec<Value>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Follow links, but still list the broken ones.
+        let info = fs::metadata(entry.path()).or_else(|_| entry.metadata())?;
+        let full = if path == "." {
+            name.clone()
+        } else {
+            // With one kind of separator on Windows, whatever was asked for.
+            paths::tidy(&entry.path()).to_string_lossy().into_owned()
+        };
+        entries.push((name, full, info));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let entries = entries.into_iter().map(|(name, path, info)| {
+        let fields = vec![
+            Value::str(name),
+            Value::str(path),
+            Value::Int(info.len() as i64),
+            Value::Bool(info.is_dir()),
+        ];
+        Value::Data(Rc::new(Data { shape: 0, fields }))
+    });
+    Ok(entries.collect())
 }
