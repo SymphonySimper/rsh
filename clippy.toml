@@ -1,0 +1,30 @@
+# What needs a reason. Where one of these is right, say why:
+#   #[expect(clippy::disallowed_methods, reason = "...")]
+allow-unwrap-in-tests = true
+disallowed-methods = [
+    { path = "std::process::Command::new", reason = "starting a program takes 200 ms on the target laptop: do it in-process" },
+    { path = "std::process::exit", reason = "only `main` ends the process" },
+    { path = "std::env::set_current_dir", reason = "all threads share the directory: only `cd` changes it" },
+    { path = "std::io::stdin", reason = "nothing could stop a built-in that reads the keyboard" },
+    # Any drive can hang, and the user must not wait for it. These are for
+    # commands that the user ran, and for other threads.
+    { path = "std::fs::read", reason = "any drive can hang: read in another thread" },
+    { path = "std::fs::read_to_string", reason = "any drive can hang: read in another thread" },
+    { path = "std::fs::read_dir", reason = "any drive can hang: read in another thread" },
+    { path = "std::fs::metadata", reason = "any drive can hang: look in another thread" },
+    { path = "std::fs::symlink_metadata", reason = "any drive can hang: look in another thread" },
+    { path = "std::fs::canonicalize", reason = "any drive can hang: look in another thread" },
+    { path = "std::fs::exists", reason = "any drive can hang: look in another thread" },
+    { path = "std::fs::DirEntry::metadata", reason = "any drive can hang: look in another thread" },
+    { path = "std::fs::File::open", reason = "any drive can hang: open in another thread" },
+    { path = "std::fs::OpenOptions::open", reason = "any drive can hang: open in another thread" },
+    { path = "std::path::Path::exists", reason = "any drive can hang: look in another thread" },
+    { path = "std::path::Path::try_exists", reason = "any drive can hang: look in another thread" },
+    { path = "std::path::Path::is_dir", reason = "any drive can hang: look in another thread" },
+    { path = "std::path::Path::is_file", reason = "any drive can hang: look in another thread" },
+    { path = "std::path::Path::is_symlink", reason = "any drive can hang: look in another thread" },
+    { path = "std::path::Path::metadata", reason = "any drive can hang: look in another thread" },
+    { path = "std::path::Path::symlink_metadata", reason = "any drive can hang: look in another thread" },
+    { path = "std::path::Path::canonicalize", reason = "any drive can hang: look in another thread" },
+    { path = "std::path::Path::read_dir", reason = "any drive can hang: read in another thread" },
+]

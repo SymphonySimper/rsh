@@ -11,6 +11,15 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# An exception must say why, and must go when it is no longer needed.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+# No unfinished parts.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# A panic ends the whole shell.
+unwrap_used = "warn"
 
 [profile.release]
 opt-level = 3

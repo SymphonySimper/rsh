@@ -1,5 +1,7 @@
 //! What could come next on a line.
 
+#![expect(clippy::disallowed_methods, reason = "lookups run in threads")]
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};

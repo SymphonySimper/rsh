@@ -6,6 +6,8 @@
 //! per program, so that each page is read once, and Windows can use files made
 //! elsewhere.
 
+#![expect(clippy::disallowed_methods, reason = "lookups run in threads")]
+
 mod pages;
 mod usage;
 

@@ -1,5 +1,10 @@
 //! Built-in functions and methods.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a script or a command asked for these files"
+)]
+
 use std::cmp::Ordering;
 use std::fs;
 use std::io::{self, ErrorKind, IsTerminal, Write};

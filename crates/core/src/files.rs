@@ -1,6 +1,11 @@
 //! Changes files and directories. Scripts do this through `fs`, and the
 //! shell through its commands, so both are equally careful.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a script or a command asked for these files"
+)]
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};

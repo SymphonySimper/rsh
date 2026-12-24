@@ -177,6 +177,10 @@ impl Task {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a line in the background has a shell of its own"
+)]
 fn run(
     input: &str,
     dir: PathBuf,
@@ -262,6 +266,10 @@ fn stop(process: u32, force: bool) {
 }
 
 #[cfg(windows)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the system has no other way to end a tree of processes"
+)]
 fn stop(process: u32, _: bool) {
     // Not waited for, as starting it takes a while.
     let _ = Command::new("taskkill")

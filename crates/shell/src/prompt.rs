@@ -204,6 +204,10 @@ pub fn shorten_home(path: &Path) -> String {
 /// The current branch, or the start of the commit's name.
 ///
 /// This reads one small file, however large the repository is.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a slow part of the prompt, which has a thread"
+)]
 fn branch() -> Option<String> {
     let dir = std::env::current_dir().ok()?;
     let head = std::fs::read_to_string(git_dir(&dir)?.join("HEAD")).ok()?;
@@ -213,6 +217,7 @@ fn branch() -> Option<String> {
 }
 
 /// The `.git` directory of the repository around a directory.
+#[expect(clippy::disallowed_methods, reason = "only called in threads")]
 pub fn git_dir(dir: &Path) -> Option<PathBuf> {
     let mut places = dir.ancestors().map(|dir| dir.join(".git"));
     let found = places.find(|git| git.exists())?;

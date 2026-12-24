@@ -29,6 +29,10 @@ pub fn status_of(status: ExitStatus) -> i32 {
 }
 
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this hands the terminal to programs and takes it back"
+)]
 mod unix {
     use std::collections::HashMap;
     use std::io;

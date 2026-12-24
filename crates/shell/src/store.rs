@@ -4,6 +4,11 @@
 //! crashes. Reading needs no lock, as a file is only ever replaced as a whole
 //! or made longer.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "called in threads, or by commands that the user ran"
+)]
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;

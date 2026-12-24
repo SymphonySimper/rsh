@@ -1,5 +1,10 @@
 //! Starts other programs.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "this starts the programs that a script names"
+)]
+
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};

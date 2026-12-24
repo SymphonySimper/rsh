@@ -3,6 +3,11 @@
 //! A path is text with the separators of this system. Only the checker tells
 //! paths and text apart, so using a path costs nothing extra.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a script or a command asked for these files"
+)]
+
 use std::io;
 use std::path::{Component, Path, PathBuf, is_separator};
 

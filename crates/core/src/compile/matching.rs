@@ -139,7 +139,10 @@ impl<'s> Compiler<'s> {
         fails.push(self.emit(Op::JumpUnless { cond: dst, to: 0 }, span));
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "all of them differ for each pattern"
+    )]
     fn variant_pattern(
         &mut self,
         owner: Option<Name<'s>>,

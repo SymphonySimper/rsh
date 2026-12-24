@@ -90,6 +90,7 @@ impl State {
         }
     }
 
+    #[expect(clippy::disallowed_methods, reason = "the user ran `z`")]
     fn own(
         &mut self,
         name: &str,
@@ -204,6 +205,10 @@ impl State {
         Ok(())
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the user asked for the help of this program"
+    )]
     fn learn(&mut self, args: &[String], env: &BTreeMap<String, String>) -> Result<(), Failed> {
         let Some((program, rest)) = args.split_first() else {
             return Err(("usage: learn <program> [command]".to_owned(), 2));
@@ -398,6 +403,7 @@ impl Host for State {
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "this is `cd`")]
 fn go(dir: PathBuf) -> Result<(), Failed> {
     std::env::set_current_dir(&dir).map_err(|e| files::fail("go to", &dir, &e))
 }

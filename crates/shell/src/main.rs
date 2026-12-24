@@ -49,6 +49,7 @@ struct Shell {
     status: i32,
 }
 
+#[expect(clippy::disallowed_methods, reason = "the end of the shell")]
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         None => {}
@@ -77,6 +78,10 @@ fn main() -> ExitCode {
 }
 
 /// Runs a line in the background, for a shell that has sent it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "another process, which only runs the line it reads"
+)]
 fn run_task() -> ExitCode {
     // Reading the keyboard then fails, where it would otherwise pause.
     #[cfg(unix)]
@@ -96,6 +101,10 @@ fn run_task() -> ExitCode {
     std::process::exit(shell.state.exit.unwrap_or(shell.status))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "only asks whether it is a terminal"
+)]
 fn run() -> io::Result<i32> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(io::Error::other(
@@ -201,6 +210,10 @@ impl Shell {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "nothing can run before the configuration"
+    )]
     fn load_config(&mut self) {
         let Some(file) = config_file() else { return };
         // Having none is normal.
@@ -365,6 +378,7 @@ fn reject(rejected: &Rejected, file: &str, text: &str) -> i32 {
 }
 
 /// Opens the line in the user's editor, and returns what they made of it.
+#[expect(clippy::disallowed_methods, reason = "the user opened their editor")]
 fn edit_line(line: &str, dir: &Path, env: &BTreeMap<String, String>) -> Result<String, Failed> {
     let set = |name: &str| {
         let value = env.get(name).cloned().or_else(|| std::env::var(name).ok());

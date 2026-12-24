@@ -4,6 +4,11 @@
 //! Each knows a few common options. With any other option, the shell runs the
 //! program of the same name instead, if there is one.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the user ran a command for these files"
+)]
+
 use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};

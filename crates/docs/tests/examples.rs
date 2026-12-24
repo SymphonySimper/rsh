@@ -1,5 +1,7 @@
 //! Checks every example in the documentation, and runs those with output.
 
+#![expect(clippy::disallowed_methods, reason = "nobody waits for a test")]
+
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;

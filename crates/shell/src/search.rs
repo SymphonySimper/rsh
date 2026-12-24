@@ -1,5 +1,10 @@
 //! Finding and replacing text.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the user ran a command for these files"
+)]
+
 use std::borrow::Cow;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};

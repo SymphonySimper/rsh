@@ -1,4 +1,9 @@
 //! Types into the real shell, in a simulated terminal, and reads its screen.
+
+#![cfg_attr(
+    unix,
+    expect(clippy::disallowed_methods, reason = "nobody waits for a test")
+)]
 #![cfg(unix)]
 
 use std::fs;

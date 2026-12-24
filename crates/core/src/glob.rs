@@ -1,5 +1,10 @@
 //! Finds files by pattern: `*`, `?`, and `**` for any depth.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a script or a command asked for these files"
+)]
+
 use std::fs;
 use std::io;
 use std::path::{MAIN_SEPARATOR, Path, is_separator};

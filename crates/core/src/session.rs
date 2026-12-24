@@ -135,7 +135,6 @@ impl Session {
 
     /// Runs one command from `start` in the line. Returns how it is joined to
     /// the next one, and where that starts.
-    #[allow(clippy::type_complexity)]
     pub fn command(
         &mut self,
         line: &str,
@@ -292,7 +291,6 @@ impl Session {
 }
 
 /// A script that runs one command of a line, after some definitions.
-#[allow(clippy::type_complexity)]
 fn command_script<'s>(
     before: &'s str,
     line: &'s str,

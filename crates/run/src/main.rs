@@ -20,6 +20,10 @@ Checks a whole script, then runs it.
 /// Exit status for a script that did not pass its checks.
 const NOT_VALID: u8 = 2;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the script to run, and the end of it"
+)]
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).map(|arg| {
         // Arguments that are not valid text are rare; keep what can be read.
