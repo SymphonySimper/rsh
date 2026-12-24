@@ -193,7 +193,12 @@ impl<'s> Parser<'s> {
                     } else {
                         None
                     };
-                    Ok(Param { name, mutable, ty })
+                    Ok(Param {
+                        name,
+                        mutable,
+                        ty,
+                        default: None,
+                    })
                 })?;
                 ExprKind::Closure(params, Box::new(self.expr()?))
             }

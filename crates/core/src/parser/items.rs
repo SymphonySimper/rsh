@@ -77,10 +77,13 @@ impl<'s> Parser<'s> {
             let mutable = p.eat("mut")?;
             let name = p.name("a parameter name")?;
             p.expect(":")?;
+            let ty = Some(p.type_expr()?);
+            let default = if p.eat("=")? { Some(p.expr()?) } else { None };
             Ok(Param {
                 name,
                 mutable,
-                ty: Some(p.type_expr()?),
+                ty,
+                default,
             })
         })?;
         let ret = if self.eat("->")? {

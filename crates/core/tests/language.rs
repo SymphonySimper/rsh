@@ -374,6 +374,36 @@ fn errors_are_values() {
 }
 
 #[test]
+fn default_values() {
+    prints(
+        "enum Os { Linux, Windows }
+        fn f(a: int, os: Os = Os::Linux, list: List<int> = [1, -2], to: Option<path> = Some(path(\"a/./b\"))) {
+            let mut list = list;
+            list.push(a);
+            print(\"{os} {list} {to.unwrap_or(path(\"none\"))}\");
+        }
+        f(3); f(4, Os::Windows); f(5, Os::Linux, [], None);",
+        "Linux [1, -2, 3] a/b\nWindows [1, -2, 4] a/b\nLinux [5] none",
+    );
+    // Nothing is kept from one call to the next, also in another thread.
+    prints(
+        "fn f(l: List<str> = [\"a\"]) -> int { let mut l = l; l.push(\"b\"); l.len() }
+        print(f() + f() + task::spawn(|| f()).wait());",
+        "6",
+    );
+    refuses("fn f(a: int = \"x\") {}", &["expected `int`, found `str`"]);
+    refuses("fn f(a: int = 1, b: int) {}", &["`b` needs a default too"]);
+    let plain = "a default must be a plain value";
+    refuses("fn f(a: int = 1 + 1, b: str = \"{1}\") {}", &[plain, plain]);
+    refuses("fn f(a: int, b: int = a) {}", &["unknown variable `a`"]);
+    let count = "`f` takes 1 to 2 arguments, but got";
+    refuses(
+        "fn f(a: int, b: int = 1) {} f(); f(1, 2, 3);",
+        &[&format!("{count} 0"), &format!("{count} 3")],
+    );
+}
+
+#[test]
 fn main_function() {
     prints(
         "fn main() -> Result<()> { print(env::args()); Ok(()) }",

@@ -53,4 +53,22 @@ print([3, 1, 2].filter(|n| n > 1).sorted());
 [2, 3]
 ```
 
+A parameter can have a default, for calls that leave it out. It is a plain value, and parameters without one come first:
+
+```rsh
+fn greet(name: str, greeting: str = "Hello", times: int = 1) {
+    for _i in 0..times {
+        print("{greeting}, {name}!");
+    }
+}
+
+greet("Ada");
+greet("Linus", "Hi", 2);
+```
+```output
+Hello, Ada!
+Hi, Linus!
+Hi, Linus!
+```
+
 A script is either plain statements, or has `fn main()`, or `fn main() -> Result<()>` if it uses `?`.

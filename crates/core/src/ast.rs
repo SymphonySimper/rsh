@@ -40,6 +40,8 @@ pub struct Param<'s> {
     pub mutable: bool,
     /// Only closures may leave this out.
     pub ty: Option<TypeExpr<'s>>,
+    /// For calls that leave it out.
+    pub default: Option<Expr<'s>>,
 }
 
 #[derive(Debug)]

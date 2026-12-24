@@ -6,6 +6,7 @@
 mod calls;
 mod commands;
 mod data;
+mod defaults;
 mod emit;
 mod expr;
 mod flow;
@@ -54,6 +55,8 @@ pub fn compile_line<'s>(
 struct Signature {
     index: u16,
     params: Vec<Type>,
+    /// For the last parameters.
+    defaults: Vec<Value>,
     ret: Type,
 }
 
@@ -229,13 +232,19 @@ impl<'s> Compiler<'s> {
         for def in &script.functions {
             let index = self.funcs.len() as u16;
             self.funcs.push(None);
-            let params = def
+            let params: Vec<Type> = def
                 .params
                 .iter()
                 .map(|p| p.ty.as_ref().map_or(Type::Unknown, |ty| self.type_expr(ty)))
                 .collect();
+            let defaults = self.defaults(&def.params, &params);
             let ret = def.ret.as_ref().map_or(Type::Unit, |ty| self.type_expr(ty));
-            let signature = Signature { index, params, ret };
+            let signature = Signature {
+                index,
+                params,
+                defaults,
+                ret,
+            };
             if self.functions.insert(def.name.text, signature).is_some() {
                 self.error(
                     def.name.span,
