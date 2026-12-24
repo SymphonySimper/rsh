@@ -72,10 +72,7 @@ pub const FILES: [(&str, &str, &str); 11] = [
 /// What keys do while typing.
 pub const KEYS: [(&str, &str); 9] = [
     ("Tab", "Complete, with descriptions"),
-    (
-        "Right, Ctrl+E",
-        "Take the grey suggestion; Alt+F takes one word",
-    ),
+    ("Right, Ctrl+E", "Take the suggestion; Alt+F takes one word"),
     ("Up, Down", "Earlier lines that start the same way"),
     ("Ctrl+R", "Find an earlier line, by parts of it"),
     ("Ctrl+T", "Find a file, and add it to the line"),

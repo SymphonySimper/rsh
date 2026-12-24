@@ -182,7 +182,7 @@ fn edits_lines() {
     // Up finds what starts the same way.
     assert_eq!(t.run("echo last"), "last");
     assert_eq!(t.run("echo on\x1b[A"), "one two three four");
-    // The grey suggestion.
+    // The suggestion.
     assert_eq!(t.run("echo la\x1b[C"), "last");
     // Search, then edit what it found.
     assert_eq!(t.run("\x12two\r!"), "one two three four!");
