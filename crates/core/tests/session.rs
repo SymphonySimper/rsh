@@ -110,6 +110,14 @@ fn keeps_functions_and_types() {
 #[test]
 fn keeps_values_of_items() {
     check(&[
+        (
+            "mod m { pub static A: int = { print(\"m\"); 7 }; pub enum E { X } }",
+            "",
+        ),
+        ("m::A", "m\n7"),
+        ("let e = m::E::X;", ""),
+        ("e", "X"),
+        ("m::A", "7"),
         ("static A: int = { print(\"once\"); 1 };", ""),
         ("A", "once\n1"),
         ("A + 1", "2"),

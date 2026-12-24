@@ -1,6 +1,6 @@
 //! `match` and its patterns.
 
-use crate::ast::{Arm, Expr, Name, Pat, PatKind};
+use crate::ast::{Arm, Expr, Pat, PatKind, Path};
 use crate::bytecode::{Op, Reg};
 use crate::diag::{Diag, Span};
 use crate::patterns;
@@ -127,8 +127,8 @@ impl<'s> Compiler<'s> {
                 }
                 self.patch_here(matched);
             }
-            PatKind::Variant(owner, name, args) => {
-                self.variant_pattern(*owner, *name, args, reg, ty, fails, span);
+            PatKind::Variant(path, args) => {
+                self.variant_pattern(path, args, reg, ty, fails, span);
             }
         }
     }
@@ -139,24 +139,21 @@ impl<'s> Compiler<'s> {
         fails.push(self.emit(Op::JumpUnless { cond: dst, to: 0 }, span));
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "all of them differ for each pattern"
-    )]
     fn variant_pattern(
         &mut self,
-        owner: Option<Name<'s>>,
-        name: Name<'s>,
+        path: &Path<'s>,
         args: &[Pat<'s>],
         reg: Reg,
         ty: &Type,
         fails: &mut Vec<usize>,
         span: Span,
     ) {
-        if let Some(owner) = owner {
-            let Some(Type::Enum(index)) = self.named.get(owner.text).cloned() else {
-                self.error(owner.span, format!("unknown enum `{}`", owner.text));
-                return;
+        let name = path.name;
+        if let Some((owner, outer)) = path.outer.split_last() {
+            let index = match self.find_type(outer, *owner) {
+                Ok(Type::Enum(index)) => index,
+                Ok(_) => return self.error(owner.span, format!("`{}` is not an enum", owner.text)),
+                Err(diag) => return self.diags.push(diag),
             };
             self.expect(span, ty, &Type::Enum(index));
             let Some((payload, shape)) = self.variant(index, name) else {

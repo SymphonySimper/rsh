@@ -10,7 +10,9 @@ mod emit;
 mod entries;
 mod expr;
 mod flow;
+mod items;
 mod matching;
+mod modules;
 mod names;
 pub(crate) use names::{closest, list};
 mod operators;
@@ -18,10 +20,11 @@ mod places;
 mod statics;
 mod types;
 
+use modules::{Key, Module};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::ast::{Block, Name, Script};
+use crate::ast::{Block, Script};
 use crate::bytecode::{Code, CommandPlan, Func, Op, Program, Reg, Shape, Static, Variable};
 use crate::diag::{Diag, Span};
 use crate::entry::Entry;
@@ -64,7 +67,6 @@ pub fn compile_line<'s>(
 ) -> Result<Program, Vec<Diag>> {
     let mut compiler = Compiler {
         given: Some(variables),
-        all_modules: true,
         ..Compiler::default()
     };
     compiler.script(script);
@@ -77,6 +79,7 @@ struct Signature {
     params: Vec<Type>,
     /// For the last parameters.
     ret: Type,
+    public: bool,
     /// Where there is one of this name.
     systems: Systems,
 }
@@ -150,13 +153,13 @@ enum Found {
 struct Compiler<'s> {
     types: Unifier,
     diags: Vec<Diag>,
-    /// The modules that the script uses.
-    modules: Vec<&'s str>,
-    all_modules: bool,
-    functions: HashMap<&'s str, Signature>,
-    /// Items with a value: which one it is, its type, and where it is.
-    statics: HashMap<&'s str, (u16, Type, Span)>,
-    named: HashMap<&'s str, Type>,
+    modules: Vec<Module<'s>>,
+    /// Where the code that is being checked is.
+    module: u16,
+    functions: HashMap<Key<'s>, Signature>,
+    statics: HashMap<Key<'s>, statics::Item>,
+    /// Structs and enums, and whether they are `pub`.
+    named: HashMap<Key<'s>, (Type, bool)>,
     structs: Vec<StructInfo<'s>>,
     enums: Vec<EnumInfo<'s>>,
     frames: Vec<Frame<'s>>,
@@ -190,146 +193,55 @@ impl<'s> Compiler<'s> {
     // Setup
 
     fn script(&mut self, script: &Script<'s>) {
-        self.uses(&script.uses);
         for (name, ty, fields) in signatures::STRUCTS {
             self.add_struct(name, fields.to_vec());
-            self.named.insert(name, ty);
+            self.named.insert((modules::STD, name), (ty, true));
         }
-
-        // Names first, so that types can refer to each other in any order.
-        // Shapes are numbered by position, so that adding a type at the prompt
-        // does not renumber the shapes that values already use.
-        let structs = script.structs.iter().map(|def| (def.span.start, Ok(def)));
-        let enums = script.enums.iter().map(|def| (def.span.start, Err(def)));
-        let mut defs: Vec<_> = structs.chain(enums).collect();
-        defs.sort_by_key(|(start, _)| *start);
-        for (_, def) in defs {
-            match def {
-                Ok(def) => {
-                    let index = self.structs.len() as u16;
-                    self.name_type(def.name, Type::Struct(index));
-                    self.add_struct(def.name.text, Vec::new());
-                }
-                Err(def) => {
-                    let index = self.enums.len() as u16;
-                    self.name_type(def.name, Type::Enum(index));
-                    let mut variants: Vec<VariantInfo> = Vec::new();
-                    for (name, payload) in &def.variants {
-                        if variants.iter().any(|v| v.name == name.text) {
-                            let message = format!("variant `{}` is already defined", name.text);
-                            self.error(name.span, message);
-                        }
-                        let shape = self.shapes.len() as u16;
-                        self.shapes.push(Shape {
-                            name: name.text.to_owned(),
-                            fields: Vec::new(),
-                            len: payload.len() as u16,
-                        });
-                        variants.push(VariantInfo {
-                            name: name.text,
-                            payload: Vec::new(),
-                            shape,
-                        });
-                    }
-                    self.enums.push(EnumInfo {
-                        name: def.name.text,
-                        variants,
-                    });
-                }
-            }
-        }
-        for (i, def) in script.structs.iter().enumerate() {
-            let mut fields: Vec<(&str, Type)> = Vec::new();
-            for (name, ty) in &def.fields {
-                if fields.iter().any(|(other, _)| *other == name.text) {
-                    self.error(
-                        name.span,
-                        format!("field `{}` is already defined", name.text),
-                    );
-                }
-                fields.push((name.text, self.type_expr(ty)));
-            }
-            let info = &mut self.structs[i + signatures::STRUCTS.len()];
-            let shape = &mut self.shapes[info.shape as usize];
-            shape.fields = fields.iter().map(|(name, _)| (*name).to_owned()).collect();
-            shape.len = fields.len() as u16;
-            info.fields = fields;
-        }
-        for (i, def) in script.enums.iter().enumerate() {
-            for (at, (_, payload)) in def.variants.iter().enumerate() {
-                let payload = payload.iter().map(|ty| self.type_expr(ty)).collect();
-                self.enums[i].variants[at].payload = payload;
-            }
-        }
+        let modules = self.modules(script);
+        self.types(&modules);
 
         self.funcs.push(None);
-        for def in &script.functions {
-            let index = self.funcs.len() as u16;
-            self.funcs.push(None);
-            let params: Vec<Type> = def
-                .params
-                .iter()
-                .map(|p| p.ty.as_ref().map_or(Type::Unknown, |ty| self.type_expr(ty)))
-                .collect();
-            let ret = def.ret.as_ref().map_or(Type::Unit, |ty| self.type_expr(ty));
-            let systems = def.systems;
-            self.add_function(
-                def.name,
-                Signature {
-                    index,
-                    params,
-                    ret,
-                    systems,
-                },
-            );
-        }
-
-        self.static_types(script);
-
-        for (i, def) in script.functions.iter().enumerate() {
-            let Signature { params, ret, .. } = self.functions[def.name.text].clone();
-            self.systems = def.systems;
-            self.frames.push(Frame::new(ret.clone()));
-            for (param, ty) in def.params.iter().zip(params) {
-                self.param(param, ty);
+        for (module, script) in &modules {
+            self.module = *module;
+            for def in &script.functions {
+                self.signature(def);
             }
-            let end = def.body.tail.as_ref().map_or(def.body.span, |e| e.span);
-            self.body(&ret, end, |c, dst| c.block(&def.body, Some(&ret), dst));
-            self.funcs[i + 1] = self.end_function();
         }
-        self.static_values(script);
-        // A line at the prompt runs only here.
-        self.systems = match self.given {
-            Some(_) => Systems::here(),
-            None => Systems::ALL,
-        };
+        let mut index = 0;
+        for (module, script) in &modules {
+            self.module = *module;
+            for def in &script.statics {
+                self.static_type(index, def);
+                index += 1;
+            }
+        }
+
+        let mut index = 0;
+        for (module, script) in &modules {
+            self.module = *module;
+            for def in &script.functions {
+                index += 1;
+                self.function_body(def, index);
+            }
+        }
+        self.systems = Systems::ALL;
+        for (module, script) in &modules {
+            self.module = *module;
+            for def in &script.statics {
+                self.static_value(def);
+            }
+            if let Some(span) = script.body.first().filter(|_| *module != modules::ROOT) {
+                let diag = Diag::new(span, "code belongs in a function");
+                self.diags
+                    .push(diag.help("a module only defines what others use"));
+            }
+        }
+        self.module = modules::ROOT;
+        if self.given.is_some() {
+            // A line at the prompt runs only here.
+            self.systems = Systems::here();
+        }
         self.top_level(script);
-    }
-
-    /// One name can stand for a function on each system.
-    fn add_function(&mut self, name: Name<'s>, new: Signature) {
-        let Some(old) = self.functions.get_mut(name.text) else {
-            self.functions.insert(name.text, new);
-            return;
-        };
-        let both = old.systems.and(new.systems);
-        let same = old.params == new.params && old.ret == new.ret;
-        old.systems = old.systems.or(new.systems);
-        if new.systems.is_here() {
-            old.index = new.index;
-        }
-        let text = name.text;
-        if !both.is_empty() {
-            let mut message = format!("function `{text}` is already defined");
-            if both != Systems::ALL {
-                message += &format!(" for {}", list(&both.names()));
-            }
-            self.error(name.span, message);
-        } else if !same {
-            let message = format!("`{text}` differs between systems");
-            let help = "it needs the same parameters and the same result everywhere";
-            self.diags.push(Diag::new(name.span, message).help(help));
-        }
     }
 
     fn top_level(&mut self, script: &Script<'s>) {
@@ -484,20 +396,6 @@ impl<'s> Compiler<'s> {
             elsewhere: self.elsewhere,
             variables: self.variables,
         })
-    }
-
-    fn add_struct(&mut self, name: &'s str, fields: Vec<(&'s str, Type)>) {
-        let shape = self.shapes.len() as u16;
-        self.shapes.push(Shape {
-            name: name.to_owned(),
-            fields: fields.iter().map(|(name, _)| (*name).to_owned()).collect(),
-            len: fields.len() as u16,
-        });
-        self.structs.push(StructInfo {
-            name,
-            fields,
-            shape,
-        });
     }
 
     // Reporting

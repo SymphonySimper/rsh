@@ -62,7 +62,7 @@ impl<'s> Compiler<'s> {
 
     fn check_result(&mut self, def: &Function<'s>) {
         let name = def.name.text;
-        let ret = self.functions[name].ret.clone();
+        let ret = self.functions[&(self.module, name)].ret.clone();
         let fits = match self.types.resolve(&ret) {
             Type::Unit | Type::Never | Type::Unknown => true,
             Type::Result(inner) => self.types.unify(&inner, &Type::Unit),
@@ -77,7 +77,7 @@ impl<'s> Compiler<'s> {
     }
 
     fn entry(&mut self, def: &Function<'s>) -> Entry {
-        let signature = self.functions[def.name.text].clone();
+        let signature = self.functions[&(self.module, def.name.text)].clone();
         let mut params: Vec<Input> = Vec::new();
         for (param, ty) in def.params.iter().zip(&signature.params) {
             let span = param.ty.as_ref().map_or(param.name.span, |ty| ty.span);

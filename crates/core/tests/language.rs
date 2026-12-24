@@ -438,6 +438,66 @@ fn values_for_the_whole_file() {
     }
 }
 
+#[test]
+fn modules_of_a_script() {
+    let web = "mod web {
+        use std::fs;
+        pub enum Os { Linux, Other(str) }
+        pub struct Page { name: str, os: Os }
+        pub static HOME: Page = Page { name: \"home\", os: Os::Linux };
+        static LOG: str = \"log\";
+        pub fn page(name: str) -> Page {
+            private();
+            Page { name, os: Os::Other(super::suffix(LOG)) }
+        }
+        fn private() { print(fs::cwd().is_ok()); }
+        pub mod deep {
+            pub fn name(page: super::Page) -> str {
+                super::private();
+                page.name + crate::suffix(self::end()) + crate::web::LOG
+            }
+            fn end() -> str { \"!\" }
+        }
+        mod hidden { pub fn f() {} }
+    }
+    fn suffix(text: str) -> str { text + \".\" }
+    ";
+    prints(
+        &format!(
+            "{web} let page = web::page(\"a\");
+            match page.os {{ web::Os::Linux => print(\"linux\"), web::Os::Other(x) => print(x) }}
+            print(web::deep::name(page));
+            let own: web::Page = web::Page {{ name: \"own\", os: web::Os::Linux }};
+            print([own, web::HOME].map(web::deep::name));"
+        ),
+        "true\nlog.\ntrue\na!.log\ntrue\ntrue\n[\"own!.log\", \"home!.log\"]",
+    );
+    for (code, message) in [
+        ("web::private();", "`web::private` is private"),
+        ("print(web::LOG);", "`web::LOG` is private"),
+        ("web::hidden::f();", "`web::hidden` is private"),
+        ("web::pag(\"\");", "`web` has no `pag`"),
+        ("wbe::page(\"\");", "unknown enum or module `wbe`"),
+        ("web::HOME.name = \"x\";", "`HOME` cannot be changed"),
+        ("let p: web::Pge = 1;", "unknown type `Pge`"),
+        ("super::f();", "there is no module around this one"),
+        ("print(web::Os::Mac);", "`Os` has no variant `Mac`"),
+    ] {
+        refuses(&format!("{web} {code}"), &[message]);
+    }
+    // Each module uses `std` itself.
+    let diags = mistakes("use std::fs; mod a { fn f() -> bool { fs::cwd().is_ok() } }");
+    assert_eq!(diags, ["the script does not use the module `fs`"]);
+    refuses("mod a { print(1); }", &["code belongs in a function"]);
+    refuses("mod a {} mod a {}", &["module `a` is already defined"]);
+    refuses("mod fs {}", &["`fs` is a module of `std`"]);
+    refuses("mod a;", &["only a file can have modules in other files"]);
+    refuses(
+        "pub let x = 1;",
+        &["expected a definition after `pub`, found `let`"],
+    );
+}
+
 /// The same function for each system. `SYSTEM` is its name.
 fn on_each(function: &str) -> String {
     let one = |system| {
@@ -529,7 +589,6 @@ fn main_function() {
     assert_eq!(diags.len(), 1);
     assert_eq!(diags[0].message, loose);
     assert!(check("fn helper() {}").is_ok());
-    refuses("pub struct P { x: int }", &["only a function can be `pub`"]);
     refuses(
         "enum E { A(int) } pub fn f(a: E, b: List<bool>, help: bool) {}",
         &[

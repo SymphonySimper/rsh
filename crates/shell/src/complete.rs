@@ -81,9 +81,9 @@ struct Cache {
 const LOOKUPS: usize = 16;
 /// Programs that run the one named after them.
 const WRAPPERS: [&str; 7] = ["sudo", "doas", "env", "time", "nohup", "nice", "exec"];
-const KEYWORDS: [&str; 17] = [
-    "pub", "let", "mut", "fn", "struct", "enum", "if", "else", "match", "for", "in", "while",
-    "loop", "break", "continue", "return", "true",
+const KEYWORDS: [&str; 21] = [
+    "use", "pub", "mod", "static", "let", "mut", "fn", "struct", "enum", "if", "else", "match",
+    "for", "in", "while", "loop", "break", "continue", "return", "true", "false",
 ];
 
 impl Completer {

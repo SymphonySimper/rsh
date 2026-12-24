@@ -3,13 +3,14 @@
 use crate::diag::Span;
 use crate::systems::Systems;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Script<'s> {
     pub uses: Vec<Use<'s>>,
     pub functions: Vec<Function<'s>>,
     pub statics: Vec<Static<'s>>,
     pub structs: Vec<Struct<'s>>,
     pub enums: Vec<Enum<'s>>,
+    pub mods: Vec<Mod<'s>>,
     pub body: Block<'s>,
 }
 
@@ -27,12 +28,28 @@ pub struct Name<'s> {
     pub span: Span,
 }
 
+/// `web::build`: a name, and the modules or the enum that it is in.
+#[derive(Debug)]
+pub struct Path<'s> {
+    pub outer: Vec<Name<'s>>,
+    pub name: Name<'s>,
+}
+
+/// `mod web { ... }`, or `mod web;` for one in a file of its own.
+#[derive(Debug)]
+pub struct Mod<'s> {
+    pub span: Span,
+    pub public: bool,
+    pub name: Name<'s>,
+    pub script: Option<Script<'s>>,
+}
+
 #[derive(Debug)]
 pub struct Function<'s> {
     pub span: Span,
     /// Where it exists, from `#[cfg(...)]`.
     pub systems: Systems,
-    /// `pub fn`: a command that can be started from outside.
+    /// `pub fn`: for other modules, or a command to start from outside.
     pub public: bool,
     /// The `///` comment before it, if it can be started from outside.
     pub about: String,
@@ -46,6 +63,7 @@ pub struct Function<'s> {
 #[derive(Debug)]
 pub struct Static<'s> {
     pub span: Span,
+    pub public: bool,
     pub name: Name<'s>,
     pub ty: TypeExpr<'s>,
     pub value: Expr<'s>,
@@ -62,6 +80,7 @@ pub struct Param<'s> {
 #[derive(Debug)]
 pub struct Struct<'s> {
     pub span: Span,
+    pub public: bool,
     pub name: Name<'s>,
     pub fields: Vec<(Name<'s>, TypeExpr<'s>)>,
 }
@@ -69,6 +88,7 @@ pub struct Struct<'s> {
 #[derive(Debug)]
 pub struct Enum<'s> {
     pub span: Span,
+    pub public: bool,
     pub name: Name<'s>,
     pub variants: Vec<(Name<'s>, Vec<TypeExpr<'s>>)>,
 }
@@ -82,11 +102,11 @@ pub struct TypeExpr<'s> {
 #[derive(Debug)]
 pub enum TypeKind<'s> {
     Unit,
-    Named(&'s str, Vec<TypeExpr<'s>>),
+    Named(Path<'s>, Vec<TypeExpr<'s>>),
     Fn(Vec<TypeExpr<'s>>, Option<Box<TypeExpr<'s>>>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Block<'s> {
     pub span: Span,
     pub stmts: Vec<Stmt<'s>>,
@@ -163,10 +183,10 @@ pub enum ExprKind<'s> {
     Method(Box<Expr<'s>>, Name<'s>, Vec<Expr<'s>>),
     Field(Box<Expr<'s>>, Name<'s>),
     Index(Box<Expr<'s>>, Box<Expr<'s>>),
-    StructLit(Name<'s>, Vec<(Name<'s>, Expr<'s>)>),
+    StructLit(Path<'s>, Vec<(Name<'s>, Expr<'s>)>),
     /// `Enum::Variant` or `module::function`, and what is in the parentheses
     /// after it, if there are any.
-    Path(Name<'s>, Name<'s>, Option<Vec<Expr<'s>>>),
+    Path(Path<'s>, Option<Vec<Expr<'s>>>),
     Block(Block<'s>),
     If(Box<Cond<'s>>, Block<'s>, Option<Box<Expr<'s>>>),
     While(Box<Cond<'s>>, Block<'s>),
@@ -227,7 +247,7 @@ pub enum PatKind<'s> {
     Bool(bool),
     Str(String),
     /// `Some(x)`, `None`, `Ok(x)`, `Err(x)` or `Enum::Variant(x)`.
-    Variant(Option<Name<'s>>, Name<'s>, Vec<Pat<'s>>),
+    Variant(Path<'s>, Vec<Pat<'s>>),
     Or(Vec<Pat<'s>>),
 }
 

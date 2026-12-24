@@ -87,20 +87,16 @@ impl<'s> Parser<'s> {
             }
             _ => {
                 let name = self.name("a pattern")?;
-                let (owner, variant) = if self.eat("::")? {
-                    (Some(name), self.name("a variant name")?)
-                } else {
-                    (None, name)
-                };
+                let path = self.path(name)?;
                 let has_args = self.eat("(")?;
                 let args = if has_args {
                     self.list(")", Self::pattern)?
                 } else {
                     Vec::new()
                 };
-                let known = matches!(variant.text, "Some" | "None" | "Ok" | "Err");
-                if owner.is_some() || has_args || known {
-                    PatKind::Variant(owner, variant, args)
+                let known = matches!(name.text, "Some" | "None" | "Ok" | "Err");
+                if !path.outer.is_empty() || has_args || known {
+                    PatKind::Variant(path, args)
                 } else {
                     PatKind::Bind(name.text)
                 }

@@ -277,18 +277,9 @@ impl<'s> Parser<'s> {
             }
             _ => {
                 let name = self.name("an expression")?;
-                if self.eat("::")? {
-                    let item = self.name("a name")?;
-                    let args = if self.eat("(")? {
-                        Some(self.args(")")?)
-                    } else {
-                        None
-                    };
-                    ExprKind::Path(name, item, args)
-                } else if self.struct_ok
-                    && self.at("{")
-                    && name.text.starts_with(|c: char| c.is_ascii_uppercase())
-                {
+                let path = self.path(name)?;
+                let is_type = path.name.text.starts_with(|c: char| c.is_ascii_uppercase());
+                if self.struct_ok && self.at("{") && is_type {
                     self.advance()?;
                     let fields = self.list("}", |p| {
                         let field = p.name("a field name")?;
@@ -302,7 +293,14 @@ impl<'s> Parser<'s> {
                         };
                         Ok((field, value))
                     })?;
-                    ExprKind::StructLit(name, fields)
+                    ExprKind::StructLit(path, fields)
+                } else if !path.outer.is_empty() {
+                    let args = if self.eat("(")? {
+                        Some(self.args(")")?)
+                    } else {
+                        None
+                    };
+                    ExprKind::Path(path, args)
                 } else if self.at("!") && self.token.span.start == span.end {
                     return Err(
                         Diag::new(name.span.to(self.token.span), "rsh has no macros")

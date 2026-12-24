@@ -26,4 +26,34 @@ fs::rm("old.log")?;
 
 Only `print`, `eprint`, `exit` and `path` need no module. The prompt has all modules, so you never write `use` there.
 
+## Your own
+
+`mod` puts what belongs together under one name. Only what is `pub` can be used from outside:
+
+```rsh
+mod image {
+    pub enum Size { Small, Large }
+
+    pub fn tag(name: str, size: Size) -> str {
+        "{name}:{suffix(size)}"
+    }
+
+    fn suffix(size: Size) -> str {
+        match size {
+            Size::Small => "slim",
+            Size::Large => "full",
+        }
+    }
+}
+
+fn main() {
+    print(image::tag("app", image::Size::Small));
+}
+```
+```output
+app:slim
+```
+
+A module does not see what is around it. As in Rust, `super::name` is something in the module around this one, and `crate::name` something in the script itself, `pub` or not. Each module says itself what it uses of `std`. Unlike in Rust, the fields of a `pub struct` need no `pub`.
+
 See [every function](functions.md), or type `help fs` at the prompt.

@@ -183,23 +183,8 @@ impl<'s> Compiler<'s> {
                 self.emit(op, span);
                 self.item_type(&ty, list.span)
             }
-            ExprKind::StructLit(name, fields) => self.struct_lit(*name, fields, dst, span),
-            ExprKind::Path(owner, name, args) => {
-                let Some(Type::Enum(index)) = self.named.get(owner.text).cloned() else {
-                    return self.module_call(*owner, *name, args.as_deref(), dst, span);
-                };
-                let Some((payload, shape)) = self.variant(index, *name) else {
-                    return Type::Unknown;
-                };
-                let base = self.args(
-                    span,
-                    name.text,
-                    &payload,
-                    args.as_deref().unwrap_or_default(),
-                );
-                self.emit(Op::Shape { dst, base, shape }, span);
-                Type::Enum(index)
-            }
+            ExprKind::StructLit(name, fields) => self.struct_lit(name, fields, dst, span),
+            ExprKind::Path(path, args) => self.path(path, args.as_deref(), dst, span),
             ExprKind::Block(block) => self.block(block, want, dst),
             ExprKind::If(cond, then, otherwise) => {
                 let locals = self.frame().locals.len();

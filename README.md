@@ -34,7 +34,7 @@ See [examples/tour.rsh](examples/tour.rsh) for more of the language, or read the
 - `main` can take arguments, and each `pub fn` is a command of the script.
 - `#[cfg(target_os = "windows")]` says which system a function is for, and those for other systems are checked too.
 - `task::spawn(|| ...)` and `list.par_map(...)` run things at the same time, without `async` or `await`.
-- Not there yet: maps, `impl`, generic functions, modules.
+- Not there yet: maps, `impl`, generic functions.
 
 ## Commands
 

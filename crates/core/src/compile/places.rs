@@ -100,7 +100,7 @@ impl<'s> Compiler<'s> {
                     );
                     None
                 }
-                None if self.statics.contains_key(name) => {
+                None if self.statics.contains_key(&(self.module, *name)) => {
                     let diag = Diag::new(expr.span, format!("`{name}` cannot be changed"));
                     self.diags
                         .push(diag.help(format!("change a copy: `let mut copy = {name};`")));
@@ -123,6 +123,11 @@ impl<'s> Compiler<'s> {
                 self.expect(index.span, &Type::Int, &index_ty);
                 let item = self.item_type(&ty, list.span);
                 Some((Place::Index(Box::new(place), reg), item))
+            }
+            ExprKind::Path(path, None) => {
+                let name = path.name.text;
+                self.error(expr.span, format!("`{name}` cannot be changed"));
+                None
             }
             _ => {
                 self.error(

@@ -1,6 +1,6 @@
 //! Checks that a `match` handles every case.
 
-use crate::ast::{Pat, PatKind};
+use crate::ast::{Pat, PatKind, Path};
 use crate::compile::EnumInfo;
 use crate::types::{Type, Unifier};
 
@@ -54,7 +54,7 @@ pub fn missing(
             let mut held: Vec<&Pat> = match &row[0].kind {
                 PatKind::Wild | PatKind::Bind(_) => vec![ANY; case.payload.len()],
                 PatKind::Bool(value) if value.to_string() == case.name => Vec::new(),
-                PatKind::Variant(_, name, args)
+                PatKind::Variant(Path { name, .. }, args)
                     if name.text == case.name && args.len() == case.payload.len() =>
                 {
                     args.iter().collect()

@@ -31,6 +31,7 @@ struct Item {
 
 #[derive(Clone, Copy)]
 enum Kind {
+    /// Or a module, which can have types.
     Type,
     Static,
     /// Where it exists.
@@ -132,10 +133,12 @@ impl Session {
         let statics = script.statics.iter();
         let statics = statics.map(|s| (s.name, s.span, Kind::Static));
         let enums = script.enums.iter().map(|e| (e.name, e.span, Kind::Type));
+        let mods = script.mods.iter().map(|m| (m.name, m.span, Kind::Type));
         let mut new: Vec<_> = functions
             .chain(statics)
             .chain(structs)
             .chain(enums)
+            .chain(mods)
             .collect();
         // Types keep their number, which values refer to, so they stay in order.
         new.sort_by_key(|(_, span, _)| span.start);

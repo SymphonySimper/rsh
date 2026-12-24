@@ -9,7 +9,7 @@ mod patterns;
 mod stmts;
 mod text;
 
-use crate::ast::{Name, Script};
+use crate::ast::{Name, Path, Script};
 use crate::diag::{Diag, Span};
 use crate::lexer::{Lexer, Tok, Token};
 pub use commands::Link;
@@ -21,10 +21,10 @@ type PResult<T> = Result<T, Diag>;
 /// script cannot overflow the stack.
 const MAX_DEPTH: u32 = 120;
 
-const KEYWORDS: [&str; 24] = [
+const KEYWORDS: [&str; 25] = [
     "use", "let", "mut", "fn", "struct", "enum", "if", "else", "match", "while", "loop", "for",
     "in", "return", "break", "continue", "true", "false", "impl", "use", "pub", "trait", "const",
-    "static",
+    "static", "mod",
 ];
 
 pub fn parse(src: &str) -> PResult<Script<'_>> {
@@ -116,6 +116,19 @@ impl<'s> Parser<'s> {
             start: start.start,
             end: self.prev_end,
         }
+    }
+
+    /// Reads the rest of `web::build`, after its first name.
+    fn path(&mut self, first: Name<'s>) -> PResult<Path<'s>> {
+        let mut path = Path {
+            outer: Vec::new(),
+            name: first,
+        };
+        while self.eat("::")? {
+            path.outer.push(path.name);
+            path.name = self.name("a name")?;
+        }
+        Ok(path)
     }
 
     fn name(&mut self, what: &str) -> PResult<Name<'s>> {

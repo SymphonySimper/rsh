@@ -1,24 +1,22 @@
 //! Functions, structs, enums and types.
 
 use crate::ast::{
-    Block, Enum, Expr, Function, Param, Script, Static, Struct, TypeExpr, TypeKind, Use,
+    Block, Enum, Expr, Function, Mod, Param, Script, Static, Struct, TypeExpr, TypeKind, Use,
 };
 use crate::diag::{Diag, Span};
 use crate::lexer::Tok;
+use crate::systems::Systems;
 
 use super::{PResult, Parser};
 
 impl<'s> Parser<'s> {
+    /// A whole script, or what is in a module.
     pub(super) fn script(&mut self) -> PResult<Script<'s>> {
-        let mut uses = Vec::new();
-        let mut functions = Vec::new();
-        let mut statics = Vec::new();
-        let mut structs = Vec::new();
-        let mut enums = Vec::new();
+        let mut script = Script::default();
         let start = self.token.span;
         let mut stmts = Vec::new();
         let mut tail = None;
-        while self.token.tok != Tok::Eof {
+        while self.token.tok != Tok::Eof && !(self.depth > 0 && self.at("}")) {
             if let Some(tail) = tail.take() {
                 let tail: Box<Expr> = tail;
                 return Err(Diag::new(
@@ -26,32 +24,70 @@ impl<'s> Parser<'s> {
                     "expected `;` after this",
                 ));
             }
-            match self.text() {
-                "use" if self.at("use") => self.use_std(&mut uses)?,
-                "fn" | "pub" | "#" if self.token.tok != Tok::RawStr => {
-                    functions.push(self.function()?);
-                }
-                "static" if self.at("static") => statics.push(self.static_def()?),
-                "const" if self.at("const") => {
-                    let diag = Diag::new(self.token.span, "rsh has no `const`");
-                    return Err(diag.help("use `static`, which is computed when it is first used"));
-                }
-                "struct" if self.at("struct") => structs.push(self.struct_def()?),
-                "enum" if self.at("enum") => enums.push(self.enum_def()?),
-                _ => self.stmt(&mut stmts, &mut tail)?,
+            if self.at("use") {
+                self.use_std(&mut script.uses)?;
+            } else if !self.item(&mut script)? {
+                self.stmt(&mut stmts, &mut tail)?;
             }
         }
-        Ok(Script {
-            uses,
-            functions,
-            statics,
-            structs,
-            enums,
-            body: Block {
-                span: self.since(start),
-                stmts,
-                tail,
-            },
+        script.body = Block {
+            span: self.since(start),
+            stmts,
+            tail,
+        };
+        Ok(script)
+    }
+
+    /// Reads a definition, if there is one here.
+    fn item(&mut self, script: &mut Script<'s>) -> PResult<bool> {
+        let start = self.token.span;
+        let systems = self.cfg()?;
+        let has_cfg = self.token.span != start;
+        let public = self.eat("pub")?;
+        if self.at("fn") {
+            let function = self.function(start, systems, public)?;
+            script.functions.push(function);
+        } else if has_cfg {
+            return Err(self.unexpected("a function after `#[cfg(...)]`"));
+        } else if self.at("static") {
+            script.statics.push(self.static_def(start, public)?);
+        } else if self.at("struct") {
+            script.structs.push(self.struct_def(start, public)?);
+        } else if self.at("enum") {
+            script.enums.push(self.enum_def(start, public)?);
+        } else if self.at("mod") {
+            script.mods.push(self.mod_def(start, public)?);
+        } else if self.at("const") {
+            let diag = Diag::new(self.token.span, "rsh has no `const`");
+            return Err(diag.help("use `static`, which is computed when it is first used"));
+        } else if public {
+            return Err(self.unexpected("a definition after `pub`"));
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn mod_def(&mut self, start: Span, public: bool) -> PResult<Mod<'s>> {
+        self.advance()?;
+        let name = self.name("a module name")?;
+        let open = self.token.span;
+        let script = if self.eat("{")? {
+            let script = self.nested(Self::script)?;
+            if self.token.tok == Tok::Eof {
+                return Err(Diag::new(open, "this `{` is never closed").incomplete());
+            }
+            self.advance()?;
+            Some(script)
+        } else {
+            self.expect(";")?;
+            None
+        };
+        Ok(Mod {
+            span: self.since(start),
+            public,
+            name,
+            script,
         })
     }
 
@@ -79,16 +115,7 @@ impl<'s> Parser<'s> {
         self.expect(";")
     }
 
-    fn function(&mut self) -> PResult<Function<'s>> {
-        let start = self.token.span;
-        let systems = self.cfg()?;
-        let public = self.eat("pub")?;
-        if public && !self.at("fn") && self.token.tok != Tok::Eof {
-            return Err(Diag::new(self.token.span, "only a function can be `pub`"));
-        }
-        if !self.at("fn") {
-            return Err(self.unexpected("a function after `#[cfg(...)]`"));
-        }
+    fn function(&mut self, start: Span, systems: Systems, public: bool) -> PResult<Function<'s>> {
         self.advance()?;
         let name = self.name("a function name")?;
         let about = match public || name.text == "main" {
@@ -127,8 +154,7 @@ impl<'s> Parser<'s> {
         })
     }
 
-    fn static_def(&mut self) -> PResult<Static<'s>> {
-        let start = self.token.span;
+    fn static_def(&mut self, start: Span, public: bool) -> PResult<Static<'s>> {
         self.advance()?;
         let name = self.name("a name")?;
         self.expect(":")?;
@@ -138,14 +164,14 @@ impl<'s> Parser<'s> {
         self.expect(";")?;
         Ok(Static {
             span: self.since(start),
+            public,
             name,
             ty,
             value,
         })
     }
 
-    fn struct_def(&mut self) -> PResult<Struct<'s>> {
-        let start = self.token.span;
+    fn struct_def(&mut self, start: Span, public: bool) -> PResult<Struct<'s>> {
         self.advance()?;
         let name = self.name("a struct name")?;
         self.expect("{")?;
@@ -156,13 +182,13 @@ impl<'s> Parser<'s> {
         })?;
         Ok(Struct {
             span: self.since(start),
+            public,
             name,
             fields,
         })
     }
 
-    fn enum_def(&mut self) -> PResult<Enum<'s>> {
-        let start = self.token.span;
+    fn enum_def(&mut self, start: Span, public: bool) -> PResult<Enum<'s>> {
         self.advance()?;
         let name = self.name("an enum name")?;
         self.expect("{")?;
@@ -177,6 +203,7 @@ impl<'s> Parser<'s> {
         })?;
         Ok(Enum {
             span: self.since(start),
+            public,
             name,
             variants,
         })
@@ -199,12 +226,13 @@ impl<'s> Parser<'s> {
                 TypeKind::Fn(params, ret)
             } else {
                 let name = p.name("a type")?;
+                let path = p.path(name)?;
                 let args = if p.eat("<")? {
                     p.list(">", Self::type_expr)?
                 } else {
                     Vec::new()
                 };
-                TypeKind::Named(name.text, args)
+                TypeKind::Named(path, args)
             };
             Ok(TypeExpr {
                 span: p.since(start),

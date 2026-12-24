@@ -1,6 +1,6 @@
 //! Finding what a name stands for, and suggesting one that is close.
 
-use crate::ast::{Name, Use};
+use crate::ast::Name;
 use crate::bytecode::{Op, Reg};
 use crate::diag::{Diag, Span};
 use crate::signatures;
@@ -35,13 +35,14 @@ impl<'s> Compiler<'s> {
     }
 
     /// Finds a function, which must exist wherever its caller does.
-    pub(super) fn function(&mut self, name: &str, span: Span) -> Option<Signature> {
-        let function = self.functions.get(name)?.clone();
+    pub(super) fn function(&mut self, module: u16, name: Name<'s>) -> Option<Signature> {
+        let function = self.functions.get(&(module, name.text))?.clone();
         let missing = self.systems.without(function.systems);
         if !missing.is_empty() {
-            let message = format!("`{name}` does not exist on {}", list(&missing.names()));
-            self.diags.push(Diag::new(span, message).help(format!(
-                "write a `{name}` for it too, or only call it in a function for {}",
+            let text = name.text;
+            let message = format!("`{text}` does not exist on {}", list(&missing.names()));
+            self.diags.push(Diag::new(name.span, message).help(format!(
+                "write a `{text}` for it too, or only call it in a function for {}",
                 list(&function.systems.names())
             )));
         }
@@ -49,11 +50,12 @@ impl<'s> Compiler<'s> {
     }
 
     pub(super) fn unknown_name(&mut self, span: Span, name: &str, called: bool) -> Type {
-        let mut known: Vec<&str> = self.functions.keys().copied().collect();
+        let items = self.functions.keys().chain(self.statics.keys());
+        let own = items.filter(|(module, _)| *module == self.module);
+        let mut known: Vec<&str> = own.map(|(_, name)| *name).collect();
         if called {
             known.extend(signatures::functions("").unwrap_or_default());
         }
-        known.extend(self.statics.keys());
         for frame in &self.frames {
             known.extend(frame.locals.iter().map(|l| l.name));
         }
@@ -77,7 +79,7 @@ impl<'s> Compiler<'s> {
         Type::Unknown
     }
 
-    pub(super) fn name(&mut self, name: &str, dst: Reg, span: Span) -> Type {
+    pub(super) fn name(&mut self, name: &'s str, dst: Reg, span: Span) -> Type {
         match self.lookup(name) {
             Some(Found::Local(src, ty, _)) => {
                 if src != dst {
@@ -101,17 +103,9 @@ impl<'s> Compiler<'s> {
             self.emit(Op::None { dst }, span);
             return Type::option(self.types.fresh());
         }
-        if let Some(ty) = self.static_name(name, dst, span) {
+        let item = Name { text: name, span };
+        if let Some(ty) = self.item(self.module, item, None, dst, span) {
             return ty;
-        }
-        if let Some(function) = self.function(name, span) {
-            let op = Op::Closure {
-                dst,
-                base: 0,
-                func: function.index,
-            };
-            self.emit(op, span);
-            return Type::func(function.params, function.ret);
         }
         if signatures::is_function("", name) {
             self.diags.push(
@@ -125,28 +119,16 @@ impl<'s> Compiler<'s> {
 }
 
 impl<'s> Compiler<'s> {
-    pub(super) fn uses(&mut self, uses: &[Use<'s>]) {
-        for name in uses {
-            match name {
-                Use::All => self.all_modules = true,
-                Use::Module(name) if signatures::functions(name.text).is_some() => {
-                    self.modules.push(name.text);
-                }
-                Use::Module(name) => {
-                    self.unknown_module(*name, "module");
-                }
-            }
-        }
-    }
-
     fn has_module(&self, name: &str) -> bool {
-        self.all_modules || self.modules.contains(&name)
+        let here = &self.modules[self.module as usize];
+        here.uses_all || here.uses.contains(&name)
     }
 
     /// Reports a module that is unknown, or that the script does not `use`.
     pub(super) fn check_module(&mut self, name: Name<'s>) -> bool {
         if signatures::functions(name.text).is_none() {
-            self.unknown_module(name, "enum or module");
+            let diag = self.unknown_module(name, "enum or module");
+            self.diags.push(diag);
             return false;
         }
         if name.text == signatures::SHELL && self.given.is_none() && self.form != Form::Config {
@@ -158,7 +140,7 @@ impl<'s> Compiler<'s> {
         if !self.has_module(name.text) {
             let text = name.text;
             // Once is enough: the rest of the script is right with it.
-            self.modules.push(text);
+            self.this_module().uses.push(text);
             let diag = Diag::new(
                 name.span,
                 format!("the script does not use the module `{text}`"),
@@ -169,15 +151,15 @@ impl<'s> Compiler<'s> {
         true
     }
 
-    fn unknown_module(&mut self, name: Name<'s>, what: &str) {
+    pub(super) fn unknown_module(&self, name: Name<'s>, what: &str) -> Diag {
         let diag = Diag::new(name.span, format!("unknown {what} `{}`", name.text));
         let modules = signatures::MODULES.iter().map(|(module, _)| *module);
         let enums = self.enums.iter().map(|e| e.name);
-        self.diags
-            .push(match closest(name.text, modules.chain(enums)) {
-                Some(near) => diag.help(format!("did you mean `{near}`?")),
-                None => diag,
-            });
+        let own = self.children(self.module);
+        match closest(name.text, modules.chain(enums).chain(own)) {
+            Some(near) => diag.help(format!("did you mean `{near}`?")),
+            None => diag,
+        }
     }
 }
 

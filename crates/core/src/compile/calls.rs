@@ -54,22 +54,19 @@ impl<'s> Compiler<'s> {
             Some(Found::Local(reg, ty, _)) => {
                 return self.call_value(reg, &ty, name, args, dst, span);
             }
-            None if !self.statics.contains_key(name) => {}
-            _ => {
+            Some(Found::Capture(..)) => {
                 let reg = self.alloc(span);
                 let ty = self.name(name, reg, callee.span);
                 return self.call_value(reg, &ty, name, args, dst, span);
             }
+            None => {}
         }
-        if let Some(function) = self.function(name, callee.span) {
-            let base = self.args(span, name, &function.params, args);
-            let op = Op::Call {
-                dst,
-                base,
-                func: function.index,
-            };
-            self.emit(op, span);
-            return function.ret;
+        let item = Name {
+            text: name,
+            span: callee.span,
+        };
+        if let Some(ty) = self.item(self.module, item, Some(args), dst, span) {
+            return ty;
         }
         if matches!(name, "Some" | "Ok" | "Err") {
             let [arg] = args else {
@@ -175,7 +172,7 @@ impl<'s> Compiler<'s> {
         builtin.ret
     }
 
-    fn call_value(
+    pub(super) fn call_value(
         &mut self,
         callee: Reg,
         ty: &Type,

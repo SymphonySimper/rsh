@@ -1,6 +1,6 @@
 //! Structs, enums and what is in them.
 
-use crate::ast::{Expr, Name};
+use crate::ast::{Expr, Name, Path};
 use crate::bytecode::{Op, Reg};
 use crate::diag::{Diag, Span};
 use crate::signatures;
@@ -12,14 +12,22 @@ use super::names::closest;
 impl<'s> Compiler<'s> {
     pub(super) fn struct_lit(
         &mut self,
-        name: Name<'s>,
+        path: &Path<'s>,
         fields: &[(Name<'s>, Expr<'s>)],
         dst: Reg,
         span: Span,
     ) -> Type {
-        let Some(Type::Struct(index)) = self.named.get(name.text).cloned() else {
-            self.error(name.span, format!("unknown struct `{}`", name.text));
-            return Type::Unknown;
+        let name = path.name;
+        let index = match self.find_type(&path.outer, name) {
+            Ok(Type::Struct(index)) => index,
+            Ok(_) => {
+                self.error(name.span, format!("`{}` is not a struct", name.text));
+                return Type::Unknown;
+            }
+            Err(diag) => {
+                self.diags.push(diag);
+                return Type::Unknown;
+            }
         };
         let info = &self.structs[index as usize];
         let shape = info.shape;
@@ -52,6 +60,22 @@ impl<'s> Compiler<'s> {
         }
         self.emit(Op::Shape { dst, base, shape }, span);
         Type::Struct(index)
+    }
+
+    pub(super) fn make_variant(
+        &mut self,
+        index: u16,
+        name: Name<'s>,
+        args: &[Expr<'s>],
+        dst: Reg,
+        span: Span,
+    ) -> Type {
+        let Some((payload, shape)) = self.variant(index, name) else {
+            return Type::Unknown;
+        };
+        let base = self.args(span, name.text, &payload, args);
+        self.emit(Op::Shape { dst, base, shape }, span);
+        Type::Enum(index)
     }
 
     pub(super) fn field(&mut self, ty: &Type, name: Name<'s>) -> Option<(u16, Type)> {

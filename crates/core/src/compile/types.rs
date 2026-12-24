@@ -6,6 +6,7 @@ use crate::signatures;
 use crate::types::Type;
 
 use super::Compiler;
+use super::modules::STD;
 
 impl<'s> Compiler<'s> {
     /// Replaces every inferred part of a type with what it turned out to be.
@@ -21,7 +22,7 @@ impl<'s> Compiler<'s> {
         })
     }
 
-    pub(super) fn name_type(&mut self, name: Name<'s>, ty: Type) {
+    pub(super) fn name_type(&mut self, name: Name<'s>, ty: Type, public: bool) {
         const BUILT_IN: [&str; 7] = [
             "Command",
             "Error",
@@ -31,7 +32,9 @@ impl<'s> Compiler<'s> {
             "Result",
             "Task",
         ];
-        if BUILT_IN.contains(&name.text) || self.named.insert(name.text, ty).is_some() {
+        let key = (self.module, name.text);
+        let built_in = BUILT_IN.contains(&name.text) || self.named.contains_key(&(STD, name.text));
+        if built_in || self.named.insert(key, (ty, public)).is_some() {
             self.error(
                 name.span,
                 format!("type `{}` is already defined", name.text),
@@ -52,7 +55,18 @@ impl<'s> Compiler<'s> {
                 let ret = ret.as_ref().map_or(Type::Unit, |ret| self.type_expr(ret));
                 return Type::func(params, ret);
             }
-            TypeKind::Named(name, args) => (*name, args),
+            TypeKind::Named(path, args) if path.outer.is_empty() => (path.name.text, args),
+            TypeKind::Named(path, args) => {
+                if !args.is_empty() {
+                    self.error(ty.span, "this type does not take others".to_owned());
+                }
+                return self
+                    .find_type(&path.outer, path.name)
+                    .unwrap_or_else(|diag| {
+                        self.diags.push(diag);
+                        Type::Unknown
+                    });
+            }
         };
         let wrap: Option<fn(Type) -> Type> = match name {
             "List" => Some(Type::list),
@@ -85,18 +99,25 @@ impl<'s> Compiler<'s> {
             "Error" => Type::Error,
             "Command" => Type::Command,
             "ExitStatus" => Type::ExitStatus,
-            _ => self.named.get(name).cloned().unwrap_or_else(|| {
-                let diag = Diag::new(ty.span, format!("unknown type `{name}`"));
-                self.diags.push(match name {
-                    "String" | "string" => diag.help("the text type is `str`"),
-                    "i32" | "i64" | "u32" | "u64" | "usize" => diag.help("use `int`"),
-                    "f32" | "f64" => diag.help("use `float`"),
-                    "Vec" => diag.help("use `List`"),
-                    "Path" | "PathBuf" => diag.help("use `path`"),
-                    _ => diag,
-                });
-                Type::Unknown
-            }),
+            _ => self
+                .find_type(
+                    &[],
+                    Name {
+                        text: name,
+                        span: ty.span,
+                    },
+                )
+                .unwrap_or_else(|diag| {
+                    self.diags.push(match name {
+                        "String" | "string" => diag.help("the text type is `str`"),
+                        "i32" | "i64" | "u32" | "u64" | "usize" => diag.help("use `int`"),
+                        "f32" | "f64" => diag.help("use `float`"),
+                        "Vec" => diag.help("use `List`"),
+                        "Path" | "PathBuf" => diag.help("use `path`"),
+                        _ => diag,
+                    });
+                    Type::Unknown
+                }),
         }
     }
 
