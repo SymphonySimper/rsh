@@ -156,6 +156,14 @@ pub const GROUPS: &[Group] = reference! {
         /// });
         /// ```
         set_prompt(draw);
+        /// Turns off a command of the shell, so that its name is free for a program or for a `pub fn` of yours.
+        ///
+        /// Without `z`, the shell also stops remembering directories.
+        ///
+        /// ```rsh
+        /// shell::disable("z");
+        /// ```
+        disable(command);
     }
     "style" "`style`: colours and bold text" {
         /// Text in red, in the terminal's own shade.

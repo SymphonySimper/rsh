@@ -1,5 +1,6 @@
 //! Runs bytecode.
 
+mod commands;
 mod output;
 mod values;
 
@@ -9,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::bytecode::{Builtin, Op, Program};
-use crate::commands::{self, Host};
+use crate::commands::Host;
 use crate::prompt::{Canvas, Painter, Shell};
 use crate::tasks::{Output, Task};
 use crate::value::{Closure, Data, Failure, Value};
@@ -139,9 +140,6 @@ impl<'p> Vm<'p> {
 
     /// Calls a closure from a built-in that uses registers up to `top`.
     pub fn call(&mut self, closure: &Rc<Closure>, arg: Option<Value>, top: usize) -> Run<Value> {
-        if self.nested == MAX_NESTED {
-            return self.panic("closures are nested too deeply");
-        }
         self.reserve(top + 2);
         let mut own = top;
         if let Some(arg) = arg {
@@ -149,9 +147,17 @@ impl<'p> Vm<'p> {
             own += 1;
         }
         self.regs[own] = Value::Fn(Rc::clone(closure));
+        self.execute_nested(closure.func, top)
+    }
+
+    /// Runs a function that has its arguments from the register `top`.
+    fn execute_nested(&mut self, func: u16, top: usize) -> Run<Value> {
+        if self.nested == MAX_NESTED {
+            return self.panic("functions are nested too deeply");
+        }
         self.nested += 1;
         let pos = self.pos;
-        let result = self.execute(closure.func, top);
+        let result = self.execute(func, top);
         self.pos = pos;
         self.nested -= 1;
         result
@@ -534,17 +540,8 @@ impl<'p> Vm<'p> {
                     self.pos = func.pos[pc - 1];
                     self.flush()?;
                     let plan = &shared.commands[index as usize];
-                    let from = base + at as usize;
-                    let args = &self.regs[from..from + plan.args as usize];
-                    let result =
-                        commands::resolve(plan, args).and_then(|steps| match &mut self.host {
-                            Some(host) => host.run(&steps, &self.env, plan.capture),
-                            None => commands::run(&steps, plan.capture, &self.env, !self.in_task),
-                        });
-                    let value = match result {
-                        Ok(text) => Value::str(text),
-                        Err((message, code)) => self.failure(message, code),
-                    };
+                    let top = base + func.regs as usize;
+                    let value = self.command(plan, base + at as usize, top)?;
                     reg!(dst) = value;
                     check_interrupt!();
                 }

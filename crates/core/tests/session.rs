@@ -39,6 +39,10 @@ impl Host for Recorder {
         }
         Ok(String::new())
     }
+
+    fn disable(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Runs lines and returns what each one printed, or its first error.

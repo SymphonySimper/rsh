@@ -285,6 +285,7 @@ impl<'s> Compiler<'s> {
         }
         let dst = self.alloc(body.span);
         if self.given.is_some() {
+            self.public_entries(script);
             self.prompt_line(body, dst);
         } else if self.entries(script) {
             // The others are started with their arguments.

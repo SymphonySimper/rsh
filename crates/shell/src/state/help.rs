@@ -44,18 +44,19 @@ pub(super) fn help_about(names: &[String]) -> Result<String, Failed> {
     Ok(out)
 }
 
-pub(super) fn help() -> String {
+pub(super) fn help(disabled: &[String]) -> String {
+    let is_on = |name: &str| !disabled.iter().any(|off| off == name);
     let mut out = "Type a program and its arguments, or code such as `let x = 1;`.\n\n".to_owned();
     out += "Functions are in modules: `help fs` shows what is in one.\n\n";
     for (module, about) in reference::modules() {
         out += &format!("  {module:<22} {about}\n");
     }
     out.push('\n');
-    for (name, usage, about) in COMMANDS {
+    for (name, usage, about) in COMMANDS.iter().filter(|(name, ..)| is_on(name)) {
         out += &format!("  {:<22} {about}\n", format!("{name} {usage}"));
     }
     out.push('\n');
-    for (name, _, about) in FILES {
+    for (name, _, about) in FILES.iter().filter(|(name, ..)| is_on(name)) {
         out += &format!("  {name:<22} {about}\n");
     }
     out.push('\n');

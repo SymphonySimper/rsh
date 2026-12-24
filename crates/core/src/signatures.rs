@@ -37,7 +37,10 @@ pub const MODULES: &[(&str, &[&str])] = &[
     ("io", &["input"]),
     ("os", &["open"]),
     ("program", &["has"]),
-    (SHELL, &["status", "path", "branch", "set_prompt"]),
+    (
+        SHELL,
+        &["status", "path", "branch", "set_prompt", "disable"],
+    ),
     (
         "style",
         &[
@@ -198,6 +201,7 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
         (SHELL, "status") => (vec![], Int, B::ShellStatus),
         (SHELL, "path") => (vec![], Str, B::ShellPath),
         (SHELL, "branch") => (vec![], Type::option(Str), B::ShellBranch),
+        (SHELL, "disable") => (vec![Str], Unit, B::Disable),
         (SHELL, "set_prompt") => {
             let draw = Type::func(vec![Type::Prompt], Unit);
             (vec![draw], Unit, B::SetPrompt)

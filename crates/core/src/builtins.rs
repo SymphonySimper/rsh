@@ -300,6 +300,13 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         B::ShellStatus => Value::Int(vm.shell.map_or(0, |shell| shell.status).into()),
         B::ShellPath => Value::str(vm.shell.map(|shell| (shell.path)()).unwrap_or_default()),
         B::ShellBranch => option(vm.shell.and_then(|shell| (shell.branch)()).map(Value::str)),
+        B::Disable => {
+            let name = arg!(0, Str);
+            if let Some(Err(message)) = vm.host.as_mut().map(|host| host.disable(&name)) {
+                return vm.panic(message);
+            }
+            Value::Unit
+        }
         B::SetPrompt => {
             let work = vm.take(base);
             vm.painter = Some(Painter::new(vm, &work));

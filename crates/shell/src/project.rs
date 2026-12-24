@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use rsh_core::{Failed, Host, Launch, Source, Step};
+use rsh_core::{Entry, Failed, Host, Launch, Source, Step};
 
 use crate::complete::Item;
 use crate::state::State;
@@ -97,6 +97,10 @@ impl Host for Programs<'_> {
         }
         result
     }
+
+    fn disable(&mut self, name: &str) -> Result<(), String> {
+        self.0.disable(name)
+    }
 }
 
 /// What can follow `run` and these arguments. `None` if that is a file, or not
@@ -104,7 +108,11 @@ impl Host for Programs<'_> {
 pub fn complete(args: &[String], word: &str) -> Option<Vec<Item>> {
     let (_, text) = read().ok()?;
     let program = rsh_core::check(&text).ok()?;
-    let commands = program.commands();
+    arguments(program.commands(), args, word)
+}
+
+/// The same for commands that are known.
+pub fn arguments(commands: &[Entry], args: &[String], word: &str) -> Option<Vec<Item>> {
     let Some((name, args)) = args.split_first() else {
         let items = commands.iter().map(|c| Item::new(&c.name, c.summary()));
         return Some(items.collect());

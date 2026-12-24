@@ -30,6 +30,11 @@ struct Terminal {
 impl Terminal {
     /// Starts the shell in a new directory with nothing remembered.
     fn new(name: &str) -> Self {
+        Self::with_config(name, "")
+    }
+
+    /// The same, with more code in its configuration.
+    fn with_config(name: &str, more: &str) -> Self {
         let id = std::process::id();
         let dir = std::env::temp_dir().join(format!("rsh-{name}-{id}"));
         let _ = fs::remove_dir_all(&dir);
@@ -39,7 +44,11 @@ impl Terminal {
         fs::create_dir_all(dir.join("home/.config/rsh")).expect("directories");
         let config =
             "fn double(x: int) -> int { x * 2 }\nlet base = 21;\nlet start = shell::path();\n";
-        fs::write(dir.join("home/.config/rsh/config.rsh"), config).expect("file");
+        fs::write(
+            dir.join("home/.config/rsh/config.rsh"),
+            config.to_owned() + more,
+        )
+        .expect("file");
 
         let size = PtySize {
             rows: 24,
@@ -119,6 +128,15 @@ impl Terminal {
     #[track_caller]
     fn wait(&self, text: &str) {
         self.until(text, |screen| screen.contains(text));
+    }
+
+    /// Puts a program where the shell finds it.
+    fn program(&self, name: &str, text: &str) {
+        let file = self.dir.join("bin").join(name);
+        fs::create_dir_all(self.dir.join("bin")).expect("a directory");
+        fs::write(&file, format!("#!/bin/sh\n{text}\n")).expect("a program");
+        let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        fs::set_permissions(&file, runs).expect("permissions");
     }
 
     /// Clears the screen, runs a line, and returns what it showed.
@@ -305,6 +323,10 @@ pub fn wait() { let _r = $(sleep 60); print("went on"); }
     fs::create_dir_all(t.dir.join("home/sub")).expect("a directory");
     t.run("cd sub");
     assert!(t.run("run").contains("build <os> [--fast]  Build it"));
+    t.send("\x15\x0crun bu\t");
+    t.until("the command", |screen| screen.ends_with("\n> run build"));
+    t.send("w\t--f\t");
+    t.wait("run build windows --fast");
     assert_eq!(t.run("run build linux --fast"), "built Linux true true");
     assert!(t.run("pwd").ends_with("sub"));
     assert_eq!(t.run("run build linux | cat"), "built Linux false true");
@@ -318,24 +340,81 @@ pub fn wait() { let _r = $(sleep 60); print("went on"); }
     t.until("prompt", |screen| screen.ends_with("\n>"));
     assert!(!t.text().contains("went on"));
     assert_eq!(t.run("shell::status()"), "130");
-    t.send("\x15\x0crun bu\t");
-    t.wait("run build");
-    t.send("w\t--f\t");
-    t.wait("run build windows --fast");
+}
+
+#[test]
+fn public_functions_are_commands() {
+    let t = Terminal::new("own");
+    t.run("enum Os { Linux, MacOs }");
+    t.run("pub fn greet_all(who: Os, loud: bool) { print(\"hi {who} {loud}\"); }");
+    t.send("\x15\x0cgreet\t");
+    t.until("the command", |screen| screen.ends_with("\n> greet-all"));
+    t.send("m\t--l\t");
+    t.wait("greet-all mac-os --loud");
+    assert_eq!(t.run("greet-all mac-os --loud"), "hi MacOs true");
+    assert!(
+        t.run("greet-all bsd")
+            .contains("`who` must be one of linux, mac-os")
+    );
+    assert_eq!(t.run("shell::status()"), "2");
+    assert!(
+        t.run("greet-all --help")
+            .contains("Usage: greet-all <who> [--loud]")
+    );
+    assert!(
+        t.run("greet-all linux | cat")
+            .contains("has no output for others")
+    );
+    t.run("pub fn again() -> Result<()> { $(again) }");
+    assert!(t.run("again").contains("functions are nested too deeply"));
+    // It comes before a command of the shell, which `^` skips as well.
+    t.run("pub fn pwd() { print(\"mine\"); }");
+    assert_eq!(t.run("pwd"), "mine");
+    assert!(t.run("^pwd").ends_with("home"));
+}
+
+#[test]
+fn commands_can_be_turned_off() {
+    let t = Terminal::new("off");
+    t.run("cd projects/alpha");
+    t.run("shell::disable(\"z\")");
+    assert!(
+        t.run("shell::disable(\"zz\")")
+            .contains("the shell has no command `zz`")
+    );
+    assert!(t.run("z alpha").contains("program `z` not found"));
+    assert_eq!(t.run("help | search remembers"), "");
+    // As in the documentation.
+    let page = include_str!("../../../docs/src/shell.md");
+    let at = page
+        .find("/// Go to a directory that zoxide")
+        .expect("the example");
+    let code = page[at..].split("```").next().unwrap_or_default();
+    let t = Terminal::with_config("zoxide", &format!("shell::disable(\"z\");\n{code}"));
+    let log = t.dir.join("log");
+    let beta = t.dir.join("home/projects/beta");
+    let text = format!(
+        "echo \"$@\" >> {}\n[ $1 = add ] || echo {}",
+        log.display(),
+        beta.display()
+    );
+    t.program("zoxide", &text);
+    assert_eq!(t.run("z be ta"), "");
+    assert!(t.run("pwd").ends_with("projects/beta"));
+    t.run("z ..");
+    assert!(t.run("pwd").ends_with("projects"));
+    let known = fs::read_to_string(&log).expect("the log");
+    assert!(known.starts_with("query -- be ta\nadd -- "), "{known}");
+    let saved = fs::read_to_string(t.dir.join("data/dirs.txt")).unwrap_or_default();
+    assert!(!saved.contains("beta"), "{saved}");
 }
 
 #[test]
 fn opens_things() {
     let t = Terminal::new("open");
-    let bin = t.dir.join("bin");
-    fs::create_dir_all(&bin).expect("a directory");
     let log = t.dir.join("log");
-    let text = format!("#!/bin/sh\necho \"$@\" >> {}\nsleep 3\n", log.display());
     for name in ["xdg-open", "open"] {
-        let file = bin.join(name);
-        fs::write(&file, &text).expect("a program");
-        let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        fs::set_permissions(&file, runs).expect("permissions");
+        t.program(name, &format!("echo \"$@\" >> {}\nsleep 3", log.display()));
     }
     // It never ends, but the prompt is back.
     assert_eq!(t.run("open notes.txt"), "");

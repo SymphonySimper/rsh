@@ -451,7 +451,7 @@ fn endless_recursion_stops() {
     );
     fails(
         "fn f(n: int) -> int { [n].map(|x| f(x)).len() } print(f(0));",
-        "closures are nested too deeply",
+        "functions are nested too deeply",
     );
 }
 

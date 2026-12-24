@@ -11,7 +11,7 @@ use crate::bytecode::{Op, Program};
 use crate::commands::Host;
 use crate::compile::closest;
 use crate::diag::Diag;
-use crate::entry::{Entry, suggest, table};
+use crate::entry::{Asked, Entry, suggest, table, wants_help};
 use crate::value::Value;
 use crate::vm::Vm;
 use crate::{Outcome, check, find_program, outcome};
@@ -156,9 +156,8 @@ fn choose(
     args: &[String],
     from: Option<&Path>,
 ) -> Result<Choice, String> {
-    let is_help = |arg: &String| arg == "--help" || arg == "-h";
     let (entry, called, args) = if program.is_commands() {
-        let Some((name, rest)) = args.split_first().filter(|(name, _)| !is_help(name)) else {
+        let Some((name, rest)) = args.split_first().filter(|(name, _)| !wants_help(name)) else {
             let rows: Vec<_> = program.entries.iter().map(|e| (e.usage(), e)).collect();
             let rows = rows.iter().map(|(usage, e)| (&**usage, e.summary()));
             return Ok(Choice::Help(table(rows)));
@@ -176,13 +175,10 @@ fn choose(
         // It reads them itself, if it wants any.
         return Ok(Choice::Run(0, Vec::new()));
     };
-    let mut options = args.iter().take_while(|arg| *arg != "--");
-    if options.any(is_help) {
-        return Ok(Choice::Help(entry.help(&called)));
-    }
-    let values = entry.read(args, from);
-    let values = values.map_err(|e| format!("{e}\nusage: {}", entry.usage_as(&called)))?;
-    Ok(Choice::Run(entry.func, values))
+    Ok(match entry.ask(&called, args, from)? {
+        Asked::Run(values) => Choice::Run(entry.func, values),
+        Asked::Help(text) => Choice::Help(text),
+    })
 }
 
 impl Program {

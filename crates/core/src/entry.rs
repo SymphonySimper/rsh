@@ -183,7 +183,7 @@ impl Entry {
         self.usage_as(&self.name)
     }
 
-    pub(crate) fn usage_as(&self, called: &str) -> String {
+    fn usage_as(&self, called: &str) -> String {
         let mut out = called.to_owned();
         for input in &self.params {
             let _ = write!(out, " {}", input.usage());
@@ -197,7 +197,7 @@ impl Entry {
     }
 
     /// `called` is what is typed before the arguments.
-    pub(crate) fn help(&self, called: &str) -> String {
+    fn help(&self, called: &str) -> String {
         let mut out = format!("Usage: {}\n", self.usage_as(called));
         if !self.about.is_empty() {
             let _ = write!(out, "\n{}\n", self.about);
@@ -255,8 +255,25 @@ impl Entry {
         (!choices.is_empty()).then(|| choices.iter().map(|(name, _)| name.as_str()).collect())
     }
 
+    /// Reads the arguments, or the wish for help. `called` is what is typed
+    /// before them.
+    pub(crate) fn ask(
+        &self,
+        called: &str,
+        args: &[String],
+        from: Option<&Path>,
+    ) -> Result<Asked, String> {
+        let mut options = args.iter().take_while(|arg| *arg != "--");
+        if options.any(|arg| wants_help(arg)) {
+            return Ok(Asked::Help(self.help(called)));
+        }
+        let values = self.read(args, from);
+        let values = values.map_err(|e| format!("{e}\nusage: {}", self.usage_as(called)))?;
+        Ok(Asked::Run(values))
+    }
+
     /// Turns arguments into values for the function, or says what is wrong.
-    pub(crate) fn read(&self, args: &[String], from: Option<&Path>) -> Result<Vec<Value>, String> {
+    fn read(&self, args: &[String], from: Option<&Path>) -> Result<Vec<Value>, String> {
         let mut values: Vec<Option<Value>> = self.params.iter().map(|_| None).collect();
         let mut free = Vec::new();
         let mut args = args.iter();
@@ -316,6 +333,17 @@ impl Entry {
         });
         values.collect()
     }
+}
+
+/// What the arguments ask for.
+pub(crate) enum Asked {
+    /// The function, with these values.
+    Run(Vec<Value>),
+    Help(String),
+}
+
+pub(crate) fn wants_help(arg: &str) -> bool {
+    arg == "--help" || arg == "-h"
 }
 
 impl Input {

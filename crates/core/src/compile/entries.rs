@@ -40,6 +40,15 @@ impl<'s> Compiler<'s> {
         first.is_some()
     }
 
+    /// At the prompt, each `pub fn` is a command.
+    pub(super) fn public_entries(&mut self, script: &Script<'s>) {
+        for def in script.functions.iter().filter(|def| def.public) {
+            self.check_result(def);
+            let entry = self.entry(def);
+            self.entries.push(entry);
+        }
+    }
+
     fn check_result(&mut self, def: &Function<'s>) {
         let name = def.name.text;
         let ret = self.functions[name].ret.clone();

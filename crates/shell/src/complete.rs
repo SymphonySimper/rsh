@@ -81,9 +81,9 @@ struct Cache {
 const LOOKUPS: usize = 16;
 /// Programs that run the one named after them.
 const WRAPPERS: [&str; 7] = ["sudo", "doas", "env", "time", "nohup", "nice", "exec"];
-const KEYWORDS: [&str; 16] = [
-    "let", "mut", "fn", "struct", "enum", "if", "else", "match", "for", "in", "while", "loop",
-    "break", "continue", "return", "true",
+const KEYWORDS: [&str; 17] = [
+    "pub", "let", "mut", "fn", "struct", "enum", "if", "else", "match", "for", "in", "while",
+    "loop", "break", "continue", "return", "true",
 ];
 
 impl Completer {
@@ -139,6 +139,21 @@ impl Completer {
             let _ = sender.send(shift(code(&line[from + at..], session), from + at));
             return receiver;
         }
+        let first = now.words.first().filter(|_| !now.external);
+        if let Some(name) = first {
+            // These are in memory.
+            let commands = session.commands();
+            if commands.iter().any(|c| c.name == *name)
+                && let Some(items) = project::arguments(&commands, &now.words, &now.word)
+            {
+                let found = Completions {
+                    start: now.start,
+                    items: escaped(select(items, &now.word), "", now.quote),
+                };
+                let _ = sender.send(shift(found, from));
+                return receiver;
+            }
+        }
         // Each lookup holds on to the cache. With this many, a drive hangs.
         if Arc::strong_count(&self.cache) > LOOKUPS {
             return receiver;
@@ -151,6 +166,8 @@ impl Completer {
             tasks: state.tasks.ids().collect(),
             functions: Vec::new(),
             variables: Vec::new(),
+            commands: Vec::new(),
+            disabled: state.disabled.clone(),
         };
         if now
             .words
@@ -159,6 +176,12 @@ impl Completer {
         {
             lookup.functions = functions(session);
             lookup.variables = variables(session);
+            lookup.commands = commands(session);
+            // Not twice.
+            lookup.functions.retain(|function| {
+                let name = function.label.replace('_', "-");
+                !lookup.commands.iter().any(|command| command.label == name)
+            });
         }
         std::thread::spawn(move || sender.send(shift(lookup.command(now), from)));
         receiver
@@ -174,6 +197,9 @@ struct Lookup {
     tasks: Vec<(String, String)>,
     functions: Vec<Item>,
     variables: Vec<Item>,
+    /// Functions that are commands.
+    commands: Vec<Item>,
+    disabled: Vec<String>,
 }
 
 impl Lookup {
@@ -185,6 +211,8 @@ impl Lookup {
         {
             now.words.remove(0);
         }
+        let first = now.words.first();
+        now.external |= first.is_some_and(|name| self.disabled.contains(name));
         let items = if now.redirect {
             paths(&now.word, false)
         } else {
@@ -199,16 +227,9 @@ impl Lookup {
             Some((name, value)) if items.is_empty() => (format!("{name}="), paths(value, false)),
             _ => (String::new(), items),
         };
-        let items = items.into_iter().map(|mut item| {
-            item.text = line::escape(&(prefix.clone() + &item.text), now.quote);
-            if let (Some(quote), false) = (now.quote, item.open) {
-                item.text.push(quote);
-            }
-            item
-        });
         Completions {
             start: now.start,
-            items: items.collect(),
+            items: escaped(items, &prefix, now.quote),
         }
     }
 
@@ -295,7 +316,9 @@ impl Lookup {
 
     fn first_word(&self, word: &str) -> Vec<Item> {
         let own = COMMANDS.iter().chain(&FILES);
-        let own: Vec<Item> = own.map(|(name, _, about)| Item::new(name, about)).collect();
+        let own = own.filter(|(name, ..)| !self.disabled.iter().any(|off| off == name));
+        let own = own.map(|(name, _, about)| Item::new(name, about));
+        let own: Vec<Item> = self.commands.iter().cloned().chain(own).collect();
         let names: BTreeSet<&str> = own.iter().map(|item| item.text.as_str()).collect();
         let programs = self.programs();
         let programs: Vec<Item> = programs
@@ -416,6 +439,17 @@ fn lock(cache: &Mutex<Cache>) -> MutexGuard<'_, Cache> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// As they have to be typed.
+fn escaped(mut items: Vec<Item>, prefix: &str, quote: Option<char>) -> Vec<Item> {
+    for item in &mut items {
+        item.text = line::escape(&format!("{prefix}{}", item.text), quote);
+        if let (Some(quote), false) = (quote, item.open) {
+            item.text.push(quote);
+        }
+    }
+    items
+}
+
 fn shift(mut found: Completions, by: usize) -> Completions {
     found.start += by;
     found
@@ -524,6 +558,12 @@ fn functions(session: &Session) -> Vec<Item> {
         ..Item::new(&format!("{name}::"), help)
     });
     modules.chain(session.functions().map(Item::call)).collect()
+}
+
+fn commands(session: &Session) -> Vec<Item> {
+    let commands = session.commands();
+    let commands = commands.iter();
+    commands.map(|c| Item::new(&c.name, c.summary())).collect()
 }
 
 fn variables(session: &Session) -> Vec<Item> {

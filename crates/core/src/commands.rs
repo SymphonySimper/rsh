@@ -39,6 +39,9 @@ pub trait Host {
         env: &BTreeMap<String, String>,
         capture: bool,
     ) -> Result<String, Failed>;
+
+    /// Turns off a command of the shell.
+    fn disable(&mut self, name: &str) -> Result<(), String>;
 }
 
 /// Fills in the arguments of a command.

@@ -493,6 +493,7 @@ pub enum Builtin {
     ShellBranch,
 
     SetPrompt,
+    Disable,
 
     PromptAdd,
 

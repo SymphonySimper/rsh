@@ -42,6 +42,8 @@ pub struct State {
     pub quiet: bool,
     previous: Option<PathBuf>,
     pub tasks: Tasks,
+    /// Commands that the user does not want.
+    pub disabled: Vec<String>,
     warned: bool,
     /// Whether there is a user to ask. Not in a task.
     pub attended: bool,
@@ -58,6 +60,7 @@ impl State {
             quiet: false,
             previous: None,
             tasks: Tasks::default(),
+            disabled: Vec::new(),
             warned: false,
             attended: true,
         }
@@ -65,6 +68,14 @@ impl State {
 
     pub fn options_dir(&self) -> PathBuf {
         self.data.join("options")
+    }
+
+    /// Code that turns off the same commands in another shell.
+    pub fn disabling(&self) -> String {
+        let names = self.disabled.iter();
+        names
+            .map(|name| format!("shell::disable(\"{name}\");\n"))
+            .collect()
     }
 
     pub fn interrupted(&self) -> bool {
@@ -81,13 +92,16 @@ impl State {
     pub fn moved(&mut self, before: Option<PathBuf>) {
         let now = std::env::current_dir().ok();
         if let (Some(now), true) = (&now, now != before) {
+            self.previous = before;
+            if self.disabled.iter().any(|name| name == "z") {
+                return;
+            }
             let (dirs, now) = (self.dirs.clone(), now.clone());
             self.later.run(move || {
                 // Not worth a message each time if the file cannot be written.
                 let _ = dirs.add(&now);
                 Ok(())
             });
-            self.previous = before;
         }
     }
 
@@ -292,7 +306,7 @@ impl State {
                         .iter()
                         .map(|c| c.0)
                         .chain(FILES.iter().map(|c| c.0));
-                    if own.into_iter().any(|name| name == arg) {
+                    if own.into_iter().any(|name| name == arg) && !self.disabled.contains(arg) {
                         out += &format!("{arg}: built in\n");
                         continue;
                     }
@@ -302,7 +316,7 @@ impl State {
                     }
                 }
             }
-            "help" if args.is_empty() => out += &help(),
+            "help" if args.is_empty() => out += &help(&self.disabled),
             "help" => return Some(help_about(args)),
             _ => return None,
         }
@@ -319,7 +333,11 @@ impl Host for State {
     ) -> Result<String, Failed> {
         let done = |()| String::new();
         self.quiet = false;
-        if let ([step], false) = (steps, capture)
+        let mut steps = steps.to_vec();
+        for step in &mut steps {
+            step.external |= self.disabled.contains(&step.program);
+        }
+        if let ([step], false) = (steps.as_slice(), capture)
             && step.redirects.is_empty()
         {
             let own = COMMANDS.iter().any(|(name, ..)| *name == step.program);
@@ -328,7 +346,6 @@ impl Host for State {
                 return self.own(&step.program, &step.args, env).map(done);
             }
         }
-        let mut steps = steps.to_vec();
         for step in &mut steps {
             if step.program == "run" && !step.external && !wants_help(&step.args) {
                 project::as_program(step)?;
@@ -410,6 +427,15 @@ impl Host for State {
         let told = !capture && self.attended;
         self.quiet = matches!(&result, Err((message, _)) if message.is_empty() || told && message.contains("` failed with status "));
         result
+    }
+
+    fn disable(&mut self, name: &str) -> Result<(), String> {
+        let mut own = COMMANDS.iter().chain(&FILES).map(|(name, ..)| *name);
+        if !own.any(|own| own == name) {
+            return Err(format!("the shell has no command `{name}`"));
+        }
+        self.disabled.push(name.to_owned());
+        Ok(())
     }
 }
 

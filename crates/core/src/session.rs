@@ -11,6 +11,7 @@ use crate::bytecode::{Program, Variable};
 use crate::commands::Host;
 use crate::compile::compile_line;
 use crate::diag::{Diag, Span};
+use crate::entry::Entry;
 use crate::parser::{Link, parse, parse_line};
 use crate::prompt::{Canvas, Painter, Shell};
 use crate::reference;
@@ -95,6 +96,11 @@ impl Session {
         // Parse it alone first, so that errors point into the line.
         let script = parse(line)?;
         let text = |span: Span| line[span.start as usize..span.end as usize].to_owned();
+        let comments = script
+            .functions
+            .iter()
+            .map(|f| (f.span.start, comment(&f.about)));
+        let comments: BTreeMap<u32, String> = comments.collect();
         let functions = script.functions.iter().map(|f| (f.name, f.span, true));
         let structs = script.structs.iter().map(|s| (s.name, s.span, false));
         let enums = script.enums.iter().map(|e| (e.name, e.span, false));
@@ -122,7 +128,7 @@ impl Session {
             .iter()
             .map(|(name, span, is_fn)| Item {
                 name: name.text.to_owned(),
-                text: text(*span),
+                text: comments.get(&span.start).cloned().unwrap_or_default() + &text(*span),
                 is_fn: *is_fn,
             })
             .collect();
@@ -265,6 +271,14 @@ impl Session {
 
     // For completion
 
+    /// The functions that are commands.
+    pub fn commands(&self) -> Vec<Entry> {
+        let before = self.definitions();
+        let script = parse(&before);
+        let program = script.ok().and_then(|script| self.compile(&script, 0).ok());
+        program.map(|program| program.entries).unwrap_or_default()
+    }
+
     pub fn is_variable(&self, name: &str) -> bool {
         self.variables.iter().any(|v| v.name == name)
     }
@@ -331,6 +345,12 @@ fn literal(value: &Value, ty: &Type) -> Option<String> {
         }
         _ => return None,
     })
+}
+
+/// Written again before the function, which is kept as text.
+fn comment(about: &str) -> String {
+    let lines = about.lines();
+    lines.map(|line| format!("/// {line}\n")).collect()
 }
 
 fn quote(text: &str) -> String {

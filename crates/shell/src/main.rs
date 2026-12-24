@@ -287,7 +287,7 @@ impl Shell {
             return reject(&rejected, "input", line);
         }
         let source = match self.session.source(line) {
-            Ok(source) => source,
+            Ok(source) => self.state.disabling() + &source,
             Err(name) => {
                 eprintln!(
                     "error: `{name}` cannot be used in the background, only text, numbers and lists"

@@ -102,6 +102,41 @@ Enter starts a new row while a block is still open, and Alt+Enter always does. A
 
 End a line with `&`, and go on working. See [Async and background work](async.md).
 
+## Your own commands
+
+A `pub fn` is a command at the prompt, as it is [in a script](arguments.md): its parameters are the arguments, Tab completes them, and `--help` shows its comment.
+
+```rsh
+/// Create a directory and go there
+pub fn mkcd(dir: path) -> Result<()> {
+    fs::mkdir(dir)?;
+    fs::cd(dir)
+}
+```
+
+```text
+> mkcd projects/new
+```
+
+It comes before a program or a command of the shell with the same name.
+
+To turn off a command of the shell, use `shell::disable`. With `z` off, the shell also stops remembering directories, which leaves that to a program such as zoxide:
+
+```rsh
+shell::disable("z");
+
+/// Go to a directory that zoxide knows, by parts of its path
+pub fn z(words: List<str>) -> Result<()> {
+    let dir = if words.len() == 1 && path(words[0]).is_dir() {
+        words[0]
+    } else {
+        $(zoxide query -- {..words})?
+    };
+    fs::cd(dir)?;
+    $(zoxide add -- {fs::cwd()?})
+}
+```
+
 ## Configuration
 
 `~/.config/rsh/config.rsh`, or `%APPDATA%\rsh\config.rsh` on Windows, runs when the shell starts. It is a normal script: define functions in it, or set variables for programs.
