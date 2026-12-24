@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::files::age;
@@ -17,6 +18,8 @@ pub struct History {
     file: PathBuf,
     /// Oldest first, each only once.
     entries: Vec<String>,
+    /// Those of earlier shells, while the file is still being read.
+    coming: Option<Receiver<Vec<String>>>,
 }
 
 fn file(data: &Path) -> PathBuf {
@@ -24,19 +27,36 @@ fn file(data: &Path) -> PathBuf {
 }
 
 impl History {
-    pub fn load(data: &Path) -> Self {
+    /// Reads the file in another thread, so that the prompt need not wait.
+    pub fn open(data: &Path) -> Self {
         let file = file(data);
-        let text = store::read(&file).unwrap_or_default();
-        if text.bytes().filter(|b| *b == b'\n').count() > 2 * LIMIT {
-            // Only slower next time if it fails.
-            let _ = store::change(&file, |text| {
-                let rows = latest(text).into_iter();
-                Some(rows.map(|(row, _)| format!("{row}\n")).collect())
-            });
+        let (sender, coming) = channel();
+        let from = file.clone();
+        std::thread::spawn(move || sender.send(load(&from)));
+        Self {
+            file,
+            entries: Vec::new(),
+            coming: Some(coming),
         }
-        let rows = latest(&text).into_iter();
-        let entries = rows.map(|(_, line)| decode(line)).collect();
-        Self { file, entries }
+    }
+
+    pub fn is_coming(&self) -> bool {
+        self.coming.is_some()
+    }
+
+    /// Takes the earlier lines if they are there by then.
+    pub fn receive(&mut self, limit: Duration) {
+        let Some(coming) = &self.coming else { return };
+        match coming.recv_timeout(limit) {
+            Ok(mut earlier) => {
+                earlier.retain(|line| !self.entries.contains(line));
+                earlier.append(&mut self.entries);
+                self.entries = earlier;
+                self.coming = None;
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => self.coming = None,
+        }
     }
 
     /// Lines that start with a space are not kept, as they may hold secrets.
@@ -69,6 +89,19 @@ impl History {
         let found = recent.find(|entry| entry.len() > text.len() && entry.starts_with(text));
         found.filter(|_| !text.is_empty()).map(String::as_str)
     }
+}
+
+fn load(file: &Path) -> Vec<String> {
+    let text = store::read(file).unwrap_or_default();
+    if text.bytes().filter(|b| *b == b'\n').count() > 2 * LIMIT {
+        // Only slower next time if it fails.
+        let _ = store::change(file, |text| {
+            let rows = latest(text).into_iter();
+            Some(rows.map(|(row, _)| format!("{row}\n")).collect())
+        });
+    }
+    let rows = latest(&text).into_iter();
+    rows.map(|(_, line)| decode(line)).collect()
 }
 
 /// What `history` shows: each line once, or every time one was run, with when

@@ -289,6 +289,23 @@ fn follows_the_prompt_format() {
     t.until("the text", |s| s.ends_with("~ 1 $ aXbc"));
 }
 
+/// Files that never answer stand in for a network drive that hangs.
+#[test]
+fn never_waits_for_a_drive() {
+    let t = Terminal::new("hangs", false);
+    t.run("mkdir projects/.git");
+    t.run("mkfifo projects/.git/HEAD projects/.git/packed-refs");
+    let start = Instant::now();
+    t.run("cd projects");
+    assert_eq!(t.run("echo one"), "one");
+    // Tab finds nothing, and typing goes on.
+    t.send("\x15\x0cgit checkout \t");
+    std::thread::sleep(Duration::from_millis(100));
+    t.send("\t\x15echo two\r");
+    t.until("the output", |s| s.ends_with("\ntwo\n~/projects\n>"));
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
 #[test]
 fn leaves_programs_and_returns() {
     both("jobs", |t| {

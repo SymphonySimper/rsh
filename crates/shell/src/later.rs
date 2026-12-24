@@ -2,6 +2,10 @@
 
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+/// How long to wait for a drive that may never answer.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 type Work = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
@@ -31,7 +35,7 @@ impl Later {
         let _ = sender.send(Box::new(work));
     }
 
-    /// Waits until everything so far is done.
+    /// Waits until everything so far is done, or takes too long.
     pub fn finish(&self) {
         if self.sender.get().is_none() {
             return;
@@ -41,7 +45,7 @@ impl Later {
             let _ = done.send(());
             Ok(())
         });
-        let _ = wait.recv();
+        let _ = wait.recv_timeout(PATIENCE);
     }
 
     /// What went wrong since the last time, to show before the next prompt.

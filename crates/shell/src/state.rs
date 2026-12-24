@@ -45,7 +45,7 @@ type Helper = JoinHandle<Result<(), Failed>>;
 
 pub struct State {
     pub data: PathBuf,
-    dirs: Dirs,
+    pub dirs: Dirs,
     pub later: Later,
     /// Set by Ctrl+C.
     pub interrupt: Arc<AtomicBool>,
@@ -153,8 +153,6 @@ impl State {
         args: &[String],
         env: &BTreeMap<String, String>,
     ) -> Result<(), Failed> {
-        // Commands below may read what is still being saved.
-        self.later.finish();
         let bad = |message: String| Err((message, 2));
         let first = args.first().map(String::as_str);
         match name {
@@ -178,6 +176,8 @@ impl State {
                 let Some(first) = first else {
                     return self.own("cd", args, env);
                 };
+                // What `cd` has just added may still be on its way to the file.
+                self.later.finish();
                 if args.len() == 1 && (first == "-" || std::path::Path::new(first).is_dir()) {
                     let before = std::env::current_dir().ok();
                     self.own("cd", args, env)?;
@@ -330,10 +330,9 @@ impl State {
                     Err(e) => return Some(Err(dirs_failed(e))),
                 };
                 for dir in matching(dirs, &args[1..]) {
-                    // Only paths, so that `z -l | pick` works.
-                    if std::path::Path::new(&dir).is_dir() {
-                        out += &format!("{dir}\n");
-                    }
+                    // Only paths, so that `z -l | pick` works. Whether they are
+                    // still there is not checked, as a slow drive takes long.
+                    out += &format!("{dir}\n");
                 }
                 if out.is_empty() {
                     let why = "no directory matches: `cd` adds those you go to";

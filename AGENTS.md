@@ -16,6 +16,7 @@ Performance is the top priority, then memory use: measure every change.
 
 ## Rules
 
+- The shell never makes the user wait, except for the command they ran. Whatever reads a file, a directory or a program's output for the prompt, Tab or history does so in another thread, as any drive can hang. Nothing moves when it arrives late.
 - No unsafe: the workspace forbids `unsafe_code`.
 - Few dependencies: each one must earn its place in binary size and memory.
 - Built-ins run in-process. Starting a program takes about 200 ms on the target Windows laptop.

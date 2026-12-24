@@ -3,14 +3,16 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use rsh_core::Session;
 
 use crate::commands::{COMMANDS, FILES};
-use crate::dirs::matching;
+use crate::dirs::{Dirs, matching};
 use crate::files;
+use crate::later::Later;
 use crate::line::{self, Partial};
 use crate::man::{self, Flag};
 use crate::prompt::git_dir;
@@ -47,8 +49,8 @@ pub struct Completions {
 
 #[derive(Default)]
 pub struct Completer {
-    /// Shared with threads that fill it while the user types. Tab waits for
-    /// one that is still busy, which is never slower than starting over.
+    /// Shared with threads that fill it while the user types. Looking waits
+    /// for one that is still busy, which is never slower than starting over.
     cache: Arc<Mutex<Cache>>,
     /// What those threads have been asked for.
     asked: HashSet<String>,
@@ -63,6 +65,8 @@ struct Cache {
     commands: HashMap<String, Vec<Flag>>,
 }
 
+/// How many threads may look for something at the same time.
+const LOOKUPS: usize = 16;
 /// Programs that run the one named after them.
 const WRAPPERS: [&str; 7] = ["sudo", "doas", "env", "time", "nohup", "nice", "exec"];
 const KEYWORDS: [&str; 16] = [
@@ -73,10 +77,8 @@ const KEYWORDS: [&str; 16] = [
 impl Completer {
     /// Forgets options, which `learn` may have changed.
     pub fn forget(&mut self) {
-        let mut cache = lock(&self.cache);
-        cache.pages.clear();
-        cache.commands.clear();
-        self.asked.clear();
+        // A new one, as a thread may be holding on to the old one.
+        *self = Self::default();
     }
 
     /// Gets ready for Tab, given what has been typed so far.
@@ -101,27 +103,69 @@ impl Completer {
         }
     }
 
-    /// `line` ends at the cursor.
-    pub fn complete(&mut self, line: &str, session: &Session, state: &State) -> Completions {
+    /// Looks for what could come at the end of a line. Only what is in memory
+    /// is found here. The rest has a thread, as any drive can be slow.
+    pub fn complete(
+        &mut self,
+        line: &str,
+        session: &Session,
+        state: &State,
+    ) -> Receiver<Completions> {
+        let (sender, receiver) = channel();
+        let mut from = 0;
         if line::is_code(line, |name| session.is_variable(name)) {
             // A command inside code.
             let command = line.rfind("$(").filter(|at| !line[*at..].contains(')'));
-            return match command {
-                Some(at) => {
-                    let from = at + 2;
-                    shift(self.command(&line[from..], session, state), from)
-                }
-                None => code(line, session),
+            let Some(at) = command else {
+                let _ = sender.send(code(line, session));
+                return receiver;
             };
+            from = at + 2;
         }
-        self.command(line, session, state)
-    }
-
-    fn command(&mut self, line: &str, session: &Session, state: &State) -> Completions {
-        let mut now = line::partial(line);
+        let now = line::partial(&line[from..]);
         if let Some(at) = now.code {
-            return shift(code(&line[at..], session), at);
+            let _ = sender.send(shift(code(&line[from + at..], session), from + at));
+            return receiver;
         }
+        // Each lookup holds on to the cache. With this many, a drive hangs.
+        if Arc::strong_count(&self.cache) > LOOKUPS {
+            return receiver;
+        }
+        let mut lookup = Lookup {
+            cache: Arc::clone(&self.cache),
+            options: state.options_dir(),
+            dirs: state.dirs.clone(),
+            later: state.later.clone(),
+            jobs: state.job_ids().collect(),
+            functions: Vec::new(),
+            variables: Vec::new(),
+        };
+        if now
+            .words
+            .iter()
+            .all(|word| WRAPPERS.contains(&word.as_str()))
+        {
+            lookup.functions = functions(session);
+            lookup.variables = variables(session);
+        }
+        std::thread::spawn(move || sender.send(shift(lookup.command(now), from)));
+        receiver
+    }
+}
+
+/// Everything a thread needs to find completions.
+struct Lookup {
+    cache: Arc<Mutex<Cache>>,
+    options: PathBuf,
+    dirs: Dirs,
+    later: Later,
+    jobs: Vec<(String, String)>,
+    functions: Vec<Item>,
+    variables: Vec<Item>,
+}
+
+impl Lookup {
+    fn command(&self, mut now: Partial) -> Completions {
         while now
             .words
             .first()
@@ -132,7 +176,7 @@ impl Completer {
         let items = if now.redirect {
             paths(&now.word, false)
         } else {
-            self.argument(&now, session, state)
+            self.argument(&now)
         };
         // `--file=pa`: complete what comes after the `=`.
         let value = now
@@ -156,16 +200,16 @@ impl Completer {
         }
     }
 
-    fn argument(&mut self, now: &Partial, session: &Session, state: &State) -> Vec<Item> {
+    fn argument(&self, now: &Partial) -> Vec<Item> {
         let word = now.word.as_str();
         let Some((program, args)) = now.words.split_first() else {
             if word.contains(std::path::is_separator) || word.starts_with('~') {
                 return paths(word, false);
             }
-            return self.first_word(word, session);
+            return self.first_word(word);
         };
         if word.starts_with('-') {
-            return select(self.flags(&now.words, state), word);
+            return select(self.flags(&now.words), word);
         }
         match program.as_str() {
             "cd" => return paths(word, true),
@@ -176,7 +220,8 @@ impl Completer {
                     .cloned()
                     .chain([word.to_owned()])
                     .collect();
-                let known = matching(state.known_dirs().unwrap_or_default(), &terms);
+                self.later.finish();
+                let known = matching(self.dirs.load().unwrap_or_default(), &terms);
                 let known = known.iter().take(20).map(|dir| Item::new(dir, ""));
                 let mut items = if args.is_empty() {
                     paths(word, true)
@@ -187,7 +232,7 @@ impl Completer {
                 return items;
             }
             "fg" | "bg" => {
-                let jobs = state.job_ids().map(|(id, name)| Item::new(&id, &name));
+                let jobs = self.jobs.iter().map(|(id, name)| Item::new(id, name));
                 return select(jobs.collect(), word);
             }
             "which" | "learn" | "man" if args.is_empty() => {
@@ -202,14 +247,13 @@ impl Completer {
         if files::parse(program, &[]).is_some() {
             return paths(word, false);
         }
-        let cache = state.options_dir();
         let mut items = Vec::new();
         let plain = args.iter().all(|arg| !arg.starts_with('-'));
         if plain && args.len() < 3 {
             // `git com`, or `gh pr cre` for programs with two levels.
             let page = page_name(&now.words);
             let mut known = lock(&self.cache);
-            let commands = known.commands(&page, &cache);
+            let commands = known.commands(&page, &self.options);
             items = select(
                 commands
                     .iter()
@@ -227,16 +271,9 @@ impl Completer {
         items
     }
 
-    fn first_word(&mut self, word: &str, session: &Session) -> Vec<Item> {
+    fn first_word(&self, word: &str) -> Vec<Item> {
         let own = COMMANDS.iter().chain(&FILES);
         let own: Vec<Item> = own.map(|(name, _, about)| Item::new(name, about)).collect();
-        let functions = session.functions().map(|(name, help)| Item {
-            label: name.to_owned(),
-            open: true,
-            help: help.to_owned(),
-            text: format!("{name}("),
-        });
-        let variables = session.variables().map(|name| Item::new(name, "variable"));
         let names: BTreeSet<&str> = own.iter().map(|item| item.text.as_str()).collect();
         let programs = lock(&self.cache).programs();
         let programs = programs
@@ -244,20 +281,21 @@ impl Completer {
             .filter(|name| !names.contains(name.as_str()));
         let programs: Vec<Item> = programs.map(|name| Item::new(name, "")).collect();
         let mut items = own.clone();
-        items.extend(variables);
+        items.extend(self.variables.iter().cloned());
         items.extend(programs);
         items = select(items, word);
         // Functions only on request: `read(` is rarely meant by `re`.
         if items.is_empty() || !word.is_empty() {
+            let functions = self.functions.iter();
             let functions =
                 functions.filter(|item| !word.is_empty() && item.label.starts_with(word));
-            items.extend(functions);
+            items.extend(functions.cloned());
         }
         items.extend(paths(word, true).into_iter().filter(|_| !word.is_empty()));
         items
     }
 
-    fn flags(&mut self, words: &[String], state: &State) -> Vec<Item> {
+    fn flags(&self, words: &[String]) -> Vec<Item> {
         if COMMANDS.iter().any(|(name, ..)| *name == words[0]) {
             let mut items = vec![Item::new("--help", "Show how to use it")];
             if words[0] == "z" {
@@ -279,7 +317,6 @@ impl Completer {
             });
             return letters.collect();
         }
-        let cache = state.options_dir();
         let commands: Vec<String> = words
             .iter()
             .filter(|w| !w.starts_with('-'))
@@ -289,7 +326,7 @@ impl Completer {
         for len in (1..=commands.len()).rev() {
             let page = page_name(&commands[..len]);
             let mut known = lock(&self.cache);
-            let flags = known.flags(&page, &cache);
+            let flags = known.flags(&page, &self.options);
             if !flags.is_empty() {
                 return flags
                     .iter()
@@ -438,20 +475,26 @@ fn code(line: &str, session: &Session) -> Completions {
     if word.is_empty() || word.starts_with(|c: char| c.is_ascii_digit()) {
         return Completions::default();
     }
+    let mut items = variables(session);
+    items.extend(functions(session));
+    items.extend(KEYWORDS.iter().map(|name| Item::new(name, "")));
+    items.retain(|item| item.text.starts_with(word));
+    Completions { start, items }
+}
+
+fn functions(session: &Session) -> Vec<Item> {
     let functions = session.functions().map(|(name, help)| Item {
         label: name.to_owned(),
         open: true,
         help: help.to_owned(),
         text: format!("{name}("),
     });
-    let mut items: Vec<Item> = session
-        .variables()
-        .map(|name| Item::new(name, "variable"))
-        .collect();
-    items.extend(functions);
-    items.extend(KEYWORDS.iter().map(|name| Item::new(name, "")));
-    items.retain(|item| item.text.starts_with(word));
-    Completions { start, items }
+    functions.collect()
+}
+
+fn variables(session: &Session) -> Vec<Item> {
+    let names = session.variables();
+    names.map(|name| Item::new(name, "variable")).collect()
 }
 
 fn takes_branch(args: &[String]) -> bool {

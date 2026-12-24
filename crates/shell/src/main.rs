@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 
 use rsh_core::{Diag, Failed, Link, Outcome, Rejected, Session};
 
@@ -93,7 +94,7 @@ fn run() -> io::Result<i32> {
     ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed)).map_err(io::Error::other)?;
 
     let data = dirs::data_dir();
-    let mut history = History::load(&data);
+    let mut history = History::open(&data);
     let mut shell = Shell {
         session: Session::default(),
         state: State::new(data, interrupt),
@@ -121,7 +122,7 @@ fn run() -> io::Result<i32> {
         let format = format.or_else(|| std::env::var(prompt::VARIABLE).ok());
         let mut prompt = Prompt::new(format.as_deref(), shell.status);
         let start = std::mem::take(&mut line);
-        match editor::read(&mut prompt, &history, &mut shell, start)? {
+        match editor::read(&mut prompt, &mut history, &mut shell, start)? {
             Read::End => shell.run_line("exit"),
             Read::Cancelled => shell.status = 130,
             Read::Go(dir, rest) => {
@@ -320,7 +321,7 @@ fn edit_line(line: &str, dir: &Path, env: &BTreeMap<String, String>) -> Result<S
 }
 
 impl editor::Helper for Shell {
-    fn complete(&mut self, line: &str) -> Completions {
+    fn complete(&mut self, line: &str) -> Receiver<Completions> {
         self.completer.complete(line, &self.session, &self.state)
     }
 

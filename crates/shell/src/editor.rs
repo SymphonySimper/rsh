@@ -1,6 +1,7 @@
 //! Reads a line from the terminal, with editing, suggestions and completion.
 
 use std::io::{self, Write};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::Duration;
 
 use crossterm::cursor::{MoveRight, MoveToColumn, MoveUp};
@@ -22,8 +23,11 @@ const LIST_ROWS: usize = 10;
 /// For text that was not typed: the usual colour, but faint and in italics.
 /// How well the terminal's grey can be read differs too much between themes.
 const HINT: &str = "\x1b[2;3m";
-/// How often to look whether the git branch is known.
+/// How often to look whether something has arrived that is found elsewhere.
 const TICK: Duration = Duration::from_millis(5);
+/// How long Tab waits before the user can go on typing without its answer.
+/// Shorter than anyone can notice, and nearly always enough.
+const PATIENCE: Duration = Duration::from_millis(50);
 
 pub enum Read {
     Line(String),
@@ -37,8 +41,8 @@ pub enum Read {
 
 /// What the editor asks the rest of the shell.
 pub trait Helper {
-    /// Completions for a line that ends at the cursor.
-    fn complete(&mut self, line: &str) -> Completions;
+    /// Looks for completions of a line that ends at the cursor, elsewhere.
+    fn complete(&mut self, line: &str) -> Receiver<Completions>;
     fn is_incomplete(&self, line: &str) -> bool;
     /// Called for each character typed, to get ready for what comes next.
     fn typed(&mut self, line: &str);
@@ -57,11 +61,13 @@ struct List {
 
 pub struct Editor<'a> {
     prompt: &'a mut Prompt,
-    history: &'a History,
+    history: &'a mut History,
     line: String,
     /// The cursor, as a byte position.
     at: usize,
     list: Option<List>,
+    /// Completions for the line as it is, on a drive that is slow.
+    pending: Option<Receiver<Completions>>,
     /// Position in the history, and the text it was entered with.
     past: Option<(usize, String)>,
     killed: String,
@@ -74,7 +80,7 @@ pub struct Editor<'a> {
 /// `line` is what to start with.
 pub fn read(
     prompt: &mut Prompt,
-    history: &History,
+    history: &mut History,
     helper: &mut dyn Helper,
     line: String,
 ) -> io::Result<Read> {
@@ -84,6 +90,7 @@ pub fn read(
         at: line.len(),
         line,
         list: None,
+        pending: None,
         past: None,
         killed: String::new(),
         row: 0,
@@ -117,14 +124,22 @@ impl Editor<'_> {
                 self.draw()?;
                 changed = false;
             }
-            // Only look for the branch while there is one to wait for.
-            if self.prompt.is_waiting() && !event::poll(TICK)? {
+            // Only look for these while there is one to wait for.
+            let coming = self.history.is_coming() && self.past.is_none();
+            let waiting = self.prompt.is_waiting() || self.pending.is_some() || coming;
+            if waiting && !event::poll(TICK)? {
                 changed = self.prompt.update();
+                if coming {
+                    self.history.receive(Duration::ZERO);
+                    changed |= !self.history.is_coming() && !self.line.is_empty();
+                }
+                changed |= self.finish_completing();
                 continue;
             }
             let done = match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key, helper)?,
                 Event::Paste(text) => {
+                    self.pending = None;
                     self.close_list();
                     // Terminals send new lines as carriage returns.
                     self.insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
@@ -174,12 +189,22 @@ impl Editor<'_> {
         let ctrl = mods.contains(KeyModifiers::CONTROL) && !alt;
         let word = ctrl || alt;
         let listed = self.list.is_some();
+        // The line is about to change, so the answer would no longer fit.
+        if key.code != KeyCode::Tab {
+            self.pending = None;
+        }
+        // Keys that look at earlier lines, just after the start.
+        if self.past.is_none() && (matches!(key.code, KeyCode::Up | KeyCode::Down) || ctrl) {
+            self.history.receive(PATIENCE);
+        }
         match key.code {
             KeyCode::Char('c') if ctrl => return Ok(Done::Cancel),
             KeyCode::Char('d') if ctrl && self.line.is_empty() => return Ok(Done::End),
             KeyCode::Tab => {
                 match &self.list {
                     Some(_) => self.choose(1),
+                    // Pressed again out of impatience.
+                    None if self.pending.is_some() => {}
                     None => self.complete(helper),
                 }
                 return Ok(Done::No);
@@ -434,7 +459,29 @@ impl Editor<'_> {
     // Completion
 
     fn complete(&mut self, helper: &mut dyn Helper) {
-        let Completions { start, items } = helper.complete(&self.line[..self.at]);
+        let answer = helper.complete(&self.line[..self.at]);
+        match answer.recv_timeout(PATIENCE) {
+            Ok(found) => self.show(found),
+            Err(RecvTimeoutError::Timeout) => self.pending = Some(answer),
+            Err(RecvTimeoutError::Disconnected) => {}
+        }
+    }
+
+    /// Returns whether there is something new to draw.
+    fn finish_completing(&mut self) -> bool {
+        let Some(pending) = &self.pending else {
+            return false;
+        };
+        let answer = pending.try_recv();
+        if matches!(answer, Err(TryRecvError::Empty)) {
+            return false;
+        }
+        self.pending = None;
+        answer.map(|found| self.show(found)).is_ok()
+    }
+
+    fn show(&mut self, found: Completions) {
+        let Completions { start, items } = found;
         if let [item] = items.as_slice() {
             let space = if item.open { "" } else { " " };
             let text = format!("{}{space}", item.text);
