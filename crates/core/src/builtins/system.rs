@@ -7,7 +7,7 @@
 )]
 
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use super::option;
@@ -16,7 +16,7 @@ use crate::files::{self, Full};
 use crate::ids::Builtin as B;
 use crate::value::Value;
 use crate::vm::{Halt, Vm, typed};
-use crate::{facts, glob, paths};
+use crate::{ask, facts, glob, paths};
 
 pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
     macro_rules! arg {
@@ -33,11 +33,11 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         };
     }
 
-    /// Something done to files, which says itself what went wrong.
-    macro_rules! changed {
+    /// The value of something that says itself what went wrong.
+    macro_rules! value {
         ($result:expr) => {
             match $result {
-                Ok(()) => Value::Unit,
+                Ok(value) => value,
                 Err((message, code)) => vm.failure(message, code),
             }
         };
@@ -79,20 +79,27 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             vm.env.insert(name.to_string(), value.to_string());
             Value::Unit
         }
-        B::Input if vm.in_task => return vm.panic("a task cannot read input"),
-        B::Input => {
-            vm.flush()?;
-            let mut line = String::new();
-            match io::stdin().read_line(&mut line) {
-                Ok(0) => Value::None,
-                Ok(_) => {
-                    line.truncate(line.trim_end_matches(['\n', '\r']).len());
-                    Value::str(line)
-                }
-                Err(e) => return vm.panic(format!("cannot read input: {}", reason(&e))),
-            }
+        B::Confirm => {
+            let question = arg!(0, Str);
+            value!(ask::confirm(vm, &question)?.map(Value::Bool))
         }
-        B::Open => changed!(open_target(&arg!(0, Str))),
+        B::Input => {
+            let question = arg!(0, Str);
+            value!(ask::input(vm, &question)?.map(Value::str))
+        }
+        B::Choose => {
+            let (question, items) = (arg!(0, Str), arg!(1, List));
+            let shown = items.iter().map(|item| {
+                let mut text = String::new();
+                item.show(&vm.program.code.shapes, &mut text);
+                text
+            });
+            let shown = shown.collect();
+            let chosen = ask::choose(vm, &question, shown)?;
+            value!(chosen.map(|at| option(at.map(|at| items[at].clone()))))
+        }
+        B::ReadLine => value!(ask::read_line(vm)?.map(|line| option(line.map(Value::str)))),
+        B::Open => value!(open_target(&arg!(0, Str)).map(unit)),
         B::Has => {
             let path = vm.env.get("PATH").map(String::as_str);
             Value::Bool(find_program(typed!(vm.reg(base), Str), path).is_some())
@@ -152,27 +159,25 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         }
         B::Exists => Value::Bool(Path::new(arg!(0, Str).as_str()).exists()),
         B::IsDir => Value::Bool(Path::new(arg!(0, Str).as_str()).is_dir()),
-        B::CreateDirAll => changed!(files::create_dir(&arg!(0, Str))),
-        B::Touch => changed!(files::touch(&arg!(0, Str))),
+        B::CreateDirAll => value!(files::create_dir(&arg!(0, Str)).map(unit)),
+        B::Touch => value!(files::touch(&arg!(0, Str)).map(unit)),
         B::RemoveFile => {
             let full = Full::Refuse("fs::remove_dir_all");
-            changed!(files::remove(&arg!(0, Str), full))
+            value!(files::remove(&arg!(0, Str), full).map(unit))
         }
-        B::RemoveDirAll => changed!(files::remove_dir_all(&arg!(0, Str))),
+        B::RemoveDirAll => value!(files::remove_dir_all(&arg!(0, Str)).map(unit)),
         B::Copy => {
             let (from, to) = (arg!(0, Str), arg!(1, Str));
-            match files::copy_file(&from, to.as_str().as_ref(), "fs::copy_dir_all") {
-                Ok(size) => Value::Int(size as i64),
-                Err((message, code)) => vm.failure(message, code),
-            }
+            let copied = files::copy_file(&from, to.as_str().as_ref(), "fs::copy_dir_all");
+            value!(copied.map(|size| Value::Int(size as i64)))
         }
         B::CopyDirAll => {
             let (from, to) = (arg!(0, Str), arg!(1, Str));
-            changed!(files::copy_dir_all(&from, to.as_str().as_ref()))
+            value!(files::copy_dir_all(&from, to.as_str().as_ref()).map(unit))
         }
         B::Rename => {
             let (from, to) = (arg!(0, Str), arg!(1, Str));
-            changed!(files::rename(&from, to.as_str().as_ref()))
+            value!(files::rename(&from, to.as_str().as_ref()).map(unit))
         }
         B::Glob => {
             let pattern = arg!(0, Str);
@@ -283,6 +288,10 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         B::PathToStr => vm.take(base),
         _ => unreachable!("`builtins::run` has all others"),
     })
+}
+
+fn unit(_: ()) -> Value {
+    Value::Unit
 }
 
 fn path_value(vm: &Vm, path: &Path) -> Value {

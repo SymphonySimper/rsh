@@ -23,7 +23,7 @@ impl Write for Output {
 
 /// Records commands instead of running them.
 #[derive(Default)]
-struct Recorder(Vec<Vec<String>>);
+struct Recorder(Vec<Vec<String>>, usize);
 
 impl Host for Recorder {
     fn line(&mut self, steps: &[Step], _: &BTreeMap<String, String>) -> Result<(), Failed> {
@@ -41,6 +41,17 @@ impl Host for Recorder {
         env: &BTreeMap<String, String>,
     ) -> Result<Option<Exit>, Failed> {
         self.line(steps, env).map(|()| None)
+    }
+
+    /// Only the second answer is good for anything.
+    fn ask(&mut self, _: &str) -> Result<Option<String>, Failed> {
+        self.1 += 1;
+        let answers = ["maybe", "YES"];
+        Ok(answers.get(self.1 - 1).map(|answer| (*answer).to_owned()))
+    }
+
+    fn choose(&mut self, _: &str, items: Vec<String>) -> Result<Option<String>, Failed> {
+        Ok(items.last().cloned())
     }
 
     fn disable(&mut self, _: &str) -> Result<(), String> {
@@ -283,4 +294,26 @@ fn hands_variables_to_another_session() {
     assert!(!first.source("echo hi").expect("nothing").contains("let"));
     assert_eq!(first.source("echo {work.x}"), Err("work".to_owned()));
     assert!(first.check("echo {nothing}").is_err());
+}
+
+#[test]
+fn asks_the_user() {
+    check(&[
+        ("io::confirm(\"Go?\").unwrap()", "true"),
+        ("io::input(\"Name:\").unwrap()", "maybe"),
+        (
+            "io::choose(\"Which?\", [1, 22]).unwrap().unwrap() + 1",
+            "23",
+        ),
+        ("let none: List<str> = [];", ""),
+        ("io::choose(\"Which?\", none).is_err()", "true"),
+        (
+            "task::spawn(|| io::confirm(\"Go?\")).wait().is_err()",
+            "true",
+        ),
+        (
+            "io::choose(\"Which?\", [|| 1])",
+            "`List<fn() -> int>` cannot be shown as text",
+        ),
+    ]);
 }

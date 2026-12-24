@@ -5,6 +5,7 @@
 //! from outside: it also looks for the programs that the script runs, and
 //! turns arguments into values.
 
+mod ask;
 mod ast;
 mod builtins;
 mod bytecode;

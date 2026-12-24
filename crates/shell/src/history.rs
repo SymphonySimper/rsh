@@ -34,9 +34,17 @@ impl History {
         let from = file.clone();
         std::thread::spawn(move || sender.send(load(&from)));
         Self {
+            coming: Some(coming),
+            ..Self::empty(file)
+        }
+    }
+
+    /// Without any lines.
+    pub fn empty(file: PathBuf) -> Self {
+        Self {
             file,
             entries: Vec::new(),
-            coming: Some(coming),
+            coming: None,
         }
     }
 

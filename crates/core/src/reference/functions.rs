@@ -124,9 +124,42 @@ pub const GROUPS: &[Group] = reference! {
         /// A relative target starts from the directory of the link. On Windows, this needs developer mode or administrator rights.
         symlink(target, link);
     }
-    "io" "`io`: the keyboard" {
-        /// Reads one line that the user types, or `None` at the end of the input.
-        input();
+    "io" "`io`: questions, and the input" {
+        /// Asks a question until the user answers yes or no.
+        ///
+        /// Questions never guess an answer: without a keyboard, as in a task or in CI, they fail. Ctrl+C stops the script.
+        ///
+        /// ```rsh
+        /// use std::{fs, io};
+        ///
+        /// if io::confirm("Delete the old backups?")? {
+        ///     fs::remove_dir_all("backup")?;
+        /// }
+        /// ```
+        confirm(question);
+        /// Asks for one line of text.
+        ///
+        /// ```rsh
+        /// use std::io;
+        ///
+        /// let name = io::input("Name of the project:")?;
+        /// ```
+        input(question);
+        /// Lets the user choose an item of a list. `None` if they want none of them.
+        ///
+        /// At the prompt this is the finder, where a few letters are enough. Elsewhere it is a list with numbers.
+        ///
+        /// ```rsh
+        /// use std::{env, fs, io};
+        ///
+        /// let dirs = fs::glob("projects/*")?;
+        /// if let Some(dir) = io::choose("Project", dirs)? {
+        ///     env::set_current_dir(dir)?;
+        /// }
+        /// ```
+        choose(question, items);
+        /// The next line of what the script gets as its input, as in `ls | my-script`. `None` at the end.
+        read_line();
     }
     "os" "`os`: the computer" {
         /// The system: `linux`, `macos` or `windows`, the names that `target_os` has.

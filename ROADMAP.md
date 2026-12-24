@@ -33,11 +33,7 @@ pub fn push() -> Result<()> {
 }
 ```
 
-## 1. Questions
-
-- `io::confirm(question)`, `io::input(question)` and `io::choose(question, list)`. Without a keyboard they fail, and never guess an answer.
-
-## 2. Tab for scripts
+## 1. Tab for scripts
 
 Tab completes the commands and options of every rsh script on `PATH`, not only those of `run.rsh`.
 

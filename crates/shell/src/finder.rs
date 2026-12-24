@@ -40,8 +40,24 @@ const CORNERS: [&str; 4] = if cfg!(windows) {
     ["╭", "╮", "╰", "╯"]
 };
 
-/// Lets the user choose one item. `None` if they press Escape.
-pub fn choose(title: &'static str, items: Items, query: &str) -> io::Result<Option<String>> {
+pub enum Choice {
+    Item(String),
+    /// Escape.
+    Nothing,
+    /// Ctrl+C.
+    Interrupted,
+}
+
+/// Lets the user choose one item, if they want one.
+pub fn choose(title: &str, items: Items, query: &str) -> io::Result<Option<String>> {
+    Ok(match ask(title, items, query)? {
+        Choice::Item(item) => Some(item),
+        Choice::Nothing | Choice::Interrupted => None,
+    })
+}
+
+/// The same, and tells how it was closed.
+pub fn ask(title: &str, items: Items, query: &str) -> io::Result<Choice> {
     let mut finder = Finder::new(title, items, query);
     // The line editor is already in this mode, and goes on in it.
     let nested = is_raw_mode_enabled()?;
@@ -57,8 +73,8 @@ pub fn choose(title: &'static str, items: Items, query: &str) -> io::Result<Opti
     result
 }
 
-struct Finder {
-    title: &'static str,
+struct Finder<'a> {
+    title: &'a str,
     source: Option<Items>,
     items: Vec<String>,
     query: String,
@@ -83,11 +99,11 @@ struct Finder {
 enum Done {
     No,
     Accept,
-    Cancel,
+    Close(Choice),
 }
 
-impl Finder {
-    fn new(title: &'static str, source: Items, query: &str) -> Self {
+impl<'a> Finder<'a> {
+    fn new(title: &'a str, source: Items, query: &str) -> Self {
         Self {
             title,
             source: Some(source),
@@ -106,7 +122,7 @@ impl Finder {
         }
     }
 
-    fn run(&mut self) -> io::Result<Option<String>> {
+    fn run(&mut self) -> io::Result<Choice> {
         let mut changed = true;
         loop {
             changed |= self.receive();
@@ -116,7 +132,8 @@ impl Finder {
             if self.accept.is_some() && !more && (self.source.is_none() || !self.found.is_empty()) {
                 self.sort();
                 let found = self.found.get(self.chosen);
-                return Ok(found.map(|(_, at)| self.items[*at as usize].clone()));
+                let found = found.map(|(_, at)| self.items[*at as usize].clone());
+                return Ok(found.map_or(Choice::Nothing, Choice::Item));
             }
             // Sorting a long list takes time, so not after every piece.
             let due = !more || self.drawn.is_none_or(|(at, _)| at.elapsed() > FRAME);
@@ -143,7 +160,7 @@ impl Finder {
             match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => match self.key(key) {
                     Done::No => {}
-                    Done::Cancel => return Ok(None),
+                    Done::Close(choice) => return Ok(choice),
                     Done::Accept => self.accept = Some(Instant::now()),
                 },
                 Event::Paste(text) => {
@@ -214,8 +231,9 @@ impl Finder {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL) && !alt;
         match key.code {
             KeyCode::Enter => return Done::Accept,
-            KeyCode::Esc => return Done::Cancel,
-            KeyCode::Char('c' | 'g' | 'd') if ctrl => return Done::Cancel,
+            KeyCode::Char('c') if ctrl => return Done::Close(Choice::Interrupted),
+            KeyCode::Esc => return Done::Close(Choice::Nothing),
+            KeyCode::Char('g' | 'd') if ctrl => return Done::Close(Choice::Nothing),
             KeyCode::Down | KeyCode::Tab => self.chosen += 1,
             KeyCode::Char('n' | 'j') if ctrl => self.chosen += 1,
             KeyCode::Up | KeyCode::BackTab => self.chosen = self.chosen.saturating_sub(1),

@@ -76,7 +76,7 @@ pub const MODULES: &[(&str, &[&str])] = &[
             "write",
         ],
     ),
-    ("io", &["input"]),
+    ("io", &["choose", "confirm", "input", "read_line"]),
     (
         "os",
         &["distro", "hostname", "name", "open", "user", "version"],
@@ -255,7 +255,14 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
         ("fs", "symlink") => (vec![Str, Str], done(), B::Symlink),
         ("env", "current_dir") => (vec![], Type::result(Path), B::CurrentDir),
         ("env", "set_current_dir") => (vec![Str], done(), B::SetCurrentDir),
-        ("io", "input") => (vec![], Type::option(Str), B::Input),
+        ("io", "confirm") => (vec![Str], Type::result(Bool), B::Confirm),
+        ("io", "input") => (vec![Str], Type::result(Str), B::Input),
+        ("io", "choose") => {
+            let item = types.fresh();
+            let ret = Type::result(Type::option(item.clone()));
+            (vec![Str, Type::list(item)], ret, B::Choose)
+        }
+        ("io", "read_line") => (vec![], Type::result(Type::option(Str)), B::ReadLine),
         ("os", "name") => (vec![], Str, B::OsName),
         ("os", "distro") => (vec![], Type::option(Str), B::OsDistro),
         ("os", "version") => (vec![], Type::option(Str), B::OsVersion),

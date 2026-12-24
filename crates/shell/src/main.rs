@@ -1,5 +1,6 @@
 //! The interactive shell.
 
+mod ask;
 mod commands;
 mod complete;
 mod dirs;

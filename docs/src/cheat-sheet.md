@@ -20,7 +20,10 @@ The same things in three shells. In rsh, most of what can fail gives a `Result`,
 | Show | `echo "$text"` | `echo $text` | `print(text);` |
 | Show in colour | `printf '\033[31m%s\033[0m\n' "$text"` | `set_color red; echo $text; set_color normal` | `print(style::red(text));` |
 | Show an error | `echo "$text" >&2` | `echo $text >&2` | `eprint(text);` |
-| Read a line | `read -r line` | `read line` | `io::input()` |
+| Read a line | `read -r line` | `read line` | `io::read_line()?` |
+| Ask for text | `read -rp "Name: " name` | `read -P "Name: " name` | `let name = io::input("Name:")?;` |
+| Ask yes or no | `read -rp "Go? " a; [[ $a == y ]]` | `read -P "Go? " a; test $a = y` | `io::confirm("Go?")?` |
+| Choose one | `select f in *; do break; done` | `ls \| fzf` | `io::choose("File", fs::glob("*")?)?` |
 
 ## Lists
 

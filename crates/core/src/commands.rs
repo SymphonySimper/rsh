@@ -47,6 +47,13 @@ pub trait Host {
         env: &BTreeMap<String, String>,
     ) -> Result<Option<Exit>, Failed>;
 
+    /// Asks the user for one line. `None` if they give none, or press Ctrl+C,
+    /// which also sets the interrupt.
+    fn ask(&mut self, question: &str) -> Result<Option<String>, Failed>;
+
+    /// Lets the user choose one of these, in the same way.
+    fn choose(&mut self, question: &str, items: Vec<String>) -> Result<Option<String>, Failed>;
+
     /// Turns off a command of the shell.
     fn disable(&mut self, name: &str) -> Result<(), String>;
 }

@@ -14,6 +14,7 @@ use std::thread::JoinHandle;
 
 use rsh_core::{Exit, Failed, Host, Step};
 
+use crate::ask;
 use crate::commands::{COMMANDS, FILES};
 use crate::dirs::{Dirs, matching};
 use crate::files;
@@ -438,6 +439,20 @@ impl Host for State {
             self.interrupt.store(true, Ordering::Relaxed);
         }
         Ok(exit)
+    }
+
+    fn ask(&mut self, question: &str) -> Result<Option<String>, Failed> {
+        if !self.attended {
+            return no_keyboard("a question");
+        }
+        ask::line(question, &self.interrupt)
+    }
+
+    fn choose(&mut self, question: &str, items: Vec<String>) -> Result<Option<String>, Failed> {
+        if !self.attended {
+            return no_keyboard("a question");
+        }
+        ask::choose(question, items, &self.interrupt)
     }
 
     fn disable(&mut self, name: &str) -> Result<(), String> {

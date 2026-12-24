@@ -97,6 +97,14 @@ impl Host for Programs<'_> {
         exit
     }
 
+    fn ask(&mut self, question: &str) -> Result<Option<String>, Failed> {
+        self.0.ask(question)
+    }
+
+    fn choose(&mut self, question: &str, items: Vec<String>) -> Result<Option<String>, Failed> {
+        self.0.choose(question, items)
+    }
+
     fn disable(&mut self, name: &str) -> Result<(), String> {
         self.0.disable(name)
     }

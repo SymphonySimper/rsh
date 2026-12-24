@@ -357,3 +357,18 @@ fn check_looks_for_all_programs() {
     let text = String::from_utf8_lossy(&output.stderr);
     assert!(text.contains("program `rsh-no-such-program` is not installed"));
 }
+
+#[test]
+fn does_not_guess_answers() {
+    let text = "use std::io;
+pub fn push() -> Result<()> { if io::confirm(\"Push?\")? { print(\"pushed\"); } Ok(()) }
+pub fn first() -> Result<()> { print(io::choose(\"Which?\", [1, 2])?.is_some()); Ok(()) }
+pub fn count() -> Result<()> { print(io::read_line()?.is_none()); Ok(()) }";
+    let dir = Dir::new("questions", text);
+    for (command, question) in [("push", "Push? [y/n]"), ("first", "Which? [1-2]")] {
+        let (code, text) = dir.run(command);
+        let message = format!("cannot ask `{question}`: there is no keyboard");
+        assert!(code == 1 && text.contains(&message), "{text}");
+    }
+    dir.prints("count", "true");
+}

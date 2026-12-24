@@ -158,8 +158,10 @@ impl<'s> Compiler<'s> {
         {
             self.optional.push(name.clone());
         }
-        if matches!(builtin.id, Builtin::Print | Builtin::PrintErr)
-            && let ([param], [arg]) = (builtin.params.as_slice(), args)
+        if matches!(
+            builtin.id,
+            Builtin::Print | Builtin::PrintErr | Builtin::Choose
+        ) && let (Some(param), Some(arg)) = (builtin.params.last(), args.last())
         {
             self.show_later.push((arg.span, param.clone()));
         }

@@ -98,3 +98,26 @@ fn main(file: path, empty: bool) -> Result<()> {
 A script can have both: `main` then runs when no command is given, and has no parameters.
 
 Without commands, a `main` without parameters gets all arguments as text from `env::args()`.
+
+## Asking
+
+What a script does not get as an argument, it can ask for:
+
+```rsh
+use std::io;
+
+/// Delete a branch
+fn main(branch: Option<str>) -> Result<()> {
+    let known = cmd!("git branch --format=%(refname:short)").output()?.exit_ok()?.stdout.lines();
+    let branch = match branch {
+        Some(branch) => branch,
+        None => io::choose("Branch", known)?.ok_or("no branch was chosen")?,
+    };
+    if io::confirm("Delete {branch}?")? {
+        cmd!("git branch -D {branch}").status()?.exit_ok()?;
+    }
+    Ok(())
+}
+```
+
+`io::input("Name:")?` asks for text. In the shell, `io::choose` is the finder. An answer is never guessed: without a keyboard, as in CI or a task, a question fails.

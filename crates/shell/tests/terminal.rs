@@ -592,6 +592,52 @@ fn configuration_in_several_files() {
 }
 
 #[test]
+fn asks_questions() {
+    let t = Terminal::new("ask");
+    t.send("\x0cprint(\"<{io::input(\"Name:\").unwrap()}>\")\r");
+    t.until("the question", |s| s.ends_with("\nName:"));
+    t.send("xb\x1b[D\x7fa\r");
+    t.until("the answer", |s| s.contains("\nName: ab\n<ab>\n"));
+    t.send("\x0cio::confirm(\"Go?\").unwrap()\r");
+    t.until("the question", |s| s.ends_with("\nGo? [y/n]"));
+    t.send("what\r");
+    t.until("it again", |s| s.ends_with("what\nGo? [y/n]"));
+    t.send("y\r");
+    t.until("the answer", |s| s.contains("y\ntrue\n"));
+
+    t.send("\x0cio::choose(\"Project\", [\"api\", \"web\", \"docs\"]).unwrap().unwrap()\r");
+    t.until("the finder", |s| {
+        s.contains(" Project ") && s.contains("docs")
+    });
+    t.send("we\r");
+    t.until("the choice", |s| s.ends_with("\nweb\n~\n>"));
+
+    // Ctrl+C stops all of it.
+    t.send("\x0cfor i in 0..3 { print(io::input(\"More?\").is_err()); }\r");
+    t.until("the question", |s| s.ends_with("\nMore?"));
+    t.send("\x03");
+    t.until("the prompt", |s| s.ends_with("\nMore? ^C\n\n~\n>"));
+
+    // Without the shell's editor, as when a script runs on its own.
+    let text = "use std::io;
+        pub fn pick() -> Result<()> {
+            print(\"got {io::choose(\"Which?\", [\"one\", \"two\"])?.unwrap_or(\"none\")}\");
+            Ok(())
+        }";
+    fs::write(t.dir.join("home/run.rsh"), text).expect("a file");
+    t.send("\x0crun pick | cat\r");
+    t.until("the list", |s| {
+        s.ends_with("   1  one\n   2  two\nWhich? [1-2]")
+    });
+    t.send("x\r");
+    t.until("it again", |s| {
+        s.ends_with("`x` is not one of them\nWhich? [1-2]")
+    });
+    t.send("tw\r");
+    t.until("the choice", |s| s.contains("\ngot two\n"));
+}
+
+#[test]
 fn draws_the_prompt_with_a_function() {
     // The configuration knows the shell too, and runs its `main`.
     let main = "fn main() { env::set_var(\"START\", shell::path()); }";

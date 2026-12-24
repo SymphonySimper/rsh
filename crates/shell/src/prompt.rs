@@ -63,6 +63,16 @@ impl Prompt {
         prompt
     }
 
+    /// A question on the row to type on.
+    pub fn asking(question: &str) -> Self {
+        let mark = clean(question);
+        Self {
+            mark_width: width(&mark) + 1,
+            mark: mark + "\x1b[0m ",
+            ..Self::default()
+        }
+    }
+
     fn rows(&self) -> impl Iterator<Item = &[Part]> {
         self.parts.split(|part| *part == Part::NewLine)
     }
