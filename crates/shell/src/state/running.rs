@@ -24,7 +24,8 @@ impl State {
         env: &BTreeMap<String, String>,
     ) -> Result<Part, Failed> {
         if step.external {
-            return program(step, resolve(&step.program, env)?, env);
+            resolve(&step.program, env)?;
+            return step.command(env).map(Part::Program);
         }
         let name = step.program.as_str();
         let from_file = step.redirects.iter().any(|(kind, _)| kind.is_input());
@@ -55,8 +56,8 @@ impl State {
             Some(Err(message)) => Some((message, 2)),
             None => None,
         };
-        let path = resolve(name, env).map_err(|missing| unknown.unwrap_or(missing))?;
-        program(step, path, env)
+        resolve(name, env).map_err(|missing| unknown.unwrap_or(missing))?;
+        step.command(env).map(Part::Program)
     }
 
     /// Gives the terminal to programs until they have ended.
@@ -83,16 +84,6 @@ impl State {
 
 fn name_of(command: &Command) -> String {
     command.get_program().to_string_lossy().into_owned()
-}
-
-/// `path` is where the program was found.
-fn program(step: &Step, path: PathBuf, env: &BTreeMap<String, String>) -> Result<Part, Failed> {
-    let mut step = step.clone();
-    if cfg!(windows) {
-        // Finds `npm.cmd` for `npm`, which Windows itself does not.
-        step.program = path.display().to_string();
-    }
-    step.command(env).map(Part::Program)
 }
 
 /// One part of a pipe.

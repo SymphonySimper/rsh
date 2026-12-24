@@ -177,6 +177,14 @@ impl Step {
     /// The command with its files opened, but no pipes yet.
     pub fn command(&self, env: &BTreeMap<String, String>) -> Result<Command, Failed> {
         let mut command = Command::new(&self.program);
+        if cfg!(windows) {
+            // It is `npm.cmd` in fact, which Windows does not look for.
+            let own = self.env.iter().rfind(|(name, _)| name == "PATH");
+            let path = own.map(|(_, path)| path).or_else(|| env.get("PATH"));
+            if let Some(found) = find_program(&self.program, path.map(String::as_str)) {
+                command = Command::new(found);
+            }
+        }
         command.args(&self.args).envs(env);
         command.envs(self.env.iter().map(|(name, value)| (name, value)));
         if let Some(dir) = &self.dir {
@@ -453,4 +461,28 @@ fn is_program(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn is_program(path: &Path) -> bool {
     path.is_file()
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_batch_files() {
+        let dir = std::env::temp_dir().join(format!("rsh-batch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        std::fs::write(dir.join("greet.cmd"), "@echo hello %1\r\n").expect("a file");
+        let step = Step {
+            external: true,
+            program: "greet".to_owned(),
+            args: vec!["you".to_owned()],
+            redirects: Vec::new(),
+            env: Vec::new(),
+            dir: None,
+        };
+        let path = dir.display().to_string();
+        let output = output(&[step], &BTreeMap::from([("PATH".to_owned(), path)]));
+        std::fs::remove_dir_all(&dir).expect("removed");
+        assert_eq!(output.expect("it starts").stdout.trim(), "hello you");
+    }
 }
