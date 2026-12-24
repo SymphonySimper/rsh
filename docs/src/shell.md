@@ -23,11 +23,11 @@ You can draw it with a function of your own. Put it in your [configuration](#con
 
 ```rsh
 shell::set_prompt(|p| {
-    p.add(color::bold(color::blue(shell::path())));
-    p.slow(|| color::purple(shell::branch().unwrap_or("")));
+    p.add(style::bold(style::blue(shell::path())));
+    p.slow(|| style::purple(shell::branch().unwrap_or("")));
     p.new_line();
-    let mark = if shell::status() == 0 { color::blue(">") } else { color::red(">") };
-    p.add(color::bold(mark));
+    let mark = if shell::status() == 0 { style::blue(">") } else { style::red(">") };
+    p.add(style::bold(mark));
 });
 ```
 
@@ -35,12 +35,12 @@ shell::set_prompt(|p| {
 - `p.slow(|| ...)` is for what takes time, such as reading a file or running a program. It runs in the background, and is filled in when it is there.
 - `p.new_line()` goes on in a new row. You type on the last one.
 
-There is a space between parts, and an empty one is left out. [`color`](functions.md#color-red) has the colours, and [`shell`](functions.md#shell-status) knows the path, the branch and the status. You can use everything else too:
+There is a space between parts, and an empty one is left out. [`style`](functions.md#style-red) has the colours and bold text, and [`shell`](functions.md#shell-status) knows the path, the branch and the status. You can use everything else too:
 
 ```rsh
 fn cluster() -> str {
     match $(kubectl config current-context) {
-        Ok(name) => color::cyan(name),
+        Ok(name) => style::cyan(name),
         Err(_) => "",
     }
 }

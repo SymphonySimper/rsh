@@ -26,12 +26,6 @@ pub const SHELL: &str = "shell";
 
 /// The modules of `std`, and the functions in them.
 pub const MODULES: &[(&str, &[&str])] = &[
-    (
-        "color",
-        &[
-            "red", "green", "yellow", "blue", "purple", "cyan", "grey", "bold",
-        ],
-    ),
     ("env", &["args", "get", "set", "home", "temp_dir"]),
     (
         "fs",
@@ -43,6 +37,12 @@ pub const MODULES: &[(&str, &[&str])] = &[
     ("io", &["input"]),
     ("program", &["has"]),
     (SHELL, &["status", "path", "branch", "set_prompt"]),
+    (
+        "style",
+        &[
+            "red", "green", "yellow", "blue", "purple", "cyan", "grey", "bold",
+        ],
+    ),
     ("task", &["spawn"]),
     ("time", &["sleep"]),
 ];
@@ -170,14 +170,6 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
         ("", "eprint") => (vec![types.fresh()], Unit, B::PrintErr),
         ("", "exit") => (vec![Int], Never, B::Exit),
         ("", "path") => (vec![Str], Path, B::Path),
-        ("color", "red") => (vec![Str], Str, B::Red),
-        ("color", "green") => (vec![Str], Str, B::Green),
-        ("color", "yellow") => (vec![Str], Str, B::Yellow),
-        ("color", "blue") => (vec![Str], Str, B::Blue),
-        ("color", "purple") => (vec![Str], Str, B::Purple),
-        ("color", "cyan") => (vec![Str], Str, B::Cyan),
-        ("color", "grey") => (vec![Str], Str, B::Grey),
-        ("color", "bold") => (vec![Str], Str, B::Bold),
         ("env", "args") => (vec![], Type::list(Str), B::Args),
         ("env", "get") => (vec![Str], Type::option(Str), B::Env),
         ("env", "set") => (vec![Str, Str], Unit, B::SetEnv),
@@ -207,6 +199,14 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
             let draw = Type::func(vec![Type::Prompt], Unit);
             (vec![draw], Unit, B::SetPrompt)
         }
+        ("style", "red") => (vec![Str], Str, B::Red),
+        ("style", "green") => (vec![Str], Str, B::Green),
+        ("style", "yellow") => (vec![Str], Str, B::Yellow),
+        ("style", "blue") => (vec![Str], Str, B::Blue),
+        ("style", "purple") => (vec![Str], Str, B::Purple),
+        ("style", "cyan") => (vec![Str], Str, B::Cyan),
+        ("style", "grey") => (vec![Str], Str, B::Grey),
+        ("style", "bold") => (vec![Str], Str, B::Bold),
         ("task", "spawn") => {
             let out = types.fresh();
             let work = Type::func(vec![], out.clone());

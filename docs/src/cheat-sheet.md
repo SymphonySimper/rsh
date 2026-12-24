@@ -18,7 +18,7 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 | Remove an ending | `${file%.txt}` | `string replace -r '\.txt$' '' $file` | `file.strip_suffix(".txt")` |
 | Split | `IFS=, read -ra parts <<< "$text"` | `string split , $text` | `text.split(",")` |
 | Show | `echo "$text"` | `echo $text` | `print(text);` |
-| Show in colour | `printf '\033[31m%s\033[0m\n' "$text"` | `set_color red; echo $text; set_color normal` | `print(color::red(text));` |
+| Show in colour | `printf '\033[31m%s\033[0m\n' "$text"` | `set_color red; echo $text; set_color normal` | `print(style::red(text));` |
 | Show an error | `echo "$text" >&2` | `echo $text >&2` | `eprint(text);` |
 | Read a line | `read -r line` | `read line` | `io::input()` |
 
