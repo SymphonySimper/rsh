@@ -31,6 +31,33 @@ pub const GROUPS: &[Group] = reference! {
         /// ```
         path(text);
     }
+    "color" "`color`: colours for the terminal" {
+        /// Text in red, in the terminal's own shade.
+        ///
+        /// If the output goes to a file or a program, or `NO_COLOR` is set, these functions give the text as it is.
+        ///
+        /// ```rsh
+        /// use std::color;
+        ///
+        /// let missing = 3;
+        /// print("{color::red("error")}: {missing} files are missing");
+        /// ```
+        red(text);
+        /// Text in green, in the terminal's own shade.
+        green(text);
+        /// Text in yellow, in the terminal's own shade.
+        yellow(text);
+        /// Text in blue, in the terminal's own shade.
+        blue(text);
+        /// Text in purple, in the terminal's own shade.
+        purple(text);
+        /// Text in cyan, in the terminal's own shade.
+        cyan(text);
+        /// Text in grey, in the terminal's own shade.
+        grey(text);
+        /// Bold text. Works together with a colour: `color::bold(color::red(text))`.
+        bold(text);
+    }
     "env" "`env`: arguments, variables and places" {
         /// The arguments that the script was started with, without its own name.
         args();

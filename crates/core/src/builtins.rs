@@ -2,10 +2,10 @@
 
 use std::cmp::Ordering;
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, IsTerminal, Write};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::atomic;
+use std::sync::{LazyLock, atomic};
 use std::time::{Duration, Instant};
 
 use crate::bytecode::Builtin as B;
@@ -111,6 +111,15 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             let path = vm.env.get("PATH").map(String::as_str);
             Value::Bool(find_program(typed!(vm.reg(base), Str), path).is_some())
         }
+
+        B::Red => colour(&arg!(0, Str), "31"),
+        B::Green => colour(&arg!(0, Str), "32"),
+        B::Yellow => colour(&arg!(0, Str), "33"),
+        B::Blue => colour(&arg!(0, Str), "34"),
+        B::Purple => colour(&arg!(0, Str), "35"),
+        B::Cyan => colour(&arg!(0, Str), "36"),
+        B::Grey => colour(&arg!(0, Str), "90"),
+        B::Bold => colour(&arg!(0, Str), "1"),
 
         B::Cwd => match std::env::current_dir() {
             Ok(dir) => path_value(vm, &dir),
@@ -507,6 +516,17 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         B::Floor => Value::Float(arg!(0, Float).floor()),
         B::AbsFloat => Value::Float(arg!(0, Float).abs()),
     })
+}
+
+fn colour(text: &str, code: &str) -> Value {
+    /// Escape codes only help a person who looks at a terminal.
+    static SHOWN: LazyLock<bool> = LazyLock::new(|| {
+        std::env::var_os("NO_COLOR").is_none_or(|set| set.is_empty()) && io::stdout().is_terminal()
+    });
+    if *SHOWN && !text.is_empty() {
+        return Value::str(format!("\x1b[{code}m{text}\x1b[0m"));
+    }
+    Value::str(text)
 }
 
 fn option(value: Option<Value>) -> Value {

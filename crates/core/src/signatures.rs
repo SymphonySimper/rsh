@@ -23,6 +23,12 @@ const PRELUDE: &[&str] = &["print", "eprint", "exit", "path"];
 
 /// The modules of `std`, and the functions in them.
 pub const MODULES: &[(&str, &[&str])] = &[
+    (
+        "color",
+        &[
+            "red", "green", "yellow", "blue", "purple", "cyan", "grey", "bold",
+        ],
+    ),
     ("env", &["args", "get", "set", "home", "temp_dir"]),
     (
         "fs",
@@ -159,6 +165,14 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
         ("", "eprint") => (vec![types.fresh()], Unit, B::PrintErr),
         ("", "exit") => (vec![Int], Never, B::Exit),
         ("", "path") => (vec![Str], Path, B::Path),
+        ("color", "red") => (vec![Str], Str, B::Red),
+        ("color", "green") => (vec![Str], Str, B::Green),
+        ("color", "yellow") => (vec![Str], Str, B::Yellow),
+        ("color", "blue") => (vec![Str], Str, B::Blue),
+        ("color", "purple") => (vec![Str], Str, B::Purple),
+        ("color", "cyan") => (vec![Str], Str, B::Cyan),
+        ("color", "grey") => (vec![Str], Str, B::Grey),
+        ("color", "bold") => (vec![Str], Str, B::Bold),
         ("env", "args") => (vec![], Type::list(Str), B::Args),
         ("env", "get") => (vec![Str], Type::option(Str), B::Env),
         ("env", "set") => (vec![Str, Str], Unit, B::SetEnv),
