@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Refuses commits that break a rule. Each one is checked out and tested by
+# itself, so changes that are not committed cannot hide a mistake.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+remote=$1
+commits=()
+while read -r _ new _ _; do
+    if [[ $new =~ ^0+$ ]]; then continue; fi # Deletes a branch.
+    mapfile -t -O "${#commits[@]}" commits < <(git rev-list --reverse "$new" --not --remotes="$remote")
+done
+if [ ${#commits[@]} -eq 0 ]; then exit; fi
+scripts/check-commits.sh "${commits[@]}"
+
+# Git tells its hooks where the repository is, which would mislead the tests.
+unset $(git rev-parse --local-env-vars)
+# Not in this directory, where Clippy would find the settings of now.
+place=${XDG_CACHE_HOME:-$HOME/.cache}/rsh-push
+tree=$place/tree
+export CARGO_TARGET_DIR=$place/build
+[ -e "$tree/.git" ] || { git worktree prune && git worktree add --quiet --force --detach "$tree"; }
+for commit in "${commits[@]}"; do
+    git log -1 --format='testing %h %s' "$commit" >&2
+    git -C "$tree" checkout --quiet --force --detach "$commit"
+    if ! output=$(cd "$tree" && just test 2>&1 </dev/null); then
+        tail -n 60 <<<"$output" >&2
+        echo "not pushed: the tests of $(git log -1 --format=%h "$commit") fail" >&2
+        exit 1
+    fi
+done

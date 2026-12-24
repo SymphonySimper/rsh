@@ -9,16 +9,22 @@ build:
     RUSTFLAGS="-C target-feature=+crt-static -L native=$(nix build --no-link --print-out-paths nixpkgs#glibc.static)/lib" \
         cargo build --release -p rsh-run -p rsh-shell --target {{ target }}
 
-# Run every test and lint
-test:
-    scripts/check-sizes.sh
-    cargo test --workspace --quiet
+# Run every test and check; git also does so before a push
+test: hooks
+    scripts/check-repo.sh
+    cargo fmt --check
     cargo clippy --workspace --all-targets --quiet -- -D warnings
+    cargo test --workspace --quiet
 
 # Check the code for Windows, and run the tests that work in Wine
 test-windows:
     scripts/windows.sh clippy --workspace --all-targets --quiet -- -D warnings
     scripts/windows.sh test --quiet -p rsh-core -p rsh-shell --lib --bins
+
+# Let git check commits
+[private]
+hooks:
+    git config core.hooksPath scripts/hooks
 
 # Compare speed and memory with bash and dash
 bench: build
