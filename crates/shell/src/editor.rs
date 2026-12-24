@@ -14,7 +14,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::complete::{Completions, Item};
 use crate::history::History;
-use crate::prompt::{MARK, MARK_WIDTH, Prompt};
+use crate::prompt::Prompt;
 use crate::{finder, line};
 
 /// The most rows of a list to show at once.
@@ -523,9 +523,8 @@ impl Editor<'_> {
     fn layout(&self, width: usize) -> Layout {
         let mut layout = Layout {
             text: String::new(),
-            // The first row is the title.
-            row: 1,
-            col: MARK_WIDTH,
+            row: usize::from(self.prompt.has_title()),
+            col: self.prompt.mark().1,
             cursor: (0, 0),
             width,
         };
@@ -554,8 +553,11 @@ impl Editor<'_> {
         if self.row > 0 {
             queue!(out, MoveUp(self.row as u16))?;
         }
-        let title = self.prompt.title(width);
-        write!(out, "\r{title}\x1b[K\r\n{MARK}{}", layout.text)?;
+        write!(out, "\r")?;
+        if self.prompt.has_title() {
+            write!(out, "{}\x1b[K\r\n", self.prompt.title(width))?;
+        }
+        write!(out, "{}{}", self.prompt.mark().0, layout.text)?;
         let mut end = layout.row;
         for row in self.list_rows(width, height.saturating_sub(layout.row + 2)) {
             write!(out, "\x1b[K\r\n{row}")?;

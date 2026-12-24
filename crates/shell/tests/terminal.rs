@@ -54,6 +54,7 @@ impl Terminal {
         if use_pty {
             command.env("RSH_PTY", "1");
         }
+        command.env_remove("RSH_PROMPT");
         let child = pair.slave.spawn_command(command).expect("the shell");
         let mut output = pair.master.try_clone_reader().expect("output");
         let input: Writer = Arc::new(Mutex::new(pair.master.take_writer().expect("input")));
@@ -275,6 +276,17 @@ fn enter_alone_gives_a_prompt() {
     let t = Terminal::new("enter", false);
     assert_eq!(t.run(""), "");
     assert_eq!(t.run("echo hi"), "hi");
+}
+
+#[test]
+fn follows_the_prompt_format() {
+    let t = Terminal::new("prompt", false);
+    t.send("\x0cset_env(\"RSH_PROMPT\", \"path status $\")\r");
+    t.until("one row", |s| s.ends_with("\n~ $"));
+    t.send("\x0cfalse\r");
+    t.until("the status", |s| s == "~ $ false\n~ 1 $");
+    t.send("abc\x1b[D\x1b[DX");
+    t.until("the text", |s| s.ends_with("~ 1 $ aXbc"));
 }
 
 #[test]

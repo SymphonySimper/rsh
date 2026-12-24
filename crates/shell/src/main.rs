@@ -117,7 +117,9 @@ fn run() -> io::Result<i32> {
         }
         fresh_row()?;
         shell.state.prepare();
-        let mut prompt = Prompt::new(shell.state.job_count(), shell.status);
+        let format = shell.session.env().get(prompt::VARIABLE).cloned();
+        let format = format.or_else(|| std::env::var(prompt::VARIABLE).ok());
+        let mut prompt = Prompt::new(format.as_deref(), shell.status);
         let start = std::mem::take(&mut line);
         match editor::read(&mut prompt, &history, &mut shell, start)? {
             Read::End => shell.run_line("exit"),
@@ -177,6 +179,7 @@ impl Shell {
 
     fn run_line(&mut self, line: &str) {
         self.state.interrupt.store(false, Ordering::Relaxed);
+        self.state.last = self.status;
         let before = std::env::current_dir().ok();
         if line::is_code(line, |name| self.session.is_variable(name)) {
             self.run_code(line, "input");

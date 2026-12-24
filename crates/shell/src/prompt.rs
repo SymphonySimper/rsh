@@ -1,4 +1,4 @@
-//! The prompt: where you are on one row, and `>` on the next.
+//! The prompt: by default where you are on one row, and `>` on the next.
 //!
 //! It is drawn at once. The git branch comes from another thread, because on a
 //! network drive even one small file can take long. It is last on its row, so
@@ -17,46 +17,105 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// and it nearly always avoids drawing twice.
 const PATIENCE: Duration = Duration::from_millis(3);
 
-const PATH: &str = "1;34";
-const JOBS: &str = "33";
-const STATUS: &str = "31";
-const BRANCH: &str = "35";
+/// The variable that says what the prompt looks like.
+pub const VARIABLE: &str = "RSH_PROMPT";
+const USUAL: &str = "path branch newline >";
+
+const COLOURS: [(&str, &str); 8] = [
+    ("red", "31"),
+    ("green", "32"),
+    ("yellow", "33"),
+    ("blue", "34"),
+    ("purple", "35"),
+    ("cyan", "36"),
+    ("grey", "90"),
+    ("plain", "0"),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Path,
+    Branch,
+    Other,
+}
+
+struct Part {
+    kind: Kind,
+    colour: &'static str,
+    text: String,
+}
 
 #[derive(Default)]
 pub struct Prompt {
-    path: String,
-    notes: Vec<(&'static str, String)>,
-    branch: Option<String>,
+    /// The row above the one to type on, if there is one.
+    title: Option<Vec<Part>>,
+    /// What comes before the text, and the columns it takes.
+    mark: String,
+    mark_width: usize,
     waiting: Option<Receiver<Option<String>>>,
 }
 
-/// What `>` looks like, and the columns it takes.
-pub const MARK: &str = "\x1b[1;34m>\x1b[0m ";
-pub const MARK_WIDTH: usize = 2;
-
 impl Prompt {
-    pub fn new(jobs: usize, status: i32) -> Self {
+    /// Words in the format stand for parts of the prompt, and anything else is
+    /// shown as it is.
+    pub fn new(format: Option<&str>, status: i32) -> Self {
+        let format = format.unwrap_or(USUAL);
         let here = std::env::current_dir().unwrap_or_default();
-        let mut notes = Vec::new();
-        if jobs > 0 {
-            notes.push((JOBS, format!("[{jobs}]")));
-        }
-        if status != 0 {
-            notes.push((STATUS, status.to_string()));
-        }
+        let mut words = format.split_whitespace();
+        let title = format.split_whitespace().any(|word| word == "newline");
+        let title = title.then(|| {
+            let above = words.by_ref().take_while(|word| *word != "newline");
+            above.filter_map(|word| part(word, &here, status)).collect()
+        });
+        let row = words.filter(|word| *word != "newline");
+        let row: Vec<Part> = row.filter_map(|word| part(word, &here, status)).collect();
+
+        let parts = title.iter().flatten().chain(&row);
+        let has_branch = parts.map(|part| part.kind).any(|kind| kind == Kind::Branch);
         let mut prompt = Self {
-            path: shorten_home(&here).replace(char::is_control, "?"),
-            notes,
-            branch: None,
-            waiting: ask_branch(here),
+            title,
+            waiting: has_branch.then(|| ask_branch(here)).flatten(),
+            ..Self::default()
         };
+        let mut branch = None;
         if let Some(waiting) = &prompt.waiting
-            && let Ok(branch) = waiting.recv_timeout(PATIENCE)
+            && let Ok(found) = waiting.recv_timeout(PATIENCE)
         {
-            prompt.branch = branch;
+            branch = found;
             prompt.waiting = None;
         }
+        prompt.set_mark(row, branch.as_deref(), status);
+        prompt.set_branch(branch);
         prompt
+    }
+
+    /// The last part turns red after a failure.
+    fn set_mark(&mut self, mut row: Vec<Part>, branch: Option<&str>, status: i32) {
+        if let Some(last) = row.last_mut().filter(|part| part.kind == Kind::Other) {
+            last.colour = if status == 0 { last.colour } else { "31" };
+        }
+        for part in &mut row {
+            if part.kind == Kind::Branch {
+                part.text = branch.unwrap_or_default().to_owned();
+            }
+            if !part.text.is_empty() {
+                self.mark += &format!("\x1b[{}m{}\x1b[0m ", bold(part), part.text);
+                self.mark_width += part.text.width() + 1;
+            }
+        }
+    }
+
+    fn set_branch(&mut self, branch: Option<String>) -> bool {
+        // On the row with the text, a late one would push the text away.
+        let mut parts = self.title.iter_mut().flatten();
+        let place = parts.find(|part| part.kind == Kind::Branch);
+        match (place, branch) {
+            (Some(place), Some(branch)) => {
+                place.text = branch;
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn is_waiting(&self) -> bool {
@@ -70,9 +129,8 @@ impl Prompt {
         };
         match waiting.try_recv() {
             Ok(branch) => {
-                self.branch = branch;
                 self.waiting = None;
-                self.branch.is_some()
+                self.set_branch(branch)
             }
             Err(TryRecvError::Empty) => false,
             Err(TryRecvError::Disconnected) => {
@@ -82,23 +140,72 @@ impl Prompt {
         }
     }
 
+    pub fn has_title(&self) -> bool {
+        self.title.is_some()
+    }
+
+    /// What comes before the text, and how many columns that takes.
+    pub fn mark(&self) -> (&str, usize) {
+        (&self.mark, self.mark_width)
+    }
+
     /// The first row, in at most `width` columns.
     pub fn title(&self, width: usize) -> String {
-        let notes: usize = self.notes.iter().map(|(_, text)| text.width() + 1).sum();
-        let path = cut_start(&self.path, width.saturating_sub(notes));
-        let mut left = width.saturating_sub(notes + path.width());
-        let mut title = format!("\x1b[{PATH}m{path}\x1b[0m");
-        for (colour, text) in &self.notes {
-            title += &format!(" \x1b[{colour}m{text}\x1b[0m");
-        }
-        if let Some(branch) = &self.branch {
-            left = left.saturating_sub(1);
-            if branch.width() <= left {
-                title += &format!(" \x1b[{BRANCH}m{branch}\x1b[0m");
+        let parts = self.title.iter().flatten();
+        let parts: Vec<&Part> = parts.filter(|part| !part.text.is_empty()).collect();
+        // The path gets what the others leave, except for the branch, which
+        // must not change it by arriving late.
+        let fixed = parts.iter().filter(|part| part.kind == Kind::Other);
+        let fixed: usize = fixed.map(|part| part.text.width() + 1).sum();
+        let mut left = width;
+        let mut title = String::new();
+        for part in parts {
+            let text = match part.kind {
+                Kind::Path => cut_start(&part.text, width.saturating_sub(fixed)),
+                _ => part.text.clone(),
+            };
+            let space = usize::from(!title.is_empty());
+            if text.width() + space > left {
+                continue;
             }
+            left -= text.width() + space;
+            title += &" ".repeat(space);
+            title += &format!("\x1b[{}m{text}\x1b[0m", bold(part));
         }
         title
     }
+}
+
+/// The path and the mark stand out.
+fn bold(part: &Part) -> String {
+    let bold = part.kind == Kind::Path || part.colour == MARK_COLOUR || part.colour == "31";
+    let bold = if bold { "1;" } else { "" };
+    format!("{bold}{}", part.colour)
+}
+
+const MARK_COLOUR: &str = "34";
+
+/// `None` for a part that has nothing to show.
+fn part(word: &str, here: &Path, status: i32) -> Option<Part> {
+    let coloured = word.rsplit_once(':').and_then(|(word, colour)| {
+        let known = COLOURS.iter().find(|(name, _)| *name == colour)?;
+        Some((word, known.1)).filter(|(word, _)| !word.is_empty())
+    });
+    let (name, colour) = coloured.map_or((word, None), |(word, colour)| (word, Some(colour)));
+    let set = |name: &str| std::env::var(name).ok();
+    let (kind, usual, text) = match name {
+        "path" => (Kind::Path, MARK_COLOUR, shorten_home(here)),
+        "branch" => (Kind::Branch, "35", String::new()),
+        "status" if status == 0 => return None,
+        "status" => (Kind::Other, "31", status.to_string()),
+        "user" => (Kind::Other, "32", set("USER").or_else(|| set("USERNAME"))?),
+        _ => (Kind::Other, MARK_COLOUR, name.to_owned()),
+    };
+    Some(Part {
+        kind,
+        colour: colour.unwrap_or(usual),
+        text: text.replace(char::is_control, "?"),
+    })
 }
 
 pub fn shorten_home(path: &Path) -> String {
@@ -180,16 +287,30 @@ mod tests {
     fn fits_the_row() {
         assert_eq!(cut_start("~/projects/alpha", 16), "~/projects/alpha");
         assert_eq!(cut_start("~/projects/alpha", 7), "…/alpha");
-        let mut prompt = Prompt {
-            path: "~/src".to_owned(),
-            notes: vec![(STATUS, "1".to_owned())],
-            branch: None,
-            waiting: None,
-        };
+        let mut prompt = Prompt::new(Some("path status branch newline >"), 1);
+        prompt.waiting = None;
+        let title = prompt.title.as_mut().expect("a title");
+        title[0].text = "~/src".to_owned();
+        title[2].text = String::new();
         let before = prompt.title(20);
-        prompt.branch = Some("main".to_owned());
+        assert!(prompt.set_branch(Some("main".to_owned())));
         // A late branch only adds to the end.
         assert!(prompt.title(20).starts_with(&before));
         assert_eq!(prompt.title(10), before);
+    }
+
+    #[test]
+    fn follows_the_format() {
+        let mark = |format, status| {
+            let prompt = Prompt::new(Some(format), status);
+            assert!(!prompt.has_title());
+            (prompt.mark.replace('\x1b', ""), prompt.mark_width)
+        };
+        assert_eq!(mark("$", 0), ("[1;34m$[0m ".to_owned(), 2));
+        assert_eq!(mark("$:green", 0), ("[32m$[0m ".to_owned(), 2));
+        // Red after a failure, whatever it usually is.
+        assert_eq!(mark("$:green", 7), ("[1;31m$[0m ".to_owned(), 2));
+        assert_eq!(mark("status a:b", 7).1, 6);
+        assert!(Prompt::new(None, 0).has_title());
     }
 }

@@ -16,9 +16,25 @@ A line is code if it starts like code, as in `let`, `for` or `name(...)`. Everyt
 
 ## The prompt
 
-The first row is the current directory, then the number of programs in the background, the status of the last command if it failed, and the git branch. You type on the second row.
+The first row is the current directory and the git branch. You type on the second row. The `>` is red if the last line failed, and `status` shows the exit status.
 
 The prompt never waits for git. In a slow repository, the branch appears at the end of its row a moment later, and nothing else moves. Colours are those of your terminal, so the prompt fits its theme.
+
+To change it, set `RSH_PROMPT` in the [configuration](#configuration). This is the usual one:
+
+```rsh
+set_env("RSH_PROMPT", "path branch newline >");
+```
+
+| Word | Shows |
+| --- | --- |
+| `path` | the current directory |
+| `branch` | the git branch |
+| `status` | the exit status, if the last line failed |
+| `user` | your name |
+| `newline` | what follows is on the row you type on |
+
+Anything else is shown as it is. Add a colour after a colon: `path:green`. There are `red`, `green`, `yellow`, `blue`, `purple`, `cyan`, `grey` and `plain`. Leave out `branch` for a prompt without it, or `newline` for a prompt on one row, as in `"path $"`. On one row, a branch that takes long to find is left out, as it would push what you type away.
 
 ## Completion
 

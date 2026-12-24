@@ -2,7 +2,7 @@
 //! documentation.
 
 /// Name, usage and description of commands that act on the shell itself.
-pub const COMMANDS: [(&str, &str, &str); 11] = [
+pub const COMMANDS: [(&str, &str, &str); 12] = [
     (
         "cd",
         "[dir]",
@@ -20,6 +20,7 @@ pub const COMMANDS: [(&str, &str, &str); 11] = [
         "[number]",
         "Let a paused program go on in the background",
     ),
+    ("status", "", "Show the exit status of the last line"),
     (
         "learn",
         "<program>",

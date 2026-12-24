@@ -56,6 +56,8 @@ pub struct State {
     previous: Option<PathBuf>,
     jobs: Vec<Job>,
     warned: bool,
+    /// The status of the last line.
+    pub last: i32,
     /// Give each program a terminal of its own.
     use_pty: bool,
     spare: Option<JoinHandle<Result<pty::Spare, String>>>,
@@ -82,6 +84,7 @@ impl State {
             previous: None,
             jobs: Vec::new(),
             warned: false,
+            last: 0,
             // Elsewhere only to try it out.
             use_pty: cfg!(windows) || std::env::var_os("RSH_PTY").is_some(),
             spare: None,
@@ -94,10 +97,6 @@ impl State {
 
     pub fn interrupted(&self) -> bool {
         self.interrupt.load(Ordering::Relaxed)
-    }
-
-    pub fn job_count(&self) -> usize {
-        self.jobs.len()
     }
 
     pub fn job_ids(&self) -> impl Iterator<Item = (String, String)> {
@@ -341,6 +340,7 @@ impl State {
                     return Some(Err((why.to_owned(), 1)));
                 }
             }
+            "status" => out = format!("{}\n", self.last),
             "jobs" => {
                 for job in &self.jobs {
                     let state = if job.paused { "paused " } else { "running" };
