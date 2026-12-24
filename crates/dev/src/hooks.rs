@@ -15,6 +15,11 @@ pub fn install() -> Result<(), String> {
             let key = format!("hook.rsh-{event}.{key}");
             run(git().args(["config", "set", "--all", &key, value]))?;
         }
+        // Older ones ignore these settings without a word.
+        let listed = read(git().args(["hook", "list", event])).unwrap_or_default();
+        if !listed.contains(&format!("rsh-{event}")) {
+            return Err("git does not run the hooks in its settings: update git".to_owned());
+        }
     }
     Ok(())
 }
