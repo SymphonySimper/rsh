@@ -194,7 +194,7 @@ impl Editor<'_> {
             }
             KeyCode::Char('t') if ctrl => {
                 self.close_list();
-                if let Some(path) = finder::choose(finder::files(false), "")? {
+                if let Some(path) = finder::choose("Files", finder::files(false), "")? {
                     let quote = line::partial(&self.line[..self.at]).quote;
                     let path = line::escape(&path, quote);
                     self.insert(path.trim_start_matches(['"', '\'']));
@@ -203,7 +203,7 @@ impl Editor<'_> {
             }
             KeyCode::Char('c') if alt => {
                 self.close_list();
-                if let Some(dir) = finder::choose(finder::files(true), "")? {
+                if let Some(dir) = finder::choose("Directories", finder::files(true), "")? {
                     return Ok(Done::Go(dir));
                 }
             }
@@ -398,7 +398,7 @@ impl Editor<'_> {
     fn find_line(&mut self) -> io::Result<()> {
         let recent = self.history.entries().iter().rev().cloned();
         let items = finder::from_list(recent.collect());
-        if let Some(line) = finder::choose(items, &self.line)? {
+        if let Some(line) = finder::choose("History", items, &self.line)? {
             self.line = line;
             self.at = self.line.len();
         }

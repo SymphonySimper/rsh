@@ -5,6 +5,7 @@
 //! starts over as soon as something is typed.
 
 use std::io::{self, BufRead, Write};
+use std::ops::Range;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
@@ -17,22 +18,33 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-/// Rows for items, on a screen that has room.
+/// Rows for items, on a screen of the usual height.
 const ROWS: usize = 12;
 /// Items to match before looking for keys again. Takes about a millisecond.
 const PIECE: usize = 4000;
 /// How often to look for new items while nothing is typed.
 const TICK: Duration = Duration::from_millis(4);
 
+/// How often to draw while a long list is being matched.
+const FRAME: Duration = Duration::from_millis(30);
 /// How long keys wait after Enter for something to match.
 const PATIENCE: Duration = Duration::from_secs(1);
+
+const PLAIN: &str = "\x1b[0m";
+const GREY: &str = "\x1b[90m";
+/// The old Windows console has fonts without round corners.
+const CORNERS: [&str; 4] = if cfg!(windows) {
+    ["┌", "┐", "└", "┘"]
+} else {
+    ["╭", "╮", "╰", "╯"]
+};
 
 /// Items that arrive in groups.
 pub type Items = Receiver<Vec<String>>;
 
 /// Lets the user choose one item. `None` if they press Escape.
-pub fn choose(items: Items, query: &str) -> io::Result<Option<String>> {
-    let mut finder = Finder::new(items, query);
+pub fn choose(title: &'static str, items: Items, query: &str) -> io::Result<Option<String>> {
+    let mut finder = Finder::new(title, items, query);
     // The line editor is already in this mode, and goes on in it.
     let nested = is_raw_mode_enabled()?;
     if !nested {
@@ -104,6 +116,7 @@ fn walk(only_dirs: bool, sender: &SyncSender<Vec<String>>) {
 }
 
 struct Finder {
+    title: &'static str,
     source: Option<Items>,
     items: Vec<String>,
     query: String,
@@ -115,9 +128,13 @@ struct Finder {
     matched: usize,
     sorted: bool,
     chosen: usize,
+    /// The first item in view.
+    first: usize,
+    /// When the box was last drawn, and how wide it is inside.
+    drawn: Option<(Instant, usize)>,
     /// Enter came before there was anything to choose.
     accept: Option<Instant>,
-    /// Rows that are ours, once drawn.
+    /// Rows for items, once drawn.
     rows: usize,
 }
 
@@ -128,8 +145,9 @@ enum Done {
 }
 
 impl Finder {
-    fn new(source: Items, query: &str) -> Self {
+    fn new(title: &'static str, source: Items, query: &str) -> Self {
         Self {
+            title,
             source: Some(source),
             items: Vec::new(),
             query: query.to_owned(),
@@ -139,6 +157,8 @@ impl Finder {
             matched: 0,
             sorted: true,
             chosen: 0,
+            first: 0,
+            drawn: None,
             accept: None,
             rows: 0,
         }
@@ -156,8 +176,9 @@ impl Finder {
                 let found = self.found.get(self.chosen);
                 return Ok(found.map(|(_, at)| self.items[*at as usize].clone()));
             }
-            // Draw when everything is matched, or a first screen is.
-            if changed && !event::poll(Duration::ZERO)? {
+            // Sorting a long list takes time, so not after every piece.
+            let due = !more || self.drawn.is_none_or(|(at, _)| at.elapsed() > FRAME);
+            if changed && due && !event::poll(Duration::ZERO)? {
                 self.sort();
                 self.draw()?;
                 changed = false;
@@ -187,7 +208,7 @@ impl Finder {
                     self.query.push_str(text.lines().next().unwrap_or_default());
                     self.restart();
                 }
-                Event::Resize(..) => {}
+                Event::Resize(..) => self.resized()?,
                 _ => continue,
             }
             changed = true;
@@ -259,8 +280,10 @@ impl Finder {
             // Again for an older line.
             KeyCode::Char('r') if ctrl => self.chosen += 1,
             KeyCode::Char('p' | 'k') if ctrl => self.chosen = self.chosen.saturating_sub(1),
-            KeyCode::PageDown => self.chosen += ROWS,
-            KeyCode::PageUp => self.chosen = self.chosen.saturating_sub(ROWS),
+            KeyCode::PageDown => self.chosen = self.chosen.saturating_add(self.rows),
+            KeyCode::PageUp => self.chosen = self.chosen.saturating_sub(self.rows),
+            KeyCode::Home => self.chosen = 0,
+            KeyCode::End => self.chosen = usize::MAX,
             KeyCode::Backspace if !ctrl && !alt => {
                 self.query.pop();
                 self.restart();
@@ -289,42 +312,82 @@ impl Finder {
         self.restart();
     }
 
+    /// Draws a box with the text typed so far, and a part of the list.
     fn draw(&mut self) -> io::Result<()> {
         let (cols, height) = size().unwrap_or((80, 24));
-        let width = usize::from(cols).saturating_sub(1).max(4);
+        let height = usize::from(height);
+        // Without the last column, as some consoles go to the next row there.
+        let width = usize::from(cols).saturating_sub(3).max(8);
         let mut out = Vec::new();
         write!(out, "\x1b[?25l")?;
         if self.rows == 0 {
+            // More rows on a tall screen, but a short list gets a small box.
+            let most = ROWS.max(height * 2 / 5).min(height.saturating_sub(7));
+            let all = if self.source.is_none() {
+                self.items.len()
+            } else {
+                most
+            };
+            self.rows = all.clamp(3, most.max(3));
             // Make room once, which scrolls if this is the bottom.
-            self.rows = ROWS.min(usize::from(height).saturating_sub(3)).max(1);
-            for _ in 0..=self.rows {
+            for _ in 0..self.rows + 4 {
                 write!(out, "\r\n")?;
             }
-            queue!(out, MoveUp(self.rows as u16))?;
+            queue!(out, MoveUp(self.rows as u16 + 2))?;
         }
+        self.drawn = Some((Instant::now(), width));
+        let rows = self.rows;
+        self.first = self
+            .first
+            .min(self.chosen)
+            .max((self.chosen + 1).saturating_sub(rows));
+
+        queue!(out, MoveUp(1))?;
         let count = format!("{}/{}", self.found.len(), self.items.len());
-        let query = end_of(&self.query, width.saturating_sub(count.len() + 4));
-        let used = 2 + query.width();
-        let gap = width.saturating_sub(used + count.len());
+        let top = edge(CORNERS[0], CORNERS[1], self.title, &count, width);
+        let query = end_of(&self.query, width.saturating_sub(4));
+        let used = query.width();
+        let hint = if self.query.is_empty() {
+            "type to search"
+        } else {
+            ""
+        };
+        let hint = &hint[..hint.len().min(width - 4)];
+        let gap = width - 2 - used - hint.len();
         write!(
             out,
-            "\r\x1b[1;34m>\x1b[0m {query}{:gap$}\x1b[90m{count}\x1b[0m\x1b[K",
+            "\r{top}\r\n{GREY}│{PLAIN}  {query}{GREY}{hint}{:gap$}│",
             ""
         )?;
-        let first = self.chosen.saturating_sub(self.rows - 1);
-        for row in 0..self.rows {
-            write!(out, "\r\n")?;
-            if let Some((_, at)) = self.found.get(first + row).copied() {
-                let on = first + row == self.chosen;
-                out.extend(self.row(at as usize, on, width).as_bytes());
+        write!(out, "\r\n{}", edge("├", "┤", "", "", width))?;
+        let bar = thumb(self.first, rows, self.found.len());
+        for row in 0..rows {
+            write!(out, "\r\n{GREY}│{PLAIN}")?;
+            match self.found.get(self.first + row).copied() {
+                Some((_, at)) => {
+                    let on = self.first + row == self.chosen;
+                    out.extend(self.row(at as usize, on, width).as_bytes());
+                }
+                None if row == 0 && self.source.is_none() && self.matched == self.items.len() => {
+                    let none = &"  nothing matches"[..width.min(17)];
+                    write!(out, "{GREY}{none:width$}{PLAIN}")?;
+                }
+                None => write!(out, "{:width$}", "")?,
             }
-            write!(out, "\x1b[K")?;
+            if bar.contains(&row) {
+                write!(out, "\x1b[34m┃{PLAIN}\x1b[K")?;
+            } else {
+                write!(out, "{GREY}│{PLAIN}\x1b[K")?;
+            }
         }
+        let keys = "↑↓ move   Enter choose   Esc close";
+        let bottom = edge(CORNERS[2], CORNERS[3], "", keys, width);
+        write!(out, "\r\n{bottom}")?;
         queue!(
             out,
-            MoveUp(self.rows as u16),
+            MoveUp(rows as u16 + 2),
             MoveToColumn(0),
-            MoveRight(used as u16)
+            MoveRight(3 + used as u16)
         )?;
         write!(out, "\x1b[?25h")?;
         let mut terminal = io::stdout();
@@ -332,7 +395,9 @@ impl Finder {
         terminal.flush()
     }
 
-    /// One item, with the letters that match in colour.
+    /// One item over the whole width, with the letters that match standing
+    /// out. The chosen one has its colours the other way round, which can be
+    /// seen with any colours the terminal has.
     fn row(&mut self, at: usize, chosen: bool, width: usize) -> String {
         let text = &self.items[at];
         let mut buffer = Vec::new();
@@ -343,39 +408,92 @@ impl Finder {
         // The matcher counts whole characters as people see them, which only
         // differs from ours for combined ones. Leave those without colour.
         let simple = chars.len() == text.chars().count();
-        let (mark, base) = if chosen {
-            ("\x1b[1;34m>\x1b[0m ", "1")
+        let (mark, base, hit) = if chosen {
+            ("> ", "\x1b[0;1;34;7m", "\x1b[4m")
         } else {
-            ("  ", "0")
+            ("  ", PLAIN, "\x1b[1;32m")
         };
-        let mut out = format!("{mark}\x1b[{base}m");
+        let mut out = format!("{base}{mark}");
         let mut used = 2;
-        for (i, c) in text.chars().enumerate() {
+        let mut chars = text.chars().enumerate().peekable();
+        while let Some((i, c)) = chars.next() {
             let c = if c.is_control() { ' ' } else { c };
-            used += c.width().unwrap_or(0);
-            if used >= width {
+            let wide = c.width().unwrap_or(0);
+            // The last column is for `…`, unless this is the end.
+            let room = width - usize::from(chars.peek().is_some());
+            if used + wide > room {
                 out.push('…');
+                used += 1;
                 break;
             }
+            used += wide;
             if simple && hits.binary_search(&(i as u32)).is_ok() {
-                out += &format!("\x1b[32m{c}\x1b[0;{base}m");
+                out += &format!("{hit}{c}{base}");
             } else {
                 out.push(c);
             }
         }
-        out + "\x1b[0m"
+        out + &" ".repeat(width.saturating_sub(used)) + PLAIN
+    }
+
+    /// The terminal has another size: draw a new box where the old one was.
+    fn resized(&mut self) -> io::Result<()> {
+        let Some((_, width)) = self.drawn else {
+            return Ok(());
+        };
+        let cols = usize::from(size().unwrap_or((80, 24)).0).max(1);
+        // Rows that have become too long now take several.
+        let above = (width + 2).div_ceil(cols) + (3 + self.query.width()) / cols;
+        let mut out = io::stdout();
+        queue!(out, MoveToColumn(0), MoveUp(above as u16))?;
+        write!(out, "\x1b[J")?;
+        queue!(out, MoveUp(1))?;
+        self.rows = 0;
+        out.flush()
     }
 
     /// Leaves the screen as it was, with the cursor where the finder began.
     fn clear(&self) -> io::Result<()> {
         let mut out = io::stdout();
         if self.rows > 0 {
-            queue!(out, MoveToColumn(0))?;
+            queue!(out, MoveToColumn(0), MoveUp(1))?;
             write!(out, "\x1b[J")?;
             queue!(out, MoveUp(1))?;
         }
         out.flush()
     }
+}
+
+/// The top or bottom of the box, with text in it if there is room.
+fn edge(left: &str, right: &str, title: &str, note: &str, width: usize) -> String {
+    let pad = |text: &str| match text {
+        "" => String::new(),
+        _ => format!(" {text} "),
+    };
+    let (mut title, mut note) = (pad(title), pad(note));
+    if title.width() + note.width() + 3 > width {
+        note.clear();
+    }
+    if title.width() + 2 > width {
+        title.clear();
+    }
+    let gap = "─".repeat(width - 2 - title.width() - note.width());
+    format!("{GREY}{left}─{PLAIN}\x1b[1m{title}{PLAIN}{GREY}{gap}{note}─{right}{PLAIN}\x1b[K")
+}
+
+/// Rows of the scroll bar that show which part of the list is in view.
+fn thumb(first: usize, rows: usize, len: usize) -> Range<usize> {
+    if len <= rows {
+        return 0..0;
+    }
+    let size = (rows * rows / len).max(1);
+    // Rounded, but at the ends only when the list is.
+    let (last, free) = (len - rows, rows - size);
+    let mut at = (first * free + last / 2) / last;
+    if free > 1 && first > 0 && first < last {
+        at = at.clamp(1, free - 1);
+    }
+    at..at + size
 }
 
 fn parse(query: &str) -> Pattern {
@@ -400,7 +518,7 @@ mod tests {
 
     fn best(items: &[&str], query: &str) -> Vec<String> {
         let items = items.iter().map(|item| (*item).to_owned()).collect();
-        let mut finder = Finder::new(from_list(items), query);
+        let mut finder = Finder::new("", from_list(items), query);
         finder.receive();
         while finder.match_some() {}
         finder.sort();
@@ -423,12 +541,50 @@ mod tests {
     #[test]
     fn keeps_up_with_many_items() {
         let items: Vec<String> = (0..20_000).map(|i| format!("dir/file{i}.txt")).collect();
-        let mut finder = Finder::new(from_list(items), "file19999");
+        let mut finder = Finder::new("", from_list(items), "file19999");
         finder.receive();
         let mut pieces = 1;
         while finder.match_some() {
             pieces += 1;
         }
         assert_eq!((pieces, finder.found.len()), (5, 1));
+    }
+
+    #[test]
+    fn shows_which_part_is_in_view() {
+        assert_eq!(thumb(0, 10, 10), 0..0);
+        assert_eq!(thumb(0, 10, 20), 0..5);
+        assert_eq!(thumb(10, 10, 20), 5..10);
+        assert_eq!(thumb(0, 10, 100_000), 0..1);
+        assert_eq!(thumb(1, 10, 100_000), 1..2);
+        assert_eq!(thumb(99_989, 10, 100_000), 8..9);
+        assert_eq!(thumb(99_990, 10, 100_000), 9..10);
+    }
+
+    #[test]
+    fn rows_fill_the_width() {
+        let long = "x".repeat(50);
+        let items = [
+            "short",
+            "exactly 18 columns",
+            "wide 漢字漢字漢字漢字",
+            &long,
+        ];
+        let items = items.map(str::to_owned).to_vec();
+        let mut finder = Finder::new("", from_list(items), "");
+        finder.receive();
+        for (at, chosen) in [(0, true), (1, false), (2, true), (3, false)] {
+            let row = finder.row(at, chosen, 20);
+            let mut shown = String::new();
+            for (i, part) in row.split('\x1b').enumerate() {
+                shown += if i == 0 {
+                    part
+                } else {
+                    part.split_once('m').expect("a colour").1
+                };
+            }
+            assert_eq!(shown.width(), 20, "{shown}");
+            assert_eq!(shown.contains('…'), at > 1, "{shown}");
+        }
     }
 }

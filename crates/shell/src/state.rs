@@ -690,12 +690,11 @@ fn help_with(part: Part, input: Input, out: Output, interrupt: &AtomicBool) -> R
     };
     match part {
         Part::Pick(words) => {
-            let items = match io.input.take() {
-                Some(input) => finder::lines(input),
-                None => finder::files(false),
+            let (title, items) = match io.input.take() {
+                Some(input) => ("Pick", finder::lines(input)),
+                None => ("Files", finder::files(false)),
             };
-            let chosen = finder::choose(items, &words);
-            match chosen.map_err(|e| (format!("cannot use the terminal: {e}"), 1))? {
+            match choose(title, items, &words)? {
                 Some(line) => {
                     let written = writeln!(io.out, "{line}").and_then(|()| io.out.flush());
                     written.map_err(files::output)
@@ -765,6 +764,15 @@ fn safe_for_pty(command: &Command, args: &[String]) -> bool {
     let safe = |c: char| c.is_alphanumeric() || "-_./\\:=@+,".contains(c);
     args.iter()
         .all(|arg| !arg.is_empty() && arg.chars().all(safe))
+}
+
+fn choose(
+    title: &'static str,
+    items: finder::Items,
+    query: &str,
+) -> Result<Option<String>, Failed> {
+    let chosen = finder::choose(title, items, query);
+    chosen.map_err(|e| (format!("cannot use the terminal: {e}"), 1))
 }
 
 /// How to use one of the shell's own commands.
