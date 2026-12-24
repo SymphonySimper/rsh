@@ -556,7 +556,9 @@ impl<'p> Vm<'p> {
                     // Let go of what the call held, so later changes to shared
                     // lists and text do not have to copy them.
                     for slot in &mut self.regs[base..base + func.regs as usize] {
-                        *slot = Value::Unit;
+                        if !slot.is_plain() {
+                            *slot = Value::Unit;
+                        }
                     }
                     if self.calls.len() == floor {
                         return Ok(value);

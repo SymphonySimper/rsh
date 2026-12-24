@@ -67,6 +67,15 @@ impl Value {
         Self::List(Rc::new(items))
     }
 
+    /// Whether this holds nothing that somebody else could share.
+    #[inline(always)]
+    pub fn is_plain(&self) -> bool {
+        matches!(
+            self,
+            Self::Unit | Self::None | Self::Bool(_) | Self::Int(_) | Self::Float(_) | Self::Tag(_)
+        )
+    }
+
     /// Adds the value's text to `out`, as `print` shows it.
     pub fn show(&self, shapes: &[Shape], out: &mut String) {
         self.write(shapes, out, false);
