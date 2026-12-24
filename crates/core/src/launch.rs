@@ -228,7 +228,7 @@ fn missing_programs(program: &Program, mut funcs: Vec<u16>, path: Option<&str>) 
         if find_program(name, path).is_none() {
             missing.push(
                 Diag::new(*span, format!("program `{name}` is not installed")).help(format!(
-                    "if it is optional, test `program::has(\"{name}\")` and run it as `cmd!(\"{{program}} ...\")`"
+                    "if it is optional, ask `program::has(\"{name}\")` first"
                 )),
             );
         }

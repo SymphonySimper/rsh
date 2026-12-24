@@ -121,13 +121,14 @@ pub const GROUPS: &[Group] = reference! {
     "program" "`program`: other programs" {
         /// Whether a program is installed.
         ///
-        /// A script does not start if a program it names is missing, so test optional ones and run them by a name in braces.
+        /// A script does not start if a program it names is missing, except for
+        /// those that it asks for with this.
         ///
         /// ```rsh
         /// use std::program;
         ///
         /// if program::has("notify-send") {
-        ///     cmd!("{"notify-send"} done").status()?.exit_ok()?;
+        ///     cmd!("notify-send done").status()?.exit_ok()?;
         /// }
         /// ```
         has(program);

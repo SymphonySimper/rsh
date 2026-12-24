@@ -1,6 +1,6 @@
 //! Calls of functions, methods and closures.
 
-use crate::ast::{Expr, ExprKind, Name, Param};
+use crate::ast::{Expr, ExprKind, Name, Param, StrPart};
 use crate::bytecode::{Op, Reg};
 use crate::diag::{Diag, Span};
 use crate::ids::Builtin;
@@ -154,6 +154,12 @@ impl<'s> Compiler<'s> {
         let base = self.args(span, name, &builtin.params, args);
         if let (Builtin::Path, [arg]) = (builtin.id, args) {
             self.check_path(arg, false);
+        }
+        if let (Builtin::Has, [arg]) = (builtin.id, args)
+            && let ExprKind::Str(parts) = &arg.kind
+            && let [StrPart::Text(name)] = parts.as_slice()
+        {
+            self.optional.push(name.clone());
         }
         if matches!(builtin.id, Builtin::Print | Builtin::PrintErr)
             && let ([param], [arg]) = (builtin.params.as_slice(), args)

@@ -151,6 +151,8 @@ struct Compiler<'s> {
     shapes: Vec<Shape>,
     commands: Vec<CommandPlan>,
     needs: Vec<(String, Span, u16)>,
+    /// Programs that the script asks for with `program::has`.
+    optional: Vec<String>,
     entries: Vec<Entry>,
 
     /// The variables of earlier lines, at the prompt.
@@ -408,7 +410,11 @@ impl<'s> Compiler<'s> {
                 commands: self.commands,
             }),
             consts: self.consts,
-            needs: self.needs,
+            needs: self
+                .needs
+                .into_iter()
+                .filter(|(name, ..)| !self.optional.contains(name))
+                .collect(),
             entries: self.entries,
             variables: self.variables,
         })

@@ -36,7 +36,7 @@ You cannot forget about it. A status that nobody looks at is refused, and so is 
 cmd!("cargo test").status()?;
 ```
 
-A script does not start if a program that it names is missing. Test for one that is optional with `program::has("name")`.
+A script does not start if a program that it names is missing. That is not so for one that it asks for with `program::has("name")`, which is optional.
 
 ## Arguments
 

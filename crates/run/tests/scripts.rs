@@ -101,6 +101,16 @@ fn commands_take_arguments() {
 }
 
 #[test]
+fn programs_can_be_optional() {
+    let src = r#"use std::program;
+pub fn tell() {
+    if program::has("rsh-optional") { let _s = cmd!("rsh-optional").status(); }
+    print("told");
+}"#;
+    Dir::new("optional", src).prints("tell", "told");
+}
+
+#[test]
 fn wrong_arguments_stop_it() {
     let dir = Dir::new("wrong", PROJECT);
     dir.refuses(
