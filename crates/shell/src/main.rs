@@ -234,7 +234,7 @@ impl Shell {
         let Some(file) = config_file() else { return };
         // Having none is normal.
         if let Ok(text) = std::fs::read_to_string(&file) {
-            self.run_code(&text, &file.display().to_string());
+            self.run_config(&text, &file.display().to_string());
         }
     }
 
@@ -258,7 +258,7 @@ impl Shell {
     }
 
     fn use_usual_prompt(&mut self) {
-        self.run_code(prompt::USUAL, "the usual prompt");
+        self.run_config(prompt::USUAL, "the usual prompt");
     }
 
     /// Starts the next prompt. Falls back to the usual one if that of the user
@@ -315,6 +315,17 @@ impl Shell {
         let out = Box::new(io::stdout());
         let interrupt = Arc::clone(&self.state.interrupt);
         let result = self.session.code(code, out, &mut self.state, &interrupt);
+        self.report(result, code, file);
+    }
+
+    fn run_config(&mut self, text: &str, file: &str) {
+        let out = Box::new(io::stdout());
+        let interrupt = Arc::clone(&self.state.interrupt);
+        let result = self.session.config(text, out, &mut self.state, &interrupt);
+        self.report(result, text, file);
+    }
+
+    fn report(&mut self, result: Result<Outcome, Rejected>, code: &str, file: &str) {
         self.status = match result {
             Ok(outcome) => self.finish(outcome, |diag| diag.render(file, code)),
             Err(rejected) => reject(&rejected, file, code),

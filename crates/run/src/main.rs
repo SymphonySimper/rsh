@@ -62,6 +62,7 @@ fn main() -> ExitCode {
     let source = Source {
         file: &file,
         text: &src,
+        loose: file == "-c",
     };
     if check_only {
         return ExitCode::from(source.check() as u8);

@@ -68,4 +68,15 @@ Hello, Ada!
 Hi, Linus!
 ```
 
-A script is either plain statements, or has `fn main()`, or `fn main() -> Result<()>` if it uses `?`. `main` can also [take arguments](arguments.md).
+All code of a script is in functions, and `main` runs when it starts. It is `fn main() -> Result<()>` if it uses `?`, and can also [take arguments](arguments.md):
+
+```rsh
+use std::fs;
+
+fn main() -> Result<()> {
+    print("{fs::ls(".")?.len()} files");
+    Ok(())
+}
+```
+
+Only what you type at the prompt, or after `rsh-run -c`, needs no function. The shorter examples on these pages leave it out too.

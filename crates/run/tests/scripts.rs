@@ -203,6 +203,20 @@ fn main_takes_arguments() {
     dir.prints("--help x", "[\"--help\", \"x\"]");
 }
 
+#[test]
+fn main_runs_without_a_command() {
+    let src = "/// Say hello\nfn main() { print(\"hello\"); }\n/// Leave\npub fn bye() { print(\"bye\"); }";
+    let dir = Dir::tool("both", src);
+    dir.prints("", "hello");
+    dir.prints("bye", "bye");
+    dir.prints("--help", "  bye  Leave\n\nWithout a command: Say hello");
+    dir.refuses("by", "unknown command `by`: did you mean `bye`?");
+    Dir::tool("nothing", "fn helper() {}").refuses(
+        "",
+        "there is nothing to run in `../tool.rsh`: it has no `fn main` and no `pub fn`",
+    );
+}
+
 /// Only the commands of a project have a directory where they belong.
 #[test]
 fn other_scripts_run_where_the_user_is() {

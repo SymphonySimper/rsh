@@ -108,7 +108,7 @@ mod tests {
         let own = COMMANDS.iter().map(|(name, ..)| *name);
         for name in own.chain(FILES.iter().map(|(name, ..)| *name)) {
             let refused =
-                rsh_core::check(&format!("cmd!(\"{name}\").status()?.exit_ok()?;")).is_err();
+                rsh_core::check_loose(&format!("cmd!(\"{name}\").status()?.exit_ok()?;")).is_err();
             assert_ne!(refused, ONLY_HERE.contains(&name), "{name}");
         }
     }

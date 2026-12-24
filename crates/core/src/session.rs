@@ -19,7 +19,7 @@ use crate::tasks::Task;
 use crate::types::Type;
 use crate::value::Value;
 use crate::vm::{Halt, Vm};
-use crate::{Outcome, outcome};
+use crate::{Outcome, check_config, outcome};
 
 /// A function or type that an earlier line defined.
 struct Item {
@@ -137,6 +137,31 @@ impl Session {
         });
         self.items.extend(kept);
         Ok(result)
+    }
+
+    /// Keeps what the configuration defines, and runs its `main`.
+    pub fn config(
+        &mut self,
+        text: &str,
+        out: Box<dyn Write + Send>,
+        host: &mut dyn Host,
+        interrupt: &Arc<AtomicBool>,
+    ) -> Result<Outcome, Rejected> {
+        let program = check_config(text).map_err(|diags| Rejected {
+            diags,
+            incomplete: false,
+        })?;
+        let start = if program.main.is_some() { "main()" } else { "" };
+        let outcome = self.code(&format!("{text}\n{start}"), out, host, interrupt)?;
+        // It has done its work, and another file may have one.
+        let main = self.items.iter().position(|item| item.name == "main");
+        if let Some(main) = main.map(|at| self.items.remove(at))
+            && self.check_code("").is_err()
+        {
+            // Something else calls it.
+            self.items.push(main);
+        }
+        Ok(outcome)
     }
 
     /// Runs one command from `start` in the line. Returns how it is joined to

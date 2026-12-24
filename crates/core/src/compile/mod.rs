@@ -32,9 +32,24 @@ use crate::value::Value;
 /// Stands for "no register": the value is not used.
 const DISCARD: Reg = Reg::MAX;
 
+/// What the code is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Form {
+    /// A file, where all code is in functions.
+    #[default]
+    File,
+    /// The configuration of the shell: also a file, but it can use `shell`.
+    Config,
+    /// A few lines that somebody typed or wrote down.
+    Loose,
+}
+
 /// Checks a script. Fails with every mistake found, in order.
-pub fn compile(script: &Script) -> Result<Program, Vec<Diag>> {
-    let mut compiler = Compiler::default();
+pub fn compile(script: &Script, form: Form) -> Result<Program, Vec<Diag>> {
+    let mut compiler = Compiler {
+        form,
+        ..Compiler::default()
+    };
     compiler.script(script);
     compiler.finish()
 }
@@ -151,8 +166,10 @@ struct Compiler<'s> {
     needs: Vec<(String, Span, u16)>,
     /// Programs that the script asks for with `program::has`.
     optional: Vec<String>,
+    main: Option<Entry>,
     entries: Vec<Entry>,
 
+    form: Form,
     /// The variables of earlier lines, at the prompt.
     given: Option<&'s [Variable]>,
     variables: Vec<Variable>,
@@ -407,6 +424,7 @@ impl<'s> Compiler<'s> {
                 .into_iter()
                 .filter(|(name, ..)| !self.optional.contains(name))
                 .collect(),
+            main: self.main,
             entries: self.entries,
             variables: self.variables,
         })

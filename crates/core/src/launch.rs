@@ -14,7 +14,7 @@ use crate::diag::Diag;
 use crate::entry::{Asked, Entry, suggest, table, wants_help};
 use crate::value::Value;
 use crate::vm::Vm;
-use crate::{Outcome, check, find_program, outcome};
+use crate::{Outcome, check, check_loose, find_program, outcome};
 
 /// The status of a script or arguments that did not pass the checks.
 pub const NOT_VALID: i32 = 2;
@@ -27,6 +27,8 @@ pub struct Source<'a> {
     /// The path, if it has one, and what messages call it.
     pub file: &'a str,
     pub text: &'a str,
+    /// Not a file, but a few lines without a function around them.
+    pub loose: bool,
 }
 
 /// Everything else that a script needs to start.
@@ -60,6 +62,7 @@ impl Source<'_> {
 
     fn compile(&self) -> Option<Program> {
         let report = |diags: Vec<Diag>| diags.iter().for_each(|diag| self.report(diag));
+        let check = if self.loose { check_loose } else { check };
         check(self.text).map_err(report).ok()
     }
 
@@ -75,7 +78,13 @@ impl Source<'_> {
         let Some(program) = self.compile() else {
             return NOT_VALID;
         };
-        let commands = program.is_commands();
+        if !self.loose && program.main.is_none() && program.entries.is_empty() {
+            let file = self.file;
+            eprintln!(
+                "error: there is nothing to run in `{file}`: it has no `fn main` and no `pub fn`"
+            );
+            return NOT_VALID;
+        }
         let file = Path::new(self.file);
         let dir = file
             .parent()
@@ -99,7 +108,7 @@ impl Source<'_> {
         if !self.is_ready(&program, vec![func], path) {
             return NOT_VALID;
         }
-        if commands {
+        if !args.is_empty() && !program.entries.is_empty() {
             args.remove(0);
         }
         if let Some(dir) = dir
@@ -161,24 +170,26 @@ fn choose(
     args: &[String],
     from: Option<&Path>,
 ) -> Result<Choice, String> {
-    let (entry, called, args) = if program.is_commands() {
-        let Some((name, rest)) = args.split_first().filter(|(name, _)| !wants_help(name)) else {
-            let rows: Vec<_> = program.entries.iter().map(|e| (e.usage(), e)).collect();
-            let rows = rows.iter().map(|(usage, e)| (&**usage, e.summary()));
-            return Ok(Choice::Help(table(rows)));
-        };
-        let Some(entry) = program.entries.iter().find(|e| e.name == *name) else {
-            let mut message = format!("unknown command `{name}`");
-            let names = program.entries.iter().map(|e| e.name.as_str());
-            suggest(&mut message, "", closest(name, names));
-            return Err(message);
-        };
-        (entry, format!("{typed} {name}"), rest)
-    } else if let [entry] = program.entries.as_slice() {
-        (entry, typed.to_owned(), args)
-    } else {
+    let commands = &program.entries;
+    let (entry, called, args) = match (args.split_first(), &program.main) {
         // It reads them itself, if it wants any.
-        return Ok(Choice::Run(0, Vec::new()));
+        (_, Some(main)) if commands.is_empty() && main.params.is_empty() => {
+            return Ok(Choice::Run(main.func, Vec::new()));
+        }
+        (_, Some(main)) if commands.is_empty() => (main, typed.to_owned(), args),
+        (None, Some(main)) => return Ok(Choice::Run(main.func, Vec::new())),
+        // Loose code.
+        _ if commands.is_empty() => return Ok(Choice::Run(0, Vec::new())),
+        (Some((name, rest)), _) if !wants_help(name) => {
+            let Some(entry) = commands.iter().find(|e| e.name == *name) else {
+                let mut message = format!("unknown command `{name}`");
+                let names = commands.iter().map(|e| e.name.as_str());
+                suggest(&mut message, "", closest(name, names));
+                return Err(message);
+            };
+            (entry, format!("{typed} {name}"), rest)
+        }
+        _ => return Ok(Choice::Help(program.overview())),
     };
     Ok(match entry.ask(&called, args, from)? {
         Asked::Run(values) => Choice::Run(entry.func, values),
@@ -189,17 +200,22 @@ fn choose(
 impl Program {
     /// The commands in it: each `pub fn`.
     pub fn commands(&self) -> &[Entry] {
-        if self.is_commands() {
-            &self.entries
-        } else {
-            &[]
-        }
+        &self.entries
     }
 
-    fn is_commands(&self) -> bool {
-        self.entries
-            .first()
-            .is_some_and(|entry| entry.name != "main")
+    /// The commands, and what happens without one.
+    fn overview(&self) -> String {
+        let rows: Vec<_> = self.entries.iter().map(|e| (e.usage(), e)).collect();
+        let rows = rows.iter().map(|(usage, e)| (&**usage, e.summary()));
+        let mut out = table(rows);
+        if let Some(main) = &self.main {
+            let about = match main.summary() {
+                "" => "it runs `main`",
+                about => about,
+            };
+            out += &format!("\nWithout a command: {about}\n");
+        }
+        out
     }
 }
 

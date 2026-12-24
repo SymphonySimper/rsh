@@ -6,7 +6,7 @@ use crate::diag::{Diag, Span};
 use crate::signatures;
 use crate::types::Type;
 
-use super::{Compiler, Found};
+use super::{Compiler, Form, Found};
 
 impl<'s> Compiler<'s> {
     /// Finds a variable in the function `level`, or captures it from outside.
@@ -131,7 +131,7 @@ impl<'s> Compiler<'s> {
             self.unknown_module(name, "enum or module");
             return false;
         }
-        if name.text == signatures::SHELL && self.given.is_none() {
+        if name.text == signatures::SHELL && self.given.is_none() && self.form != Form::Config {
             let diag = Diag::new(name.span, "the module `shell` is not for scripts");
             let help = "it is about the interactive shell: use it at the prompt or in `config.rsh`";
             self.diags.push(diag.help(help));

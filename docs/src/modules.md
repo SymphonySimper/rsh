@@ -24,6 +24,6 @@ So you can always see what is part of rsh, and `read`, `ls` or `spawn` are free 
 fs::rm("old.log")?;
 ```
 
-Only `print`, `eprint`, `exit` and `path` need no module. The prompt and `config.rsh` have all modules, so you never write `use` there.
+Only `print`, `eprint`, `exit` and `path` need no module. The prompt has all modules, so you never write `use` there.
 
 See [every function](functions.md), or type `help fs` at the prompt.

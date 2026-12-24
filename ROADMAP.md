@@ -33,15 +33,7 @@ pub fn push() -> Result<()> {
 }
 ```
 
-## 1. The same shape for every file
-
-- Code is only in functions. Only a line at the prompt stands alone.
-- `main` runs when no command is given. In `config.rsh`, that is when the shell starts. Without `main`, the commands are listed.
-- `main` and commands can be in one file, and `main` then has no parameters.
-- Every file says what it uses with `use`, also `config.rsh`.
-- The directory is set once, for the command that was typed: `run web dev` starts in `web/`, but calling `web::dev()` changes nothing.
-
-## 2. Code for all systems is checked on all systems
+## 1. Code for all systems is checked on all systems
 
 `#[cfg(target_os = "windows")]` before a function, with `not(...)` and `any(...)`, as in Rust. The names are those of `os::name()`. There is no `unix`, as that is a second way to say the same.
 
@@ -49,13 +41,14 @@ Unlike in Rust, functions for other systems are checked too, in every script. A 
 
 Only the programs for this system have to be installed. A command for another system is not listed.
 
-## 3. `mod` and `static`
+## 2. `mod` and `static`
 
 - `mod web;` reads `web.rsh`, or `web/run.rsh`. Its `pub` functions are called as `web::dev()`.
 - The commands of a script are the `pub fn`s of the file that is started. With `pub mod web;`, those of `web` are there as `run web dev`. A plain `mod` adds none, so helpers stay hidden.
+- The directory is set once, for the command that was typed: `run web dev` starts in `web/`, but calling `web::dev()` changes nothing.
 - `static COMMIT: str = cmd!("git rev-parse HEAD").output()?.exit_ok()?.stdout.trim_end();` is there for all functions of the file. It runs when it is first used, so that help and Tab never wait for it. If it fails, the script stops with that error.
 
-## 4. Names from Rust
+## 3. Names from Rust
 
 | Now | Then |
 | --- | --- |
@@ -69,12 +62,12 @@ Only the programs for this system have to be installed. A command for another sy
 
 `ls`, `cp`, `cd` and the others stay as commands at the prompt. What Rust does not have, or does differently, keeps its own name: `fs::glob` and `fs::append`, but also `fs::ls`, which gives a list, and `env::home`, which is never missing.
 
-## 5. The system, and questions
+## 4. The system, and questions
 
 - `os::name()`, `os::distro()` (an `Option`), `os::version()`, `os::hostname()`, `os::user()`, `env::config_dir()` and `env::rsh_version()`. They read files or ask the system, and start no program.
 - `io::confirm(question)`, `io::input(question)` and `io::choose(question, list)`. Without a keyboard they fail, and never guess an answer.
 
-## 6. Tab for scripts
+## 5. Tab for scripts
 
 Tab completes the commands and options of every rsh script on `PATH`, not only those of `run.rsh`.
 

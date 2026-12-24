@@ -428,7 +428,9 @@ pub struct Program {
     /// Programs named in `cmd!(...)`, to look for before running, and which
     /// command it is.
     pub needs: Vec<(String, Span, u16)>,
-    /// What can be started from outside.
+    /// Runs when no command is given.
+    pub main: Option<Entry>,
+    /// The commands that can be started from outside.
     pub entries: Vec<Entry>,
     /// Top-level variables, for a session to keep.
     pub variables: Vec<Variable>,

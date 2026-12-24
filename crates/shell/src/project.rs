@@ -46,6 +46,7 @@ pub fn run(
     let source = Source {
         file: &file,
         text: &text,
+        loose: false,
     };
     let interrupt = state.as_ref().map(|state| Arc::clone(&state.interrupt));
     let mut programs = state.map(Programs);

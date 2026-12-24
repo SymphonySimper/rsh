@@ -1,43 +1,45 @@
-//! What can be started from outside: each `pub fn`, or a `main` with
-//! parameters.
+//! What can be started from outside: each `pub fn`, and `main`.
 
 use crate::ast::{Function, Script};
 use crate::diag::{Diag, Span};
 use crate::entry::{Entry, Input, Kind, typed};
 use crate::types::Type;
 
-use super::Compiler;
+use super::{Compiler, Form};
 
 impl<'s> Compiler<'s> {
-    /// Fills in `entries`. Returns whether the script starts with one of its
-    /// functions, and not at the top.
+    /// Fills in `main` and `entries`. Returns whether the script starts with
+    /// one of its functions, and not with loose code.
     pub(super) fn entries(&mut self, script: &Script<'s>) -> bool {
-        let functions = script.functions.iter();
-        let main = functions.clone().find(|def| def.name.text == "main");
-        let public = functions.filter(|def| def.public && def.name.text != "main");
-        let public: Vec<_> = public.collect();
-        if let (Some(main), Some(_)) = (main, public.first()) {
-            let message = "a script has either `main` or commands with `pub`";
-            self.error(main.name.span, message.to_owned());
-        }
-        for def in main.into_iter().chain(public) {
-            self.check_result(def);
-            // Without parameters, `main` can read the arguments itself.
-            if def.name.text != "main" || !def.params.is_empty() {
+        for def in &script.functions {
+            if def.name.text == "main" {
+                self.check_result(def);
+                self.main = Some(self.entry(def));
+            } else if def.public {
+                self.check_result(def);
                 let entry = self.entry(def);
                 self.entries.push(entry);
             }
         }
-        let first = main.or_else(|| script.functions.iter().find(|def| def.public));
-        if let (Some(first), Some(span)) = (first, script.body.first()) {
-            let message = match first.name.text {
-                "main" => "a script with `fn main` cannot have code outside functions",
-                _ => "a script with commands cannot have code outside functions",
-            };
-            let diag = Diag::new(span, message);
-            self.diags.push(diag.help("move this into a function"));
+        let main = script.functions.iter().find(|def| def.name.text == "main");
+        let param = main.and_then(|main| main.params.first());
+        if let (Some(param), false) = (param, self.entries.is_empty()) {
+            let message = "`main` takes nothing in a script with commands";
+            let diag = Diag::new(param.name.span, message);
+            self.diags
+                .push(diag.help("it runs when no command is given, so there are no arguments"));
         }
-        first.is_some()
+        let functions = main.is_some() || !self.entries.is_empty();
+        if let Some(span) = script.body.first()
+            && (functions || self.form != Form::Loose)
+        {
+            let diag = Diag::new(span, "code belongs in a function");
+            self.diags.push(diag.help(match main {
+                Some(_) => "move this into `main`, or into another function",
+                None => "put it in `fn main() { ... }`, which runs when the script starts",
+            }));
+        }
+        functions || self.form != Form::Loose
     }
 
     /// At the prompt, each `pub fn` is a command.

@@ -79,4 +79,6 @@ fn main(file: path, empty: bool) -> Result<()> {
 }
 ```
 
-A script whose `main` has no parameters gets all arguments as text from `env::args()`.
+A script can have both: `main` then runs when no command is given, and has no parameters.
+
+Without commands, a `main` without parameters gets all arguments as text from `env::args()`.

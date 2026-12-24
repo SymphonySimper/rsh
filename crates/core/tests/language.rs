@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use rsh_core::{Outcome, check, run};
+use rsh_core::{Outcome, check, check_loose, run};
 
 #[derive(Clone, Default)]
 struct Output(Arc<Mutex<Vec<u8>>>);
@@ -26,7 +26,7 @@ fn with_modules(src: &str) -> String {
 
 fn execute(src: &str) -> (String, Outcome) {
     let src = &with_modules(src);
-    let program = check(src).unwrap_or_else(|diags| {
+    let program = check_loose(src).unwrap_or_else(|diags| {
         let text: String = diags.iter().map(|d| d.render("test", src)).collect();
         panic!("{text}");
     });
@@ -61,7 +61,7 @@ fn refuses(src: &str, expected: &[&str]) {
 }
 
 fn mistakes(src: &str) -> Vec<String> {
-    let diags = check(src).err().unwrap_or_default();
+    let diags = check_loose(src).err().unwrap_or_default();
     diags.into_iter().map(|d| d.message).collect()
 }
 
@@ -94,7 +94,7 @@ fn modules() {
     bad("nope::x();", "unknown enum or module `nope`");
     bad("use fs;", "unknown library `fs`");
     bad("use std::fs::read;", "`use` brings in whole modules");
-    let old = check("spawn(|| 1);").expect_err("it is in a module");
+    let old = check_loose("spawn(|| 1);").expect_err("it is in a module");
     let help = old[0].help.as_deref();
     assert_eq!(help, Some("it is `task::spawn`, after `use std::task;`"));
 }
@@ -386,14 +386,18 @@ fn main_function() {
     fails("fn main() -> Result<()> { Err(\"no\") }", "no");
     refuses("fn main() -> int { 1 }", &["`main` has the wrong type"]);
     refuses("pub fn f() -> int { 1 }", &["`f` has the wrong type"]);
+    let loose = "code belongs in a function";
+    refuses("pub fn f() {} print(1);", &[loose]);
+    refuses("fn main() {} print(1);", &[loose]);
     refuses(
-        "pub fn f() {} print(1);",
-        &["a script with commands cannot have code outside functions"],
+        "pub fn f() {} fn main(a: int) {}",
+        &["`main` takes nothing in a script with commands"],
     );
-    refuses(
-        "pub fn f() {} fn main() {}",
-        &["a script has either `main` or commands with `pub`"],
-    );
+    // A file always has functions.
+    let diags = check("let x = 1; print(x);").expect_err("no function");
+    assert_eq!(diags.len(), 1);
+    assert_eq!(diags[0].message, loose);
+    assert!(check("fn helper() {}").is_ok());
     refuses("pub struct P { x: int }", &["only a function can be `pub`"]);
     refuses(
         "enum E { A(int) } pub fn f(a: E, b: List<bool>, help: bool) {}",
@@ -406,10 +410,6 @@ fn main_function() {
     refuses(
         "pub fn f(a: List<str>, b: int) {}",
         &["nothing is left for `b`"],
-    );
-    refuses(
-        "fn main() {} print(1);",
-        &["a script with `fn main` cannot have code outside functions"],
     );
 }
 
@@ -499,7 +499,7 @@ fn refuses_unknown_names() {
         &["unknown variable `x`"],
     );
     refuses("let x = 1; x = 2;", &["`x` cannot be changed"]);
-    let diags = check("let name = 1; print(nmae);")
+    let diags = check_loose("let name = 1; print(nmae);")
         .err()
         .unwrap_or_default();
     assert_eq!(diags[0].help.as_deref(), Some("did you mean `name`?"));
@@ -563,7 +563,7 @@ fn refuses_what_commands_cannot_do() {
     for (text, message) in cases {
         let src = format!("cmd!(\"{text}\").status()?.exit_ok()?;");
         let src = &with_modules(&src);
-        let diags = check(src).expect_err(text);
+        let diags = check_loose(src).expect_err(text);
         let found = diags.iter().any(|diag| diag.message == message);
         assert!(found, "{text}: {diags:?}");
     }

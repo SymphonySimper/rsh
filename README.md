@@ -31,7 +31,7 @@ See [examples/tour.rsh](examples/tour.rsh) for more of the language, or read the
 - Types are `int`, `float`, `bool`, `str`, `path`, `List<T>`, `Option<T>`, `Result<T>`, `Task<T>`, structs, enums and `fn(T) -> U`.
 - No borrowing or lifetimes. Values are copied when changed, so `let b = a;` never lets `b` change `a`.
 - `{...}` inside a string is an expression.
-- A script can be plain statements, or have a `main`.
+- `main` can take arguments, and each `pub fn` is a command of the script.
 - `task::spawn(|| ...)` and `list.par_map(...)` run things at the same time, without `async` or `await`.
 - Not there yet: maps, `impl`, generic functions, modules.
 

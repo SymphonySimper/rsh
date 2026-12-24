@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use rsh_core::reference::groups;
-use rsh_core::{Outcome, Session, check, run};
+use rsh_core::{Outcome, Session, check_config, check_loose, run};
 
 #[derive(Clone, Default)]
 struct Output(Arc<Mutex<Vec<u8>>>);
@@ -59,13 +59,15 @@ fn blocks(page: &str) -> Vec<(&str, String)> {
     found
 }
 
-/// The prompt and `config.rsh` have every module, and one that scripts lack.
+/// The prompt has every module, and one that scripts lack.
 fn mistakes(name: &str, src: &str) -> String {
-    let diags = if name == "shell.md" || src.contains("shell::") {
+    let diags = if src.contains("shell::") && src.contains("fn main()") {
+        check_config(src).err()
+    } else if name == "shell.md" || src.contains("shell::") {
         let result = Session::default().check_code(src);
         result.err().map(|rejected| rejected.diags)
     } else {
-        check(src).err()
+        check_loose(src).err()
     };
     let diags = diags.unwrap_or_default();
     diags.iter().map(|d| d.render("example", src)).collect()
@@ -88,7 +90,7 @@ fn examples_are_right() {
             let Some(("output", wanted)) = blocks.get(at + 1) else {
                 continue;
             };
-            let program = check(src).expect("checked above");
+            let program = check_loose(src).expect("checked above");
             let out = Output::default();
             let outcome = run(&program, Vec::new(), Box::new(out.clone()), false);
             assert!(

@@ -1,5 +1,5 @@
-//! Commands of a script: its `pub fn`s, or a `main` with parameters. Their
-//! parameters are the arguments, and their comments are the help.
+//! What a script can start with: its `pub fn`s, and `main`. Their parameters
+//! are the arguments, and their comments are the help.
 
 use std::fmt::Write;
 use std::path::Path;

@@ -42,8 +42,7 @@ impl Terminal {
         fs::create_dir_all(dir.join("home/projects/beta")).expect("directories");
         fs::write(dir.join("home/notes.txt"), "one\ntwo\nthree\n").expect("file");
         fs::create_dir_all(dir.join("home/.config/rsh")).expect("directories");
-        let config =
-            "fn double(x: int) -> int { x * 2 }\nlet base = 21;\nlet start = shell::path();\n";
+        let config = "use std::*;\nfn double(x: int) -> int { x * 2 }\nfn base() -> int { 21 }\n";
         fs::write(
             dir.join("home/.config/rsh/config.rsh"),
             config.to_owned() + more,
@@ -170,7 +169,7 @@ impl Drop for Terminal {
 #[test]
 fn runs_code_and_commands() {
     let t = Terminal::new("mixed");
-    assert_eq!(t.run("double(base)"), "42");
+    assert_eq!(t.run("double(base())"), "42");
     assert_eq!(t.run("let name = \"a b\";"), "");
     assert_eq!(t.run("echo {name}! {double(4)}"), "a b! 8");
     assert_eq!(t.run("printf '%s|' {name} x"), "a b|x|¬");
@@ -227,6 +226,7 @@ fn edits_lines() {
 #[test]
 fn completes() {
     let t = Terminal::new("complete");
+    t.run("let base = 21;");
     let page = ".SH OPTIONS\n.TP\n.B \\-\\-loud\nMake noise.\n.TP\n.B \\-\\-long\nTake time.\n";
     fs::create_dir_all(t.dir.join("man/man1")).expect("directory");
     fs::write(t.dir.join("man/man1/printf.1"), page).expect("page");
@@ -416,11 +416,9 @@ fn commands_can_be_turned_off() {
     assert_eq!(t.run("help | search remembers"), "");
     // As in the documentation.
     let page = include_str!("../../../docs/src/shell.md");
-    let at = page
-        .find("/// Go to a directory that zoxide")
-        .expect("the example");
+    let at = page.find("use std::{fs, shell};").expect("the example");
     let code = page[at..].split("```").next().unwrap_or_default();
-    let t = Terminal::with_config("zoxide", &format!("shell::disable(\"z\");\n{code}"));
+    let t = Terminal::with_config("zoxide", code);
     let log = t.dir.join("log");
     let beta = t.dir.join("home/projects/beta");
     let text = format!(
@@ -534,9 +532,10 @@ fn never_leaves_a_paused_program_behind() {
 
 #[test]
 fn draws_the_prompt_with_a_function() {
-    let t = Terminal::new("prompt");
-    // The configuration knows the shell too.
-    assert_eq!(t.run("print(start)"), "~");
+    // The configuration knows the shell too, and runs its `main`.
+    let main = "fn main() { env::set(\"START\", shell::path()); }";
+    let t = Terminal::with_config("prompt", main);
+    assert_eq!(t.run("env::get(\"START\").unwrap()"), "~");
     let set = |body: &str| {
         t.send(&format!(
             "\x05\x15\x0cshell::set_prompt(|p| {{ {body} }});\r"

@@ -43,6 +43,7 @@ pub use launch::{Launch, NOT_VALID, PROJECT, Source};
 pub use parser::Link;
 pub use session::{Rejected, Session};
 
+use compile::Form;
 use value::Value;
 use vm::{Halt, Vm};
 
@@ -58,11 +59,25 @@ pub enum Outcome {
 
 /// Checks a script without running it. Fails with every mistake found.
 pub fn check(src: &str) -> Result<Program, Vec<Diag>> {
+    check_as(src, Form::File)
+}
+
+/// The same for a few lines of code, which need no function around them.
+pub fn check_loose(src: &str) -> Result<Program, Vec<Diag>> {
+    check_as(src, Form::Loose)
+}
+
+/// The same for the configuration of the shell, which can use `shell`.
+pub fn check_config(src: &str) -> Result<Program, Vec<Diag>> {
+    check_as(src, Form::Config)
+}
+
+fn check_as(src: &str, form: Form) -> Result<Program, Vec<Diag>> {
     if u32::try_from(src.len()).is_err() {
         return Err(vec![Diag::new(Span::default(), "this script is too large")]);
     }
     let script = parser::parse(src).map_err(|diag| vec![diag])?;
-    compile::compile(&script)
+    compile::compile(&script, form)
 }
 
 /// Runs a checked script. `live` shows each line of output at once.

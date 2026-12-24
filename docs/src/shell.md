@@ -22,13 +22,17 @@ The first row is the current directory and the git branch. You type on the secon
 You can draw it with a function of your own. Put it in your [configuration](#configuration), or try it at the prompt first. This is the usual one:
 
 ```rsh
-shell::set_prompt(|p| {
-    p.add(style::bold(style::blue(shell::path())));
-    p.slow(|| style::purple(shell::branch().unwrap_or("")));
-    p.new_line();
-    let mark = if shell::status() == 0 { style::blue(">") } else { style::red(">") };
-    p.add(style::bold(mark));
-});
+use std::{shell, style};
+
+fn main() {
+    shell::set_prompt(|p| {
+        p.add(style::bold(style::blue(shell::path())));
+        p.slow(|| style::purple(shell::branch().unwrap_or("")));
+        p.new_line();
+        let mark = if shell::status() == 0 { style::blue(">") } else { style::red(">") };
+        p.add(style::bold(mark));
+    });
+}
 ```
 
 - `p.add(text)` shows text at once.
@@ -123,7 +127,11 @@ It comes before a program or a command of the shell with the same name.
 To turn off a command of the shell, use `shell::disable`. With `z` off, the shell also stops remembering directories, which leaves that to a program such as zoxide:
 
 ```rsh
-shell::disable("z");
+use std::{fs, shell};
+
+fn main() {
+    shell::disable("z");
+}
 
 /// Go to a directory that zoxide knows, by parts of its path
 pub fn z(words: List<str>) -> Result<()> {
@@ -139,12 +147,17 @@ pub fn z(words: List<str>) -> Result<()> {
 
 ## Configuration
 
-`~/.config/rsh/config.rsh`, or `%APPDATA%\rsh\config.rsh` on Windows, runs when the shell starts. It is a normal script: define functions in it, or set variables for programs.
+`~/.config/rsh/config.rsh`, or `%APPDATA%\rsh\config.rsh` on Windows, is read when the shell starts. It looks like any other script: `main` runs then, each `pub fn` is a command, and the prompt can call all functions.
 
 ```rsh
-env::set("EDITOR", "hx");
+use std::env;
 
-fn gs() -> Result<()> {
+fn main() {
+    env::set("EDITOR", "hx");
+}
+
+/// What has changed
+pub fn gs() -> Result<()> {
     cmd!("git status --short --branch").status()?.exit_ok()
 }
 ```

@@ -12,9 +12,12 @@ fn releases(dir: str) -> Result<List<Release>> {
     Ok(files.map(|f| Release { name: f.name, size: f.size }))
 }
 
-for release in releases("dist")? {
-    print("{release.name}: {release.size} bytes");
-    cmd!("rsync dist/{release.name} backup:/releases/").status()?.exit_ok()?;
+fn main() -> Result<()> {
+    for release in releases("dist")? {
+        print("{release.name}: {release.size} bytes");
+        cmd!("rsync dist/{release.name} backup:/releases/").status()?.exit_ok()?;
+    }
+    Ok(())
 }
 ```
 
