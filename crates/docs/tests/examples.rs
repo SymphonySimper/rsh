@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use rsh_core::reference::groups;
-use rsh_core::{Outcome, Session, check_config, check_loose, run};
+use rsh_core::{Outcome, Session, check, check_config, check_loose, run};
 
 #[derive(Clone, Default)]
 struct Output(Arc<Mutex<Vec<u8>>>);
@@ -103,6 +103,23 @@ fn examples_are_right() {
         }
     }
     assert!(count > 40, "only {count} examples were found");
+}
+
+/// The scripts that do something. Their programs need not be installed.
+#[test]
+fn scripts_are_right() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let files = fs::read_dir(dir).expect("the examples").flatten();
+    let mut count = 0;
+    for file in files {
+        let name = file.path().display().to_string();
+        let text = fs::read_to_string(file.path()).expect("a script");
+        let diags = check(&text).err().unwrap_or_default();
+        let shown: String = diags.iter().map(|d| d.render(&name, &text)).collect();
+        assert_eq!(shown, "");
+        count += 1;
+    }
+    assert!(count > 4, "only {count} scripts were found");
 }
 
 /// What the snippets in the cheat sheet use.

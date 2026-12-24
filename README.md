@@ -24,7 +24,7 @@ fn main() -> Result<()> {
 }
 ```
 
-See [examples/tour.rsh](examples/tour.rsh) for more of the language, or read the documentation with `just docs-open`. Coming from bash or fish? Start with [the cheat sheet](docs/src/cheat-sheet.md).
+See [examples/tour.rsh](examples/tour.rsh) for more of the language, and the other [examples](examples) for scripts that do something: [commands for NixOS](examples/nixos.rsh), [converting videos](examples/vidconv.rsh), [text from images](examples/ocr.rsh) and [sessions of tmux](examples/tmux-project.rsh). Or read the documentation with `just docs-open`. Coming from bash or fish? Start with [the cheat sheet](docs/src/cheat-sheet.md).
 
 ## How it differs from Rust
 
