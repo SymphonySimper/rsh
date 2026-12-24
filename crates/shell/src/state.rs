@@ -13,51 +13,14 @@ use std::thread::JoinHandle;
 use rsh_jobs::native;
 use rsh_jobs::{Left, pty};
 
-use rsh_core::{Failed, Host, Redirect, Step, find_program};
+use rsh_core::{Failed, Host, Redirect, Step, find_program, reference};
 
+use crate::commands::{COMMANDS, FILES, KEYS};
 use crate::dirs::{Dir, Dirs};
 use crate::files::{self, Args, Io};
 use crate::finder;
 use crate::later::Later;
 use crate::man;
-
-/// Name, usage and description of commands that act on the shell itself.
-pub const COMMANDS: [(&str, &str, &str); 14] = [
-    (
-        "cd",
-        "[dir]",
-        "Go to a directory; home without one, back with `-`",
-    ),
-    (
-        "z",
-        "<words>",
-        "Go to a directory you have been to, by part of its name",
-    ),
-    ("mark", "<name> [dir]", "Name a directory for `z`"),
-    ("unmark", "<name>", "Remove such a name"),
-    ("marks", "", "Show named directories"),
-    ("jobs", "", "Show programs left with Ctrl+Z"),
-    ("fg", "[number]", "Bring a program back"),
-    (
-        "bg",
-        "[number]",
-        "Let a paused program go on in the background",
-    ),
-    (
-        "learn",
-        "<program>",
-        "Read a program's `--help` for completion",
-    ),
-    (
-        "pick",
-        "[words]",
-        "Choose a line of a pipe, or a file, by typing parts of it",
-    ),
-    ("which", "<name>", "Show what a command runs"),
-    ("history", "", "Show earlier lines"),
-    ("help", "", "Show this"),
-    ("exit", "[status]", "Leave the shell"),
-];
 
 enum Kind {
     #[cfg(unix)]
@@ -356,7 +319,7 @@ impl State {
                     let own = COMMANDS
                         .iter()
                         .map(|c| c.0)
-                        .chain(files::COMMANDS.iter().map(|c| c.0));
+                        .chain(FILES.iter().map(|c| c.0));
                     if own.into_iter().any(|name| name == arg) {
                         out += &format!("{arg}: built in\n");
                         continue;
@@ -367,7 +330,8 @@ impl State {
                     }
                 }
             }
-            "help" => out += &help(),
+            "help" if args.is_empty() => out += &help(),
+            "help" => return Some(help_about(args)),
             _ => return None,
         }
         Some(Ok(out))
@@ -778,23 +742,45 @@ fn safe_for_pty(command: &Command, args: &[String]) -> bool {
         .all(|arg| !arg.is_empty() && arg.chars().all(safe))
 }
 
+/// Explains built-in functions, and methods as `len` or `str.len`.
+fn help_about(names: &[String]) -> Result<String, Failed> {
+    let mut out = String::new();
+    for name in names {
+        let (owner, short) = name.split_once('.').unwrap_or(("", name));
+        let before = out.len();
+        for group in reference::GROUPS {
+            let wanted = owner.is_empty() || owner == group.owner;
+            for item in group.items.iter().filter(|i| wanted && i.name == short) {
+                out += &format!("{}\n", item.signature(group.owner));
+                for line in item.text().lines().filter(|line| !line.starts_with("```")) {
+                    out += format!("  {line}").trim_end();
+                    out.push('\n');
+                }
+            }
+        }
+        let own = COMMANDS.iter().chain(&FILES);
+        for (own, _, about) in own.filter(|(own, ..)| *own == name) {
+            out += &format!("{own}\n  {about}\n");
+        }
+        if out.len() == before {
+            return Err((format!("nothing is known about `{name}`"), 1));
+        }
+    }
+    Ok(out)
+}
+
 fn help() -> String {
     let mut out = "Type a program and its arguments, or code such as `let x = 1;`.\n\n".to_owned();
     for (name, usage, about) in COMMANDS {
         out += &format!("  {:<22} {about}\n", format!("{name} {usage}"));
     }
     out.push('\n');
-    for (name, _, about) in files::COMMANDS {
+    for (name, _, about) in FILES {
         out += &format!("  {name:<22} {about}\n");
     }
-    out + "
-  Tab                    Complete, with descriptions
-  Right, Ctrl+E          Take the grey suggestion; Alt+F takes one word
-  Up, Down               Earlier lines that start the same way
-  Ctrl+R                 Find an earlier line, by parts of it
-  Ctrl+T                 Find a file, and add it to the line
-  Alt+C                  Find a directory, and go there
-  Alt+E                  Change the line in your editor
-  Ctrl+Z                 Leave a program, and `fg` to return
-"
+    out.push('\n');
+    for (key, about) in KEYS {
+        out += &format!("  {key:<22} {about}\n");
+    }
+    out
 }

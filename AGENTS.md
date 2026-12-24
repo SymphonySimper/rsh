@@ -10,6 +10,8 @@ Performance is the top priority, then memory use: measure every change.
 - `crates/run`: `rsh-run`, the minimal script runner. Nothing interactive goes in here.
 - `crates/shell`: `rsh`, the interactive shell (line editor, completion, `z`, everyday commands).
 - `crates/jobs`: running programs so that Ctrl+Z works. `native` uses Unix job control. `pty` is for Windows: each program gets its own pseudo-console, and the shell chooses which one is shown and typed into.
+- `crates/docs`: `rsh-docs`, which writes the reference pages for `docs/`. Not shipped.
+- `docs/`: the documentation site, built with mdBook.
 - `bench/`: scripts compared with bash and dash.
 
 ## Rules
@@ -35,9 +37,15 @@ Follow the Linux kernel style:
 
 - `Some(x)` and `Ok(x)` are stored as plain `x`, so the checker rejects `Option<Option<T>>` and `Result<Result<T>>`. See `value.rs`.
 - Lists and text are shared until changed. Changing one in place must not leave a second copy in a register, or every `push` copies the list.
-
 - Tasks run in threads with a virtual machine each, and values go between them as copies (`tasks.rs`). Values themselves use `Rc`, so that scripts without tasks pay nothing.
 - Only the checker tells `path` and `str` apart. Built-ins that take a path take `str`, which accepts both.
+
+## Documentation
+
+- What a built-in does is written in one place: its `///` comment in `core/src/reference.rs`. The site, `help` and completion all use it, and a test fails if one is missing.
+- Shell commands and keys are described in `shell/src/commands.rs`.
+- Every `rsh` block and every rsh cell of the cheat sheet is checked by a test. A block followed by an `output` block is also run. Mark one that must be refused with `rsh,refused`.
+- A change to the language or the shell changes `docs/` in the same commit.
 
 ## Shell
 
@@ -49,6 +57,6 @@ Follow the Linux kernel style:
 
 ## Commands
 
-`just test`, `just build`, `just bench`, `just windows` (builds into `dist/`).
+`just test`, `just build`, `just docs` (builds into `target/book/`), `just bench`, `just windows` (builds into `dist/`).
 
 Wine cannot run programs from `rsh.exe` as it is: its console does not know `--inheritcursor`, which `portable-pty` always asks for.

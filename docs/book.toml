@@ -1,0 +1,16 @@
+[book]
+title = "rsh"
+description = "A shell with a typed, Rust-like language"
+language = "en"
+
+[build]
+build-dir = "../target/book"
+create-missing = false
+
+[output.html]
+additional-css = ["rsh.css"]
+additional-js = ["rsh.js"]
+no-section-label = true
+
+[output.html.fold]
+enable = false

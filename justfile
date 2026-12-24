@@ -23,3 +23,8 @@ windows:
     scripts/windows.sh build --release -p rsh-run -p rsh-shell
     mkdir -p dist
     cp target/windows/x86_64-pc-windows-gnu/release/{rsh,rsh-run}.exe dist/
+
+# Build the documentation into target/book/
+docs:
+    cargo run --quiet -p rsh-docs -- docs/src/reference
+    nix run nixpkgs#mdbook -- build docs

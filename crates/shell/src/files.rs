@@ -13,35 +13,8 @@ use std::time::SystemTime;
 use rsh_core::{Failed, reason};
 use unicode_width::UnicodeWidthStr;
 
+use crate::commands::FILES;
 use crate::search;
-
-/// Name, options and description of each command.
-pub const COMMANDS: [(&str, &str, &str); 12] = [
-    ("ls", "alh1", "List files. -a: hidden too, -l: details"),
-    ("cat", "", "Show files"),
-    ("echo", "n", "Show text. -n: without a new line"),
-    ("pwd", "", "Show the current directory"),
-    ("mkdir", "p", "Create directories, with their parents"),
-    ("touch", "", "Create files, or mark them as changed now"),
-    (
-        "rm",
-        "rRf",
-        "Delete files. -r: directories too, -f: ignore missing",
-    ),
-    ("cp", "rR", "Copy files. -r: directories too"),
-    ("mv", "", "Move or rename files"),
-    (
-        "search",
-        "iFl",
-        "Find text by pattern. -i: any case, -F: exact text, -l: only names",
-    ),
-    (
-        "replace",
-        "iF",
-        "Replace text by pattern, in files or from a pipe. -F: exact text",
-    ),
-    ("clear", "", "Clear the screen"),
-];
 
 /// Where a command reads and writes.
 pub struct Io<'a> {
@@ -66,7 +39,7 @@ impl Args<'_> {
 
 /// Splits off the options. Fails with the first one that is not known.
 pub fn parse<'a>(name: &str, args: &'a [String]) -> Option<Result<Args<'a>, String>> {
-    let (_, known, _) = COMMANDS.iter().find(|(n, ..)| *n == name)?;
+    let (_, known, _) = FILES.iter().find(|(n, ..)| *n == name)?;
     let mut flags = Vec::new();
     let mut rest = Vec::new();
     let mut only_rest = false;

@@ -12,7 +12,7 @@ use crate::commands::Host;
 use crate::compile::compile_line;
 use crate::diag::{Diag, Span};
 use crate::parser::{Link, parse, parse_line};
-use crate::signatures;
+use crate::reference;
 use crate::tasks::Task;
 use crate::types::Type;
 use crate::value::Value;
@@ -232,16 +232,21 @@ impl Session {
         self.variables.iter().map(|v| v.name.as_str())
     }
 
-    /// Functions, both built in and defined earlier.
-    pub fn functions(&self) -> impl Iterator<Item = &str> {
+    /// Functions, both built in and defined earlier, and what they do.
+    pub fn functions(&self) -> impl Iterator<Item = (&str, &str)> {
         let own = self.items.iter().filter(|item| item.is_fn);
-        let own = own.map(|item| item.name.as_str());
-        signatures::FUNCTIONS.into_iter().chain(own)
+        let own = own.map(|item| (item.name.as_str(), "your function"));
+        let groups = reference::GROUPS.iter().filter(|g| g.owner.is_empty());
+        let built_in = groups.flat_map(|group| group.items);
+        built_in.map(|item| (item.name, item.summary())).chain(own)
     }
 
-    /// The methods of a variable.
-    pub fn methods(&self, variable: &str) -> &'static [&'static str] {
+    /// The methods of a variable, and what they do.
+    pub fn methods(&self, variable: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
         let found = self.variables.iter().find(|v| v.name == variable);
-        signatures::method_names(found.map_or(&Type::Unknown, |v| &v.ty))
+        let owner = reference::owner(found.map_or(&Type::Unknown, |v| &v.ty));
+        let groups = reference::GROUPS.iter().filter(move |g| g.owner == owner);
+        let items = groups.flat_map(|group| group.items);
+        items.map(|item| (item.name, item.summary()))
     }
 }

@@ -1,0 +1,106 @@
+# bash, fish and rsh
+
+The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of these end with `?`.
+
+## Variables and text
+
+| To | bash | fish | rsh |
+| --- | --- | --- | --- |
+| Set a variable | `name=world` | `set name world` | `let name = "world";` |
+| Change it | `i=$((i + 1))` | `set i (math $i + 1)` | `i += 1;` |
+| Set one for programs | `export EDITOR=hx` | `set -x EDITOR hx` | `set_env("EDITOR", "hx");` |
+| Read one, or use another value | `${PORT:-80}` | `set -q PORT; or set PORT 80` | `env("PORT").unwrap_or("80")` |
+| Use it in text | `"hi $name"` | `"hi $name"` | `"hi {name}"` |
+| Calculate | `$((n * 2))` | `(math "$n * 2")` | `n * 2` |
+| Length | `${#text}` | `string length $text` | `text.len()` |
+| Replace | `${text//a/b}` | `string replace -a a b $text` | `text.replace("a", "b")` |
+| Capital letters | `${text^^}` | `string upper $text` | `text.to_uppercase()` |
+| Remove an ending | `${file%.txt}` | `string replace -r '\.txt$' '' $file` | `file.strip_suffix(".txt")` |
+| Split | `IFS=, read -ra parts <<< "$text"` | `string split , $text` | `text.split(",")` |
+| Show | `echo "$text"` | `echo $text` | `print(text);` |
+| Show an error | `echo "$text" >&2` | `echo $text >&2` | `eprint(text);` |
+| Read a line | `read -r line` | `read line` | `input()` |
+
+## Lists
+
+| To | bash | fish | rsh |
+| --- | --- | --- | --- |
+| Make one | `items=(a b)` | `set items a b` | `let items = ["a", "b"];` |
+| Add to it | `items+=(c)` | `set -a items c` | `items.push("c");` |
+| Take one | `${items[0]}` | `$items[1]` | `items[0]` |
+| Count | `${#items[@]}` | `count $items` | `items.len()` |
+| Pass each as an argument | `ls "${list[@]}"` | `ls $list` | `$(ls {..list})?;` |
+| Is something in it | `[[ " ${items[*]} " == *" a "* ]]` | `contains a $items` | `items.contains("a")` |
+
+## Conditions and loops
+
+| To | bash | fish | rsh |
+| --- | --- | --- | --- |
+| Compare text | `[[ $name == a ]]` | `test $name = a` | `name == "a"` |
+| Compare numbers | `(( n > 3 ))` | `test $n -gt 3` | `n > 3` |
+| Decide | `if [[ -z $text ]]; then ...; fi` | `if test -z "$text"; ...; end` | `if text.is_empty() { print("empty"); }` |
+| Go through a list | `for x in "${list[@]}"; do ...; done` | `for x in $list; ...; end` | `for x in list { print(x); }` |
+| Go through numbers | `for i in {1..3}; do ...; done` | `for i in (seq 3); ...; end` | `for i in 1..4 { print(i); }` |
+| Go through lines | `while read -r l; do ...; done < "$file"` | `while read l; ...; end < $file` | `for l in read(file)?.lines() { print(l); }` |
+| Several cases | `case $name in a) ...;; esac` | `switch $name; case a; ...; end` | `match name { "a" => print(1), _ => print(2) }` |
+| Repeat while | `while (( i < 3 )); do ...; done` | `while test $i -lt 3; ...; end` | `while i < 3 { i += 1; }` |
+| Define a function | `greet() { echo "hi $1"; }` | `function greet; echo hi $argv[1]; end` | `fn greet(who: str) { print("hi {who}"); }` |
+| Arguments of the script | `"$@"` | `$argv` | `args()` |
+| Leave with a status | `exit 2` | `exit 2` | `exit(2);` |
+
+## Programs
+
+| To | bash | fish | rsh |
+| --- | --- | --- | --- |
+| Run one | `make all` | `make all` | `$(make all)?;` |
+| Keep its output | `out=$(date)` | `set out (date)` | `let out = $(date)?;` |
+| Pass a variable as one argument | `cat "$file"` | `cat $file` | `$(cat {file})?;` |
+| Stop at the first failure | `set -euo pipefail` | no such option | always happens, with a question mark after the command |
+| Go on after a failure | `make \|\| true` | `make; or true` | `let _done = $(make).is_ok();` |
+| The exit status | `$?` | `$status` | `match $(make) { Ok(_) => 0, Err(e) => e.code }` |
+| Pipe | `ls \| wc -l` | `ls \| wc -l` | `$(ls \| wc -l)?;` |
+| Write output to a file | `date > "$file"` | `date > $file` | `$(date > {file})?;` |
+| Is it installed | `command -v git` | `type -q git` | `has("git")` |
+| Run in the background | `make &` | `make &` | `let _t = spawn(\|\| $(make));` |
+| Wait for it | `wait` | `wait` | `spawn(\|\| $(make)).wait()?;` |
+| Many at once | `xargs -P8 -n1 gzip` | `xargs -P8 -n1 gzip` | `list.par_map(\|f\| $(gzip {f}))` |
+
+## Files and paths
+
+| To | bash | fish | rsh |
+| --- | --- | --- | --- |
+| Join | `"$dir/$name"` | `"$dir/$name"` | `dir / name` |
+| The home directory | `~` | `~` | `home()` |
+| The last part | `basename "$file"` | `path basename $file` | `path(file).name()` |
+| The directory | `dirname "$file"` | `path dirname $file` | `path(file).parent()` |
+| Change the extension | `"${file%.*}.md"` | `path change-extension md $file` | `path(file).with_extension("md")` |
+| Follow all links | `realpath "$file"` | `path resolve $file` | `path(file).resolve()?` |
+| Where a link leads | `readlink "$file"` | `readlink $file` | `path(file).read_link()?` |
+| Does it exist | `[[ -e $file ]]` | `test -e $file` | `exists(file)` |
+| Is it a directory | `[[ -d $dir ]]` | `test -d $dir` | `dir.is_dir()` |
+| Read a file | `text=$(< "$file")` | `set text (cat $file \| string collect)` | `let text = read(file)?;` |
+| Write a file | `printf %s "$text" > "$file"` | `printf %s $text > $file` | `write(file, text)?;` |
+| Files that match | `*.txt` | `*.txt` | `glob("*.txt")?` |
+| In all directories | `shopt -s globstar; **/*.txt` | `**.txt` | `glob("**/*.txt")?` |
+| Create a directory | `mkdir -p "$dir"` | `mkdir -p $dir` | `mkdir(dir)?;` |
+| Delete with everything in it | `rm -rf "$dir"` | `rm -rf $dir` | `rm_all(dir)?;` |
+
+## At the prompt
+
+Here you type commands without `$(...)`, as in the others.
+
+| To | bash | fish | rsh |
+| --- | --- | --- | --- |
+| Run a program | `git status` | `git status` | `git status` |
+| Use a variable | `echo "$name"` | `echo $name` | `echo {name}` |
+| Use output as an argument | `cd "$(ls \| fzf)"` | `cd (ls \| fzf)` | `cd {$(ls \| pick)?}` |
+| Only if it worked | `make && ./app` | `make && ./app` | `make && ./app` |
+| Only if it failed | `make \|\| echo no` | `make \|\| echo no` | `make \|\| echo no` |
+| Files that match | `ls *.txt` | `ls *.txt` | `ls *.txt` |
+| Go back | `cd -` | `cd -` | `cd -` |
+| Jump to a directory | with zoxide: `z api` | with zoxide: `z api` | `z api` |
+| Search in files | `grep -rn text .` | `grep -rn text .` | `search text .` |
+| Return to a program | `fg` | `fg` | `fg` |
+| Find an earlier line | Ctrl+R | Ctrl+R | Ctrl+R |
+| Edit the line in an editor | Ctrl+X Ctrl+E | Alt+E | Alt+E |
+| Settings | `~/.bashrc` | `~/.config/fish/config.fish` | ~/.config/rsh/config.rsh |

@@ -8,12 +8,13 @@ use std::time::SystemTime;
 
 use rsh_core::Session;
 
+use crate::commands::{COMMANDS, FILES};
 use crate::dirs::matching;
 use crate::files;
 use crate::line::{self, Partial};
 use crate::man::{self, Flag};
 use crate::prompt::git_dir;
-use crate::state::{self, State, page_name};
+use crate::state::{State, page_name};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
@@ -233,12 +234,12 @@ impl Completer {
     }
 
     fn first_word(&mut self, word: &str, session: &Session) -> Vec<Item> {
-        let own = state::COMMANDS.iter().chain(&files::COMMANDS);
+        let own = COMMANDS.iter().chain(&FILES);
         let own: Vec<Item> = own.map(|(name, _, about)| Item::new(name, about)).collect();
-        let functions = session.functions().map(|name| Item {
+        let functions = session.functions().map(|(name, help)| Item {
             label: name.to_owned(),
             open: true,
-            help: "function".to_owned(),
+            help: help.to_owned(),
             text: format!("{name}("),
         });
         let variables = session.variables().map(|name| Item::new(name, "variable"));
@@ -263,8 +264,7 @@ impl Completer {
     }
 
     fn flags(&mut self, words: &[String], state: &State) -> Vec<Item> {
-        if let Some((_, known, about)) = files::COMMANDS.iter().find(|(name, ..)| *name == words[0])
-        {
+        if let Some((_, known, about)) = FILES.iter().find(|(name, ..)| *name == words[0]) {
             let letters = known.chars().map(|c| {
                 // The description explains each, as in "-a: hidden too".
                 let help = about
@@ -419,10 +419,10 @@ fn code(line: &str, session: &Session) -> Completions {
     let word = &line[start..];
     if let Some(before) = line[..start].strip_suffix('.') {
         let variable = &before[before.trim_end_matches(is_name).len()..];
-        let methods = session.methods(variable).iter().map(|name| Item {
-            label: (*name).to_owned(),
+        let methods = session.methods(variable).map(|(name, help)| Item {
+            label: name.to_owned(),
             open: true,
-            help: String::new(),
+            help: help.to_owned(),
             text: format!("{name}("),
         });
         return Completions {
@@ -433,10 +433,10 @@ fn code(line: &str, session: &Session) -> Completions {
     if word.is_empty() || word.starts_with(|c: char| c.is_ascii_digit()) {
         return Completions::default();
     }
-    let functions = session.functions().map(|name| Item {
+    let functions = session.functions().map(|(name, help)| Item {
         label: name.to_owned(),
         open: true,
-        help: "function".to_owned(),
+        help: help.to_owned(),
         text: format!("{name}("),
     });
     let mut items: Vec<Item> = session

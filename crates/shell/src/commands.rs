@@ -1,0 +1,89 @@
+//! The commands and keys of the shell, for `help`, completion and the
+//! documentation.
+
+/// Name, usage and description of commands that act on the shell itself.
+pub const COMMANDS: [(&str, &str, &str); 14] = [
+    (
+        "cd",
+        "[dir]",
+        "Go to a directory; home without one, back with `-`",
+    ),
+    (
+        "z",
+        "<words>",
+        "Go to a directory you have been to, by part of its name",
+    ),
+    ("mark", "<name> [dir]", "Name a directory for `z`"),
+    ("unmark", "<name>", "Remove such a name"),
+    ("marks", "", "Show named directories"),
+    ("jobs", "", "Show programs left with Ctrl+Z"),
+    ("fg", "[number]", "Bring a program back"),
+    (
+        "bg",
+        "[number]",
+        "Let a paused program go on in the background",
+    ),
+    (
+        "learn",
+        "<program>",
+        "Read a program's `--help` for completion",
+    ),
+    (
+        "pick",
+        "[words]",
+        "Choose a line of a pipe, or a file, by typing parts of it",
+    ),
+    ("which", "<name>", "Show what a command runs"),
+    ("history", "", "Show earlier lines"),
+    (
+        "help",
+        "[name]",
+        "Show this, or what a built-in function does",
+    ),
+    ("exit", "[status]", "Leave the shell"),
+];
+
+/// Name, options and description of commands that work with files.
+pub const FILES: [(&str, &str, &str); 12] = [
+    ("ls", "alh1", "List files. -a: hidden too, -l: details"),
+    ("cat", "", "Show files"),
+    ("echo", "n", "Show text. -n: without a new line"),
+    ("pwd", "", "Show the current directory"),
+    ("mkdir", "p", "Create directories, with their parents"),
+    ("touch", "", "Create files, or mark them as changed now"),
+    (
+        "rm",
+        "rRf",
+        "Delete files. -r: directories too, -f: ignore missing",
+    ),
+    ("cp", "rR", "Copy files. -r: directories too"),
+    ("mv", "", "Move or rename files"),
+    (
+        "search",
+        "iFl",
+        "Find text by pattern. -i: any case, -F: exact text, -l: only names",
+    ),
+    (
+        "replace",
+        "iF",
+        "Replace text by pattern, in files or from a pipe. -F: exact text",
+    ),
+    ("clear", "", "Clear the screen"),
+];
+
+/// What keys do while typing.
+pub const KEYS: [(&str, &str); 10] = [
+    ("Tab", "Complete, with descriptions"),
+    (
+        "Right, Ctrl+E",
+        "Take the grey suggestion; Alt+F takes one word",
+    ),
+    ("Up, Down", "Earlier lines that start the same way"),
+    ("Ctrl+R", "Find an earlier line, by parts of it"),
+    ("Ctrl+T", "Find a file, and add it to the line"),
+    ("Alt+C", "Find a directory, and go there"),
+    ("Alt+E", "Change the line in your editor"),
+    ("Ctrl+Z", "Leave a program, and `fg` to return"),
+    ("Alt+Enter", "Start a new row in the same line"),
+    ("Ctrl+C", "Drop the line, or stop what is running"),
+];

@@ -490,6 +490,13 @@ name = "rsh-core"
 version = "0.1.0"
 
 [[package]]
+name = "rsh-docs"
+version = "0.1.0"
+dependencies = [
+ "rsh-core",
+]
+
+[[package]]
 name = "rsh-jobs"
 version = "0.1.0"
 dependencies = [

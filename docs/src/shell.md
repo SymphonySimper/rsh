@@ -1,0 +1,67 @@
+# Using the shell
+
+`rsh` takes both commands and code, and remembers variables and functions from line to line:
+
+```text
+~/projects
+> let name = "world";
+~/projects
+> echo hello {name}
+hello world
+~/projects
+> ls *.txt | search notes && echo found
+```
+
+A line is code if it starts like code, as in `let`, `for` or `name(...)`. Everything else is a command. In a command, `{...}` puts in the value of an expression. It is always one argument, whatever is in it.
+
+## The prompt
+
+The first row is the current directory, then the number of programs in the background, the status of the last command if it failed, and the git branch. You type on the second row.
+
+The prompt never waits for git. In a slow repository, the branch appears at the end of its row a moment later, and nothing else moves. Colours are those of your terminal, so the prompt fits its theme.
+
+## Completion
+
+Tab completes programs, files, options, `git` branches, variables and methods. Options and what they do come from man pages. Where there are none, as on Windows, `learn cargo build` reads them from `cargo build --help`.
+
+Earlier lines appear in grey while you type, and Right takes them. Lines that start with a space are not kept in the history.
+
+## Finding things
+
+Type parts of what you are looking for, in order: `smrs` finds `src/main.rs`.
+
+- Ctrl+R finds an earlier line.
+- Ctrl+T finds a file below the current directory, and adds it to the line. Files that git ignores are left out.
+- Alt+C finds a directory, and goes there.
+- `pick` lets you choose a line of any output:
+
+```text
+> cd {$(ls | pick)?}
+```
+
+Several words must all match. `'word` matches exactly, `^word` at the start, `word$` at the end, and `!word` leaves out what matches.
+
+## Going places
+
+`cd` remembers where you have been, and `z` goes back by parts of the name: `z proj api`. `mark work` gives the current directory a name for `z work`.
+
+## Longer lines
+
+Enter starts a new row while a block is still open, and Alt+Enter always does. Alt+E opens the line in `$VISUAL` or `$EDITOR`. When you close the editor, the text is back on the line, and does not run until you press Enter.
+
+## Leaving programs
+
+Ctrl+Z leaves the program that is running, and `fg` returns to it. This works on Windows too, where the program keeps running in the meantime instead of being paused.
+
+## Configuration
+
+`~/.config/rsh/config.rsh`, or `%APPDATA%\rsh\config.rsh` on Windows, runs when the shell starts. It is a normal script: define functions in it, or set variables for programs.
+
+```rsh
+set_env("EDITOR", "hx");
+
+fn gs() -> Result<()> {
+    $(git status --short --branch)?;
+    Ok(())
+}
+```

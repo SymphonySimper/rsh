@@ -22,14 +22,15 @@ fn main() -> Result<()> {
 }
 ```
 
-See [examples/tour.rsh](examples/tour.rsh) for more of the language.
+See [examples/tour.rsh](examples/tour.rsh) for more of the language, or build the documentation with `just docs`. Coming from bash or fish? Start with [the cheat sheet](docs/src/cheat-sheet.md).
 
 ## How it differs from Rust
 
-- Types are `int`, `float`, `bool`, `str`, `List<T>`, `Option<T>`, `Result<T>`, structs, enums and `fn(T) -> U`.
+- Types are `int`, `float`, `bool`, `str`, `path`, `List<T>`, `Option<T>`, `Result<T>`, `Task<T>`, structs, enums and `fn(T) -> U`.
 - No borrowing or lifetimes. Values are copied when changed, so `let b = a;` never lets `b` change `a`.
 - `{...}` inside a string is an expression.
 - A script can be plain statements, or have a `main`.
+- `spawn(|| ...)` and `list.par_map(...)` run things at the same time, without `async` or `await`.
 - Not there yet: maps, `impl`, generic functions, modules.
 
 ## Commands
@@ -52,10 +53,13 @@ rsh-run -c 'print(1 + 1);'
 `rsh` takes both commands and code, and remembers variables and functions from line to line:
 
 ```
-~ > let name = "world";
-~ > echo hello {name}
+~
+> let name = "world";
+~
+> echo hello {name}
 hello world
-~ > ls *.txt | search notes && echo found
+~
+> ls *.txt | search notes && echo found
 ```
 
 - **Completion**: Tab completes programs, files, options with descriptions from man pages, `git` branches, variables and methods. Without man pages, as on Windows, `learn cargo build` reads the options from `cargo build --help`.

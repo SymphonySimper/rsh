@@ -1,0 +1,4 @@
+/* Room for tables with four columns. */
+:root { --content-max-width: 1000px; }
+.content table { width: 100%; }
+.content td code { white-space: pre-wrap; }
