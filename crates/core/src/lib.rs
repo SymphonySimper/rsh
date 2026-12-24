@@ -24,6 +24,7 @@ mod lexer;
 mod parser;
 mod paths;
 mod patterns;
+mod pipes;
 pub mod prompt;
 pub mod reference;
 mod session;
@@ -50,6 +51,7 @@ pub use entry::Entry;
 pub use exit::{End, Exit};
 pub use launch::{Launch, NOT_VALID, PROJECT, Source};
 pub use parser::Link;
+pub use pipes::{Pipe, Worker, wait};
 pub use session::{Rejected, Session};
 pub use sources::Sources;
 

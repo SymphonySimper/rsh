@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-use rsh_core::{Exit, Failed, Host, Step, is_script};
+use rsh_core::{Exit, Failed, Host, Pipe, Step, is_script};
 
 use crate::ask;
 use crate::commands::{COMMANDS, FILES};
@@ -26,7 +26,7 @@ use crate::man;
 use crate::project;
 use crate::tasks::Tasks;
 use help::{about_command, help, help_about};
-use running::{Part, help_with, resolve, run_plain};
+use running::{Part, Stage, help_with, resolve, run_plain};
 
 type Input = Option<Box<dyn Read + Send>>;
 type Output = Option<Box<dyn Write + Send>>;
@@ -351,18 +351,19 @@ impl State {
         }
         // Choosing needs the keyboard, which programs are given otherwise.
         let picks = parts.iter().any(|part| matches!(part, Part::Pick(_)));
-        let mut commands = Vec::new();
-        let mut helpers: Vec<(Part, Input, Output)> = Vec::new();
+        let programs = parts.iter().any(|part| matches!(part, Part::Program(..)));
+        let mut stages = Vec::new();
         let mut input: Option<PipeReader> = None;
         for (i, (step, part)) in steps.iter().zip(parts).enumerate() {
             let from = input.take().filter(|_| !step.has_input());
-            let mut to = None;
+            let (mut to, mut kept) = (None, None);
             if i + 1 < steps.len() {
-                let pipe = io::pipe().map_err(|e| (format!("cannot make a pipe: {e}"), 1));
-                let (reader, writer) = pipe?;
-                input = Some(reader);
+                let pipe = Pipe::new()?;
+                input = Some(pipe.reader);
                 // With output in a file, the next one gets an empty pipe.
-                to = (!step.to_file()).then_some(writer);
+                if !step.to_file() {
+                    (to, kept) = (Some(pipe.writer), pipe.kept);
+                }
             }
             if let Part::Program(_, mut command) = part {
                 if let Some(from) = from {
@@ -371,7 +372,7 @@ impl State {
                 if let Some(to) = to {
                     command.stdout(to);
                 }
-                commands.push((step.program.clone(), command));
+                stages.push(Stage::Program(&step.program, command, kept));
                 continue;
             }
             let mut from = from.map(|from| Box::new(from) as Box<dyn Read + Send>);
@@ -384,28 +385,17 @@ impl State {
                     to = Some(Box::new(file));
                 }
             }
-            helpers.push((part, from, to));
+            if alone {
+                return help_with(part, from, to, &self.interrupt).map(|()| None);
+            }
+            stages.push(Stage::Own(part, from, to));
         }
-
-        if commands.is_empty() && helpers.len() == 1 {
-            let mut helpers = helpers.into_iter();
-            let done =
-                helpers.try_for_each(|(part, from, to)| help_with(part, from, to, &self.interrupt));
-            return done.map(|()| None);
-        }
-        let helpers: Vec<Helper> = helpers
-            .into_iter()
-            .map(|(part, from, to)| {
-                let interrupt = Arc::clone(&self.interrupt);
-                std::thread::spawn(move || help_with(part, from, to, &interrupt))
-            })
-            .collect();
         #[cfg(unix)]
-        if self.attended && !commands.is_empty() && !picks {
-            return self.start(commands, helpers);
+        if self.attended && programs && !picks {
+            return self.start(stages);
         }
-        let _ = picks;
-        run_plain(commands, helpers)
+        let _ = (picks, programs);
+        run_plain(stages, &self.interrupt)
     }
 }
 

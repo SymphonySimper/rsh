@@ -7,12 +7,13 @@
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
-use std::io::{Error, ErrorKind, Read, Write};
+use std::io::{Error, ErrorKind, PipeReader, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 
 use crate::ast::Redirect;
 use crate::exit::Exit;
+use crate::pipes::{Pipe, Worker, wait};
 
 /// The program that runs scripts, and what their names end with.
 pub const RUNNER: &str = "rsh-run";
@@ -74,19 +75,9 @@ pub fn status(
     env: &BTreeMap<String, String>,
     keyboard: bool,
 ) -> Result<Option<Exit>, Failed> {
-    let mut children = Vec::with_capacity(steps.len());
-    let mut input = None;
-    let started = steps.iter().enumerate().try_for_each(|(i, step)| {
-        let mut command = step.command(env)?;
-        if i == 0 && !keyboard && !step.has_input() {
-            command.stdin(Stdio::null());
-        }
-        let last = i + 1 == steps.len();
-        input = step.spawn(command, input.take(), last, &mut children)?;
-        Ok(())
-    });
-    let exit = wait(children)?;
-    started.map(|()| exit)
+    let (workers, started) = start(steps, env, keyboard, None);
+    let exit = wait(workers)?;
+    started.map(|_| exit)
 }
 
 /// Runs programs joined by pipes, and returns what they wrote. As in Rust,
@@ -118,24 +109,13 @@ pub fn output(steps: &[Step], env: &BTreeMap<String, String>) -> Result<Output, 
         errors.read_to_end(&mut bytes).map(|_| bytes)
     });
     let errors = errors.map_err(unread)?;
-    let mut children = Vec::with_capacity(steps.len());
-    let mut input = None;
-    let started = steps.iter().enumerate().try_for_each(|(i, step)| {
-        let mut command = step.command(env)?;
-        if i == 0 && !step.has_input() {
-            command.stdin(Stdio::null());
-        }
-        command.stderr(writer.try_clone().map_err(unread)?);
-        input = step.spawn(command, input.take(), false, &mut children)?;
-        Ok(())
-    });
-    drop(writer);
+    let (workers, started) = start(steps, env, false, Some(writer));
     let mut bytes = Vec::new();
-    let read = match input.filter(|_| started.is_ok()) {
-        Some(mut output) => output.read_to_end(&mut bytes).map(drop),
-        None => Ok(()),
+    let read = match &started {
+        Ok(Some(output)) => { output }.read_to_end(&mut bytes).map(drop),
+        _ => Ok(()),
     };
-    let exit = wait(children)?;
+    let exit = wait(workers)?;
     started?;
     read.map_err(unread)?;
     let errors = errors.join().unwrap_or_else(|_| Ok(Vec::new()));
@@ -146,6 +126,43 @@ pub fn output(steps: &[Step], env: &BTreeMap<String, String>) -> Result<Output, 
     })
 }
 
+/// Starts programs joined by pipes. With somewhere to write `errors`, also
+/// returns the output of the last. Whatever did start is there if another
+/// could not.
+fn start<'a>(
+    steps: &'a [Step],
+    env: &BTreeMap<String, String>,
+    keyboard: bool,
+    errors: Option<PipeWriter>,
+) -> (Vec<Worker<'a>>, Result<Option<PipeReader>, Failed>) {
+    let mut workers = Vec::with_capacity(steps.len());
+    let mut input = None;
+    let started = steps.iter().enumerate().try_for_each(|(i, step)| {
+        let mut command = step.command(env)?;
+        if let Some(errors) = &errors {
+            let errors = errors.try_clone();
+            command.stderr(errors.map_err(|e| (format!("cannot read output: {e}"), 1))?);
+        }
+        if let Some(input) = input.take().filter(|_| !step.has_input()) {
+            command.stdin(input);
+        } else if i == 0 && !keyboard && !step.has_input() {
+            command.stdin(Stdio::null());
+        }
+        let mut kept = None;
+        let last = i + 1 == steps.len();
+        if (!last || errors.is_some()) && !step.to_file() {
+            let pipe = Pipe::new()?;
+            command.stdout(pipe.writer);
+            input = Some(pipe.reader);
+            kept = pipe.kept.filter(|_| !last);
+        }
+        let child = command.spawn().map_err(|e| step.cannot_start(&e))?;
+        workers.push(Worker::Program(&step.program, child, kept));
+        Ok(())
+    });
+    (workers, started.map(|()| input))
+}
+
 fn text(bytes: Vec<u8>) -> Result<String, Failed> {
     String::from_utf8(bytes).map_err(|_| ("the output is not valid text".to_owned(), 1))
 }
@@ -153,24 +170,6 @@ fn text(bytes: Vec<u8>) -> Result<String, Failed> {
 /// Messages are for people, so whatever can be read of them is enough.
 fn lossy(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-}
-
-/// Waits for programs, also if one after them did not start. Returns the last
-/// that failed.
-fn wait(children: Vec<(&str, Child)>) -> Result<Option<Exit>, Failed> {
-    let last = children.len().saturating_sub(1);
-    let mut failed = None;
-    let mut lost = Ok(());
-    for (i, (name, mut child)) in children.into_iter().enumerate() {
-        match child.wait() {
-            Ok(status) => {
-                let exit = Exit::of(name, status).filter(|exit| i == last || !exit.by_pipe());
-                failed = exit.or(failed);
-            }
-            Err(e) => lost = Err((format!("cannot wait for `{name}`: {e}"), 1)),
-        }
-    }
-    lost.map(|()| failed)
 }
 
 impl Step {
@@ -223,26 +222,6 @@ impl Step {
         let input = new.0.is_input();
         self.redirects.retain(|(kind, _)| kind.is_input() != input);
         self.redirects.push(new);
-    }
-
-    /// Starts it, reading `input`. Returns its output, unless that is shown.
-    fn spawn<'a>(
-        &'a self,
-        mut command: Command,
-        input: Option<ChildStdout>,
-        shown: bool,
-        children: &mut Vec<(&'a str, Child)>,
-    ) -> Result<Option<ChildStdout>, Failed> {
-        if let Some(input) = input.filter(|_| !self.has_input()) {
-            command.stdin(input);
-        }
-        if !shown && !self.to_file() {
-            command.stdout(Stdio::piped());
-        }
-        let mut child = command.spawn().map_err(|e| self.cannot_start(&e))?;
-        let output = child.stdout.take();
-        children.push((&self.program, child));
-        Ok(output)
     }
 
     pub fn cannot_start(&self, error: &Error) -> Failed {
@@ -355,6 +334,9 @@ pub fn reason(error: &Error) -> String {
     }
     text
 }
+
+/// Whether a signal stops a program that writes to nobody.
+pub const SIGNALS: bool = cfg!(unix);
 
 /// The signal that stopped a program.
 #[cfg(unix)]

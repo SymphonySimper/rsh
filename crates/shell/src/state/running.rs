@@ -1,13 +1,13 @@
 //! Running the steps of a line: programs, and commands of the shell.
 
 use std::collections::BTreeMap;
-use std::io;
-use std::io::Write;
+use std::io::{self, PipeReader, Write};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use rsh_core::{Exit, Failed, Step, find_program};
+use rsh_core::{Exit, Failed, Step, Worker, find_program, wait};
 
 use crate::commands::COMMANDS;
 use crate::files::{Args, Io};
@@ -62,23 +62,26 @@ impl State {
 
     /// Gives the terminal to programs until they have ended.
     #[cfg(unix)]
-    pub(super) fn start(
-        &mut self,
-        commands: Vec<(String, Command)>,
-        helpers: Vec<Helper>,
-    ) -> Result<Option<Exit>, Failed> {
+    pub(super) fn start(&self, stages: Vec<Stage>) -> Result<Option<Exit>, Failed> {
+        let mut commands = Vec::new();
+        let mut helpers = Vec::new();
+        for stage in stages {
+            match stage {
+                Stage::Program(name, command, _) => commands.push((name, command)),
+                Stage::Own(part, from, to) => {
+                    helpers.push(Worker::Thread(in_thread(part, from, to, &self.interrupt)));
+                }
+            }
+        }
         let job = crate::foreground::Job::start(commands, &self.interrupt);
-        let job = job.map_err(|(name, e)| {
-            let why = rsh_core::reason(&e);
-            (format!("cannot run `{name}`: {why}"), 126)
-        })?;
+        let job = job.map_err(|(name, e)| cannot_run(name, &e))?;
         let failed = job.wait();
         let failed = failed.map_err(|e| (format!("lost a program: {e}"), 1))?;
-        let helped = finish(helpers);
-        if failed.is_none() {
-            helped?;
+        let helped = wait(helpers);
+        match failed {
+            None => helped,
+            failed => Ok(failed),
         }
-        Ok(failed)
     }
 }
 
@@ -94,34 +97,44 @@ pub(super) enum Part {
 
 /// Runs programs without giving them the terminal.
 pub(super) fn run_plain(
-    commands: Vec<(String, Command)>,
-    helpers: Vec<Helper>,
+    stages: Vec<Stage>,
+    interrupt: &Arc<AtomicBool>,
 ) -> Result<Option<Exit>, Failed> {
-    let mut children = Vec::new();
+    let mut workers = Vec::new();
     let mut started = Ok(());
-    for (name, mut command) in commands {
-        match command.spawn() {
-            Ok(child) => children.push((name, child)),
-            Err(e) => {
-                let message = format!("cannot run `{name}`: {}", rsh_core::reason(&e));
-                started = Err((message, 126));
-                break;
-            }
-        }
+    for stage in stages {
+        workers.push(match stage {
+            Stage::Program(name, mut command, kept) => match command.spawn() {
+                Ok(child) => Worker::Program(name, child, kept),
+                Err(e) => {
+                    started = Err(cannot_run(name, &e));
+                    break;
+                }
+            },
+            Stage::Own(part, from, to) => Worker::Thread(in_thread(part, from, to, interrupt)),
+        });
     }
-    let mut failed = None;
-    for (name, mut child) in children {
-        let status = child.wait();
-        let status = status.map_err(|e| (format!("lost `{name}`: {e}"), 1))?;
-        let exit = Exit::of(&name, status).filter(|exit| !exit.by_pipe());
-        failed = failed.or(exit);
-    }
-    let helped = finish(helpers);
+    let result = wait(workers);
     started?;
-    if failed.is_none() {
-        helped?;
-    }
-    Ok(failed)
+    result
+}
+
+fn cannot_run(name: &str, e: &io::Error) -> Failed {
+    let why = rsh_core::reason(e);
+    (format!("cannot run `{name}`: {why}"), 126)
+}
+
+/// Runs a part in a thread.
+fn in_thread(part: Part, from: Input, to: Output, interrupt: &Arc<AtomicBool>) -> Helper {
+    let interrupt = Arc::clone(interrupt);
+    std::thread::spawn(move || help_with(part, from, to, &interrupt))
+}
+
+/// A part with its input and output, ready to start.
+pub(super) enum Stage<'a> {
+    /// A program with its name, and what [`Worker::Program`] keeps.
+    Program(&'a str, Command, Option<PipeReader>),
+    Own(Part, Input, Output),
 }
 
 /// Runs one of the shell's own commands.
@@ -174,15 +187,6 @@ pub(super) fn help_with(
         }
         Part::Program(..) => Ok(()),
     }
-}
-
-pub(super) fn finish(helpers: Vec<Helper>) -> Result<(), Failed> {
-    let mut result = Ok(());
-    for helper in helpers {
-        let stopped = Err(("a command stopped unexpectedly".to_owned(), 1));
-        result = result.and(helper.join().unwrap_or(stopped));
-    }
-    result
 }
 
 pub(super) fn resolve(name: &str, env: &BTreeMap<String, String>) -> Result<PathBuf, Failed> {
