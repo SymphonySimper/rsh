@@ -7,14 +7,15 @@ use std::fs;
 
 enum Target { Linux, Windows }
 
-/// Build everything
-pub fn build(target: Target = Target::Linux, jobs: int = 4, release: bool = false) {
-    print("building for {target}");
+/// Build everything, by default for Linux
+pub fn build(target: Option<Target>, jobs: Option<int>, release: bool) {
+    let target = target.unwrap_or(Target::Linux);
+    print("building for {target} with {jobs.unwrap_or(4)} jobs");
 }
 
 /// Run the tests, after a build
 pub fn test(names: List<str>) {
-    build();
+    build(None, None, false);
     print("testing {names}");
 }
 ```
@@ -23,10 +24,10 @@ One command needs another by calling it, as `test` does. Started with `rsh-run`:
 
 ```text
 > rsh-run project.rsh
-  build [target] [jobs] [--release]  Build everything
+  build [target] [jobs] [--release]  Build everything, by default for Linux
   test [names...]                    Run the tests, after a build
 > rsh-run project.rsh build windows --release
-building for Windows
+building for Windows with 4 jobs
 > rsh-run project.rsh build --relase
 error: unknown option `--relase`: did you mean `--release`?
 usage: rsh-run project.rsh build [target] [jobs] [--release]
@@ -37,13 +38,13 @@ Arguments are checked before anything runs, and so are the programs that this co
 | Parameter | On the command line |
 | --- | --- |
 | `target: str` | must be there |
-| `jobs: int = 4` | can be left out |
-| `out: Option<path>` | can be left out, and is `None` then |
-| `release: bool` | `--release`, or `--release=false` if the default is `true` |
+| `jobs: Option<int>` | can be left out, and is `None` then |
+| `release: bool` | `--release` |
 | `names: List<str>` | takes the rest, which may be nothing |
 
 - An argument can be a `bool`, `str`, `path`, `int`, `float`, or an enum without fields.
 - Each can also be given by name, as in `--jobs 2` or `--jobs=2`. This is the way to skip one that comes before it.
+- What happens without an argument is up to the function, usually with `unwrap_or`. Say so in its comment, as the help cannot know.
 - After `--`, nothing is an option.
 - `dry_run` is typed as `--dry-run`, and `Target::MacOs` as `mac-os`.
 - Such a script runs in the directory that it is in. A `path` still starts where the user is.
@@ -54,10 +55,10 @@ Put the commands that you need for a project in `run.rsh`, at the top of it. The
 
 ```text
 ~/projects/api/src> run
-  build [target] [jobs] [--release]  Build everything
+  build [target] [jobs] [--release]  Build everything, by default for Linux
   test [names...]                    Run the tests, after a build
 ~/projects/api/src> run build windows
-building for Windows
+building for Windows with 4 jobs
 ```
 
 Tab completes commands, options and the values of an enum. Where there is no rsh, as in CI, `rsh-run run.rsh build` does the same.

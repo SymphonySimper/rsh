@@ -58,19 +58,19 @@ const PROJECT: &str = r#"use std::{env, fs};
 
 enum Os { Linux, MacOs }
 
-/// Build everything
+/// Build everything, by default for Linux
 ///
 /// Takes a while.
-pub fn build_all(target: Os = Os::Linux, jobs: int = 4, release: bool = false) {
-    print("{target} {jobs} {release}");
+pub fn build_all(target: Option<Os>, jobs: Option<int>, release: bool) {
+    print("{target.unwrap_or(Os::Linux)} {jobs.unwrap_or(4)} {release}");
 }
 
 /// Run the tests
-pub fn test(names: List<str>, scale: float = 1.5) {
-    print("{names} {scale} {env::args()}");
+pub fn test(names: List<str>, scale: Option<float>) {
+    print("{names} {scale.unwrap_or(1.5)} {env::args()}");
 }
 
-pub fn fmt(file: path, to: Option<path>, color: bool = true) -> Result<()> {
+pub fn fmt(file: path, to: Option<path>, color: bool) -> Result<()> {
     print("{fs::read(file)?} {path("run.rsh").exists()} {to.is_some()} {color}");
     Ok(())
 }
@@ -95,8 +95,8 @@ fn commands_take_arguments() {
         r#"["a", "b", "--c"] 2.0 ["a", "b", "--scale", "2", "--", "--c"]"#,
     );
     // It runs in its own directory, but the path is from where the user is.
-    dir.prints("fmt ../sub/a.txt", "text true false true");
-    dir.prints("fmt a.txt b --color=false", "text true true false");
+    dir.prints("fmt ../sub/a.txt", "text true false false");
+    dir.prints("fmt a.txt b --color=true", "text true true true");
     assert_eq!(dir.run("stop").0, 7);
 }
 
@@ -141,7 +141,7 @@ fn wrong_arguments_stop_it() {
 #[test]
 fn comments_are_the_help() {
     let dir = Dir::new("help", PROJECT);
-    let list = "  build-all [target] [jobs] [--release]  Build everything
+    let list = "  build-all [target] [jobs] [--release]  Build everything, by default for Linux
   test [names...] [scale]                Run the tests
   fmt <file> [to] [--color]
   deploy
@@ -152,12 +152,12 @@ fn comments_are_the_help() {
         "build-all --help",
         "Usage: rsh-run ../run.rsh build-all [target] [jobs] [--release]
 
-Build everything
+Build everything, by default for Linux
 
 Takes a while.
 
-  --target   linux, mac-os [without it: linux]
-  --jobs     a whole number [without it: 4]
+  --target   linux, mac-os
+  --jobs     a whole number
   --release
 
 The name of an option can be left out, if they are in this order.",

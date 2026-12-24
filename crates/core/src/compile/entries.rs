@@ -67,20 +67,17 @@ impl<'s> Compiler<'s> {
 
     fn entry(&mut self, def: &Function<'s>) -> Entry {
         let signature = self.functions[def.name.text].clone();
-        let without = signature.params.len() - signature.defaults.len().min(signature.params.len());
         let mut params: Vec<Input> = Vec::new();
-        for (i, (param, ty)) in def.params.iter().zip(&signature.params).enumerate() {
+        for (param, ty) in def.params.iter().zip(&signature.params) {
             let span = param.ty.as_ref().map_or(param.name.span, |ty| ty.span);
             let name = typed(param.name.text);
             if name == "help" {
                 let message = "`--help` already shows the help: choose another name";
                 self.error(param.name.span, message.to_owned());
             }
-            let default = i.checked_sub(without);
             let input = Input {
                 name,
                 kind: self.kind(ty, span),
-                default: default.and_then(|i| signature.defaults.get(i).cloned()),
             };
             let list = params.iter().find(|p| matches!(p.kind, Kind::List(_)));
             if let Some(list) = list.filter(|_| input.is_required()) {

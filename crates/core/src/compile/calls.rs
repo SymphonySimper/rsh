@@ -62,7 +62,7 @@ impl<'s> Compiler<'s> {
             None => {}
         }
         if let Some(function) = self.functions.get(name).cloned() {
-            let base = self.args_or_defaults(span, name, &function, args);
+            let base = self.args(span, name, &function.params, args);
             let op = Op::Call {
                 dst,
                 base,

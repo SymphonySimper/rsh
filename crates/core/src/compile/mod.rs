@@ -6,7 +6,6 @@
 mod calls;
 mod commands;
 mod data;
-mod defaults;
 mod emit;
 mod entries;
 mod expr;
@@ -60,7 +59,6 @@ struct Signature {
     index: u16,
     params: Vec<Type>,
     /// For the last parameters.
-    defaults: Vec<Value>,
     ret: Type,
 }
 
@@ -245,14 +243,8 @@ impl<'s> Compiler<'s> {
                 .iter()
                 .map(|p| p.ty.as_ref().map_or(Type::Unknown, |ty| self.type_expr(ty)))
                 .collect();
-            let defaults = self.defaults(&def.params, &params);
             let ret = def.ret.as_ref().map_or(Type::Unit, |ty| self.type_expr(ty));
-            let signature = Signature {
-                index,
-                params,
-                defaults,
-                ret,
-            };
+            let signature = Signature { index, params, ret };
             if self.functions.insert(def.name.text, signature).is_some() {
                 self.error(
                     def.name.span,

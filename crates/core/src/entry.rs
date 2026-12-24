@@ -24,7 +24,6 @@ pub struct Entry {
 pub(crate) struct Input {
     pub name: String,
     pub kind: Kind,
-    pub default: Option<Value>,
 }
 
 /// What text can become.
@@ -104,42 +103,21 @@ impl Kind {
             _ => &[],
         }
     }
-
-    /// A value as it is typed.
-    fn show(&self, value: &Value) -> String {
-        match (self, value) {
-            (Self::Option(inner), value) => inner.show(value),
-            (Self::List(inner), Value::List(items)) => {
-                let items: Vec<String> = items.iter().map(|item| inner.show(item)).collect();
-                items.join(" ")
-            }
-            (Self::Choice(all), Value::Tag(tag)) => {
-                let name = all.iter().find(|(_, other)| other == tag);
-                name.map_or_else(String::new, |(name, _)| name.clone())
-            }
-            (_, Value::None) => String::new(),
-            (_, value) => {
-                let mut out = String::new();
-                value.show(&[], &mut out);
-                out
-            }
-        }
-    }
 }
 
 impl Input {
     pub fn is_required(&self) -> bool {
-        self.default.is_none() && !matches!(self.kind, Kind::Bool | Kind::Option(_) | Kind::List(_))
+        !matches!(self.kind, Kind::Bool | Kind::Option(_) | Kind::List(_))
     }
 
     /// The value if it is left out.
     fn missing(&self) -> Option<Value> {
-        self.default.clone().or(match self.kind {
+        match self.kind {
             Kind::Bool => Some(Value::Bool(false)),
             Kind::Option(_) => Some(Value::None),
             Kind::List(_) => Some(Value::list(Vec::new())),
             _ => None,
-        })
+        }
     }
 
     fn usage(&self) -> String {
@@ -154,26 +132,22 @@ impl Input {
 
     fn about(&self) -> String {
         let choices = self.kind.choices().iter().map(|(name, _)| name.as_str());
-        let mut about = choices.collect::<Vec<_>>().join(", ");
-        if about.is_empty() {
-            let kind = match &self.kind {
-                Kind::Option(inner) | Kind::List(inner) => inner,
-                kind => kind,
-            };
-            about += match kind {
-                Kind::Int => "a whole number",
-                Kind::Float => "a number",
-                Kind::Path => "a path",
-                Kind::Bool => "",
-                _ => "text",
-            };
+        let about = choices.collect::<Vec<_>>().join(", ");
+        if !about.is_empty() {
+            return about;
         }
-        let default = self.default.as_ref().map(|value| self.kind.show(value));
-        match (&self.kind, default.as_deref()) {
-            (Kind::Bool, Some("true")) => "on, unless `=false` follows".to_owned(),
-            (Kind::Bool, _) | (_, None | Some("")) => about,
-            (_, Some(default)) => format!("{about} [without it: {default}]"),
-        }
+        let kind = match &self.kind {
+            Kind::Option(inner) | Kind::List(inner) => inner,
+            kind => kind,
+        };
+        let about = match kind {
+            Kind::Int => "a whole number",
+            Kind::Float => "a number",
+            Kind::Path => "a path",
+            Kind::Bool => "",
+            _ => "text",
+        };
+        about.to_owned()
     }
 }
 

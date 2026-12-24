@@ -87,13 +87,13 @@ impl<'s> Parser<'s> {
             let name = p.name("a parameter name")?;
             p.expect(":")?;
             let ty = Some(p.type_expr()?);
-            let default = if p.eat("=")? { Some(p.expr()?) } else { None };
-            Ok(Param {
-                name,
-                mutable,
-                ty,
-                default,
-            })
+            if p.at("=") {
+                let diag = Diag::new(p.token.span, "a parameter has no default value");
+                return Err(
+                    diag.help("make it an `Option`, and use `.unwrap_or(...)` in the function")
+                );
+            }
+            Ok(Param { name, mutable, ty })
         })?;
         let ret = if self.eat("->")? {
             Some(self.type_expr()?)

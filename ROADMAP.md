@@ -39,7 +39,6 @@ pub fn push() -> Result<()> {
 - `main` runs when no command is given. In `config.rsh`, that is when the shell starts. Without `main`, the commands are listed.
 - `main` and commands can be in one file, and `main` then has no parameters.
 - Every file says what it uses with `use`, also `config.rsh`.
-- Default values for parameters go away. An `Option` can be left out, and the function decides what that means. The `///` comment says so, as the help cannot know.
 - Commands of `run.rsh` run in its directory, and `env::caller_dir()` is where the user is. Every other script runs where the user is, also one with commands. The directory is set once, for the command that was typed: `run web dev` starts in `web/`, but calling `web::dev()` changes nothing. A `path` argument starts where the user is.
 
 ## 2. Code for all systems is checked on all systems
