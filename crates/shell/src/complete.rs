@@ -550,7 +550,7 @@ fn code(line: &str, session: &Session) -> Completions {
                 .map(|(name, help)| Item::new(name, help))
                 .collect()
         } else {
-            reference::members(module).map(Item::call).collect()
+            reference::functions(module).map(Item::call).collect()
         };
         let items = select(items, word);
         return Completions { start, items };

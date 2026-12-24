@@ -214,6 +214,104 @@ pub const GROUPS: &[Group] = reference! {
         /// Adds every item of another list to the end of a variable.
         extend(items);
     }
+    "HashMap" "Maps" {
+        /// A map without anything in it. What is added first decides the types.
+        ///
+        /// Keys can be text, paths, numbers without a fraction, `bool`, and structs, enums and lists of these.
+        ///
+        /// ```rsh
+        /// let mut sizes = HashMap::new();
+        /// for word in ["one", "two", "three"] {
+        ///     sizes.insert(word, word.len());
+        /// }
+        /// print(sizes.len());
+        /// ```
+        /// ```output
+        /// 3
+        /// ```
+        new();
+        /// A map with these keys and values, which are written out. If a key is there twice, the last one counts.
+        ///
+        /// ```rsh
+        /// let ports = HashMap::from([("web", 80), ("db", 5432)]);
+        /// for name in ports.keys().sorted() {
+        ///     print("{name}: {ports.get(name).unwrap()}");
+        /// }
+        /// ```
+        /// ```output
+        /// db: 5432
+        /// web: 80
+        /// ```
+        from(pairs);
+        /// The value of a key, if it is there.
+        get(key);
+        /// Whether there is such a key.
+        contains_key(key);
+        /// Sets the value of a key, in a variable. Gives the value that it had before.
+        ///
+        /// ```rsh
+        /// let mut count = HashMap::new();
+        /// for word in ["a", "b", "a"] {
+        ///     count.insert(word, count.get(word).unwrap_or(0) + 1);
+        /// }
+        /// print(count.get("a").unwrap());
+        /// ```
+        /// ```output
+        /// 2
+        /// ```
+        insert(key, value);
+        /// Takes a key out of a variable, and gives its value.
+        remove(key);
+        /// The keys, in no particular order. `.keys().sorted()` gives them in order.
+        keys();
+        /// The values, in the order of `keys`.
+        values();
+        /// How many keys there are.
+        len();
+        /// Whether there are no keys.
+        is_empty();
+    }
+    "HashSet" "Sets" {
+        /// A set without anything in it. What is added first decides the type, which can be the same as for the keys of a map.
+        new();
+        /// The items of a list, each once.
+        ///
+        /// ```rsh
+        /// let seen = HashSet::from(["a", "b", "a"]);
+        /// print("{seen.len()} {seen.contains("b")}");
+        /// ```
+        /// ```output
+        /// 2 true
+        /// ```
+        from(items);
+        /// Whether an equal item is in it.
+        contains(item);
+        /// Adds an item to a variable. Gives `false` if it was there already.
+        insert(item);
+        /// Takes an item out of a variable. Gives `false` if it was not there.
+        remove(item);
+        /// What is in this set, in the other, or in both.
+        union(other);
+        /// What is in both sets.
+        intersection(other);
+        /// What is in this set and not in the other.
+        ///
+        /// ```rsh
+        /// let wanted = HashSet::from(["git", "just", "tmux"]);
+        /// let missing = wanted.difference(HashSet::from(["git"]));
+        /// print(missing.to_list().sorted());
+        /// ```
+        /// ```output
+        /// ["just", "tmux"]
+        /// ```
+        difference(other);
+        /// The items as a list, in no particular order.
+        to_list();
+        /// How many items there are.
+        len();
+        /// Whether there are no items.
+        is_empty();
+    }
     "Option" "Option" {
         /// Whether there is a value.
         is_some();

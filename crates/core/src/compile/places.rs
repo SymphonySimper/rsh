@@ -3,6 +3,8 @@
 use crate::ast::{BinOp, Expr, ExprKind, Name};
 use crate::bytecode::{Op, Reg};
 use crate::diag::{Diag, Span};
+use crate::ids::Builtin;
+use crate::signatures;
 use crate::types::Type;
 
 use super::{Compiler, DISCARD, Found};
@@ -120,8 +122,10 @@ impl<'s> Compiler<'s> {
                 let (place, ty) = self.place(list)?;
                 let reg = self.alloc(index.span);
                 let index_ty = self.expr(index, None, reg);
-                self.expect(index.span, &Type::Int, &index_ty);
                 let item = self.item_type(&ty, list.span);
+                if self.types.resolve(&item) != Type::Unknown {
+                    self.expect(index.span, &Type::Int, &index_ty);
+                }
                 Some((Place::Index(Box::new(place), reg), item))
             }
             ExprKind::Path(path, None) => {
@@ -200,13 +204,34 @@ impl<'s> Compiler<'s> {
             None => return Some(Type::Unknown),
         };
         let ty = self.types.resolve(&ty);
-        let (params, ret) = match (&ty, name.text) {
-            (Type::List(item), "push") => (vec![Type::clone(item)], Type::Unit),
-            (Type::List(_), "extend") => (vec![ty.clone()], Type::Unit),
-            (Type::List(item), "pop") => (vec![], Type::option(Type::clone(item))),
-            (Type::Str, "push_str") => (vec![Type::Str], Type::Unit),
-            _ => return None,
-        };
+        let (params, ret) = signatures::changing(&ty, name.text)?;
+        if let Some(id) = match name.text {
+            "insert" => Some(Builtin::Insert),
+            "remove" => Some(Builtin::Remove),
+            _ => None,
+        } {
+            // The map goes before the arguments, and back.
+            let base = self.alloc(span);
+            self.args(span, name.text, &params, args);
+            let map = self.open(&place, span);
+            self.emit(
+                Op::Take {
+                    dst: base,
+                    src: map,
+                },
+                span,
+            );
+            self.emit(Op::Builtin { dst, base, id }, span);
+            self.emit(
+                Op::Take {
+                    dst: map,
+                    src: base,
+                },
+                span,
+            );
+            self.close(&place, map, span);
+            return Some(ret);
+        }
         let src = self.args(span, name.text, &params, args);
         let list = self.open(&place, span);
         let op = match name.text {

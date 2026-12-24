@@ -127,7 +127,8 @@ const BEFORE: &str = r#"
     use std::*;
     let name = "a"; let file = "b"; let dir = path("c"); let list = ["x"];
     let text = "t"; let n = 1; let mut i = 0; let mut items = [""];
-    i += 1; items.push(text); print("{name}{file}{dir}{list}{n}{i}{items}");
+    let ports = HashMap::from([("web", 80)]);
+    i += 1; items.push(text); print("{name}{file}{dir}{list}{n}{i}{items}{ports}");
 "#;
 
 #[test]

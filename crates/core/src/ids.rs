@@ -111,6 +111,23 @@ pub enum Builtin {
     Any,
     All,
 
+    MapNew,
+    MapFrom,
+    MapGet,
+    MapValues,
+    SetNew,
+    SetFrom,
+    Union,
+    Intersection,
+    Difference,
+    // Of maps and sets.
+    MapLen,
+    MapIsEmpty,
+    MapContains,
+    MapKeys,
+    Insert,
+    Remove,
+
     IsSome,
     IsNone,
     IsOk,

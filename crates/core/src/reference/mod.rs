@@ -49,7 +49,7 @@ pub fn groups() -> impl Iterator<Item = &'static Group> {
 
 impl Group {
     pub fn is_module(&self) -> bool {
-        signatures::functions(self.owner).is_some()
+        signatures::functions(self.owner).is_some() && !signatures::is_type(self.owner)
     }
 }
 
@@ -70,11 +70,24 @@ pub fn members<'a>(owner: &'a str) -> impl Iterator<Item = (&'static str, &'stat
     items.map(|item| (item.name, item.summary()))
 }
 
+/// What follows the name of a module or a type and `::`.
+pub fn functions<'a>(
+    owner: &'a str,
+) -> impl Iterator<Item = (&'static str, &'static str)> + use<'a> {
+    members(owner).filter(move |(name, _)| signatures::is_function(owner, name))
+}
+
+/// What follows a value of this type and a `.`.
+pub fn methods(ty: &Type) -> impl Iterator<Item = (&'static str, &'static str)> + use<> {
+    let owner = owner(ty);
+    members(owner).filter(move |(name, _)| !signatures::is_function(owner, name))
+}
+
 /// The full name, as in `fs::read_to_string` and `str.trim`.
 pub fn full_name(owner: &str, name: &str) -> String {
     match owner {
         "" => name.to_owned(),
-        _ if signatures::functions(owner).is_some() => format!("{owner}::{name}"),
+        _ if signatures::is_function(owner, name) => format!("{owner}::{name}"),
         _ => format!("{owner}.{name}"),
     }
 }
@@ -104,12 +117,11 @@ impl Item {
             seen: Vec::new(),
         };
         // The receiver comes first, so that its own type is `T`.
-        let mut out = if signatures::functions(owner).is_some() {
-            full_name(owner, "")
-        } else {
-            names.show(&receiver(owner, &mut Unifier::default())) + "."
-        };
-        out = out + self.name + "(";
+        let mut out = full_name(owner, self.name);
+        if !signatures::is_function(owner, self.name) {
+            out = names.show(&receiver(owner, &mut Unifier::default())) + "." + self.name;
+        }
+        out.push('(');
         for (i, (name, ty)) in self.params.iter().zip(&params).enumerate() {
             let comma = if i > 0 { ", " } else { "" };
             out += &format!("{comma}{name}: {}", names.show(ty));
@@ -136,6 +148,8 @@ pub fn owner(ty: &Type) -> &'static str {
         Type::Str => "str",
         Type::Path => "path",
         Type::List(_) => "List",
+        Type::Map(_) => "HashMap",
+        Type::Set(_) => "HashSet",
         Type::Option(_) => "Option",
         Type::Result(_) => "Result",
         Type::Task(_) => "Task",
@@ -154,6 +168,8 @@ fn receiver(owner: &str, types: &mut Unifier) -> Type {
         "str" => Type::Str,
         "path" => Type::Path,
         "List" => Type::list(types.fresh()),
+        "HashMap" => Type::map(types.fresh(), types.fresh()),
+        "HashSet" => Type::set(types.fresh()),
         "Option" => Type::option(types.fresh()),
         "Result" => Type::result(types.fresh()),
         "Task" => Type::task(types.fresh()),
@@ -168,22 +184,13 @@ fn receiver(owner: &str, types: &mut Unifier) -> Type {
 }
 
 fn signature(owner: &str, name: &str, types: &mut Unifier) -> Option<Signature> {
-    if signatures::functions(owner).is_some() {
+    if signatures::is_function(owner, name) {
         return signatures::function(owner, name, types);
     }
     let recv = receiver(owner, types);
     signatures::method(&recv, name, types).or_else(|| {
         // The compiler handles those that change a variable.
-        let item = match &recv {
-            Type::List(item) => Type::clone(item),
-            _ => Type::Str,
-        };
-        let (params, ret) = match name {
-            "push" | "push_str" => (vec![item], Type::Unit),
-            "pop" => (vec![], Type::option(item)),
-            "extend" => (vec![recv], Type::Unit),
-            _ => return None,
-        };
+        let (params, ret) = signatures::changing(&recv, name)?;
         let id = crate::ids::Builtin::Print;
         Some(Signature { params, ret, id })
     })
@@ -203,6 +210,8 @@ impl Names {
             Type::Bool => "bool".to_owned(),
             Type::Error => "Error".to_owned(),
             Type::List(t) => one("List", self.show(&t)),
+            Type::Map(t) => one("HashMap", self.show(&t.0) + ", " + &self.show(&t.1)),
+            Type::Set(t) => one("HashSet", self.show(&t)),
             Type::Option(t) => one("Option", self.show(&t)),
             Type::Result(t) => one("Result", self.show(&t)),
             Type::Task(t) => one("Task", self.show(&t)),
@@ -223,6 +232,8 @@ impl Names {
                 });
                 ["T", "U", "V"].get(at).unwrap_or(&"_").to_string()
             }
+            // Only the pairs of `HashMap::from`.
+            Type::Unknown => "(T, U)".to_owned(),
             Type::Never => "!".to_owned(),
             simple => owner(&simple).to_owned(),
         }
@@ -244,6 +255,8 @@ mod tests {
             "ExitStatus",
             "Output",
             "List",
+            "HashMap",
+            "HashSet",
             "Option",
             "Result",
             "Task",
@@ -253,10 +266,8 @@ mod tests {
         ];
         for owner in modules.chain(types) {
             let mut types = Unifier::default();
-            let known = signatures::functions(owner);
-            let known =
-                known.unwrap_or_else(|| signatures::method_names(&receiver(owner, &mut types)));
-            let mut known = known.to_vec();
+            let mut known = signatures::functions(owner).unwrap_or_default().to_vec();
+            known.extend(signatures::method_names(&receiver(owner, &mut types)));
             let groups = groups().filter(|group| group.owner == owner);
             let items: Vec<&Item> = groups.flat_map(|group| group.items).collect();
             let mut found: Vec<&str> = items.iter().map(|item| item.name).collect();
@@ -292,6 +303,14 @@ mod tests {
             "List<T>.map(change: fn(T) -> U) -> List<U>"
         );
         assert_eq!(show("List", "push"), "List<T>.push(item: T)");
+        assert_eq!(
+            show("HashMap", "from"),
+            "HashMap::from(pairs: List<(T, U)>) -> HashMap<T, U>"
+        );
+        assert_eq!(
+            show("HashMap", "insert"),
+            "HashMap<T, U>.insert(key: T, value: U) -> Option<U>"
+        );
         assert_eq!(
             find("", "print").expect("exists").summary(),
             "Shows a value on a line of its own"

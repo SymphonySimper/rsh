@@ -14,6 +14,10 @@ impl<'p> Vm<'p> {
         std::mem::take(&mut self.regs[reg])
     }
 
+    pub fn put(&mut self, reg: usize, value: Value) {
+        self.regs[reg] = value;
+    }
+
     pub fn reg(&self, reg: usize) -> &Value {
         &self.regs[reg]
     }

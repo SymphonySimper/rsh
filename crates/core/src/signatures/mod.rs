@@ -5,7 +5,7 @@ mod methods;
 use crate::ids::Builtin as B;
 use crate::types::{Type, Unifier};
 
-pub use methods::{method, method_names};
+pub use methods::{CHANGING, changing, method, method_names};
 
 pub struct Signature {
     pub params: Vec<Type>,
@@ -100,6 +100,10 @@ pub const MODULES: &[(&str, &[&str])] = &[
     ("time", &["sleep"]),
 ];
 
+/// Types that have functions too. They need no `use`, as no type does.
+pub const TYPES: &[(&str, &[&str])] =
+    &[("HashMap", &["from", "new"]), ("HashSet", &["from", "new"])];
+
 /// The commands of the shell that are short for a function. Scripts call the
 /// function.
 pub const COMMANDS: &[(&str, &str)] = &[
@@ -116,17 +120,22 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("touch", "fs::touch"),
 ];
 
-/// What is in a module, or what needs no module if there is no name.
+/// What is in a module or a type, or what needs neither if there is no name.
 pub fn functions(module: &str) -> Option<&'static [&'static str]> {
     if module.is_empty() {
         return Some(PRELUDE);
     }
-    let found = MODULES.iter().find(|(name, _)| *name == module);
+    let mut all = MODULES.iter().chain(TYPES);
+    let found = all.find(|(name, _)| *name == module);
     found.map(|(_, functions)| *functions)
 }
 
 pub fn is_function(module: &str, name: &str) -> bool {
     functions(module).is_some_and(|functions| functions.contains(&name))
+}
+
+pub fn is_type(name: &str) -> bool {
+    TYPES.iter().any(|(ty, _)| *ty == name)
 }
 
 /// The module that has a function.
@@ -202,6 +211,18 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
             let work = Type::func(vec![], out.clone());
             (vec![work], Type::task(out), B::Spawn)
         }
+        ("HashMap", "new") => (vec![], Type::map(types.fresh(), types.fresh()), B::MapNew),
+        ("HashMap", "from") => {
+            // The compiler takes the pairs apart, as they have no type.
+            let pairs = Type::list(Type::Unknown);
+            let ret = Type::map(types.fresh(), types.fresh());
+            (vec![pairs], ret, B::MapFrom)
+        }
+        ("HashSet", "new") => (vec![], Type::set(types.fresh()), B::SetNew),
+        ("HashSet", "from") => {
+            let item = types.fresh();
+            (vec![Type::list(item.clone())], Type::set(item), B::SetFrom)
+        }
         ("time", "sleep") => (vec![Type::Float], Unit, B::Sleep),
         _ => return None,
     };
@@ -217,7 +238,12 @@ mod tests {
     fn no_function_has_two_names() {
         let mut types = Unifier::default();
         let mut seen: Vec<(B, String)> = Vec::new();
-        for module in MODULES.iter().map(|(module, _)| *module).chain([""]) {
+        for module in MODULES
+            .iter()
+            .chain(TYPES)
+            .map(|(module, _)| *module)
+            .chain([""])
+        {
             for name in functions(module).expect("a module") {
                 let id = function(module, name, &mut types).expect("a function").id;
                 let full = format!("{module}::{name}");
@@ -239,7 +265,11 @@ mod tests {
     #[test]
     fn listed_names_exist() {
         let mut types = Unifier::default();
-        let modules = MODULES.iter().map(|(module, _)| *module).chain([""]);
+        let modules = MODULES
+            .iter()
+            .chain(TYPES)
+            .map(|(module, _)| *module)
+            .chain([""]);
         for module in modules {
             for name in functions(module).expect("a module") {
                 assert!(

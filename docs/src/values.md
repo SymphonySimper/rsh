@@ -22,6 +22,8 @@ Only variables with `mut` can change. The type of a variable is what it starts w
 | `str` | Text |
 | `path` | [Paths](paths.md) |
 | `List<T>` | Several values of one type |
+| [`HashMap<K, V>`](#maps-and-sets) | Values that are found by a key |
+| [`HashSet<T>`](#maps-and-sets) | Values that are there once |
 | `Option<T>` | `Some(value)` or `None` |
 | `Result<T>` | `Ok(value)` or `Err(error)` |
 | `Task<T>` | [Work in the background](async.md) |
@@ -42,6 +44,50 @@ print("{a} {b}");
 ```
 
 A list is not actually copied until it changes, so this is cheap.
+
+## Maps and sets
+
+A `HashMap` finds a value by its key, and works as in Rust. It needs no `use`:
+
+```rsh
+let mut ports = HashMap::from([("web", 80), ("db", 5432)]);
+ports.insert("cache", 6379);
+for (name, port) in ports {
+    print("{name} is on {port}");
+}
+match ports.get("mail") {
+    Some(port) => print("mail is on {port}"),
+    None => print("there is no mail"),
+}
+```
+
+The keys have no particular order. For one, sort them: `for name in ports.keys().sorted()`.
+
+To count things, start from 0 where nothing is there yet:
+
+```rsh
+use std::fs;
+
+let mut found = HashMap::new();
+for file in fs::glob("**/*")? {
+    let kind = file.extension().unwrap_or("none");
+    found.insert(kind, found.get(kind).unwrap_or(0) + 1);
+}
+```
+
+A `HashSet` holds each value once, and compares with others:
+
+```rsh
+let wanted = HashSet::from(["git", "just", "tmux"]);
+let there = wanted.to_list().filter(|name| name != "just");
+let missing = wanted.difference(HashSet::from(there));
+print(missing);
+```
+```output
+{"just"}
+```
+
+Keys can be text, paths, `int`, `bool`, and structs, enums and lists of these. A `float` cannot be one. Everything that they can do is in [Methods](methods.md).
 
 ## For the whole file
 

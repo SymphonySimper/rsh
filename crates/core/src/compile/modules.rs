@@ -76,6 +76,11 @@ impl<'s> Compiler<'s> {
         for name in uses {
             match name {
                 Use::All => self.this_module().uses_all = true,
+                Use::Module(name) if signatures::is_type(name.text) => {
+                    let diag = Diag::new(name.span, format!("`{}` is a type", name.text));
+                    self.diags
+                        .push(diag.help("it is always there: remove it here"));
+                }
                 Use::Module(name) if signatures::functions(name.text).is_some() => {
                     self.this_module().uses.push(name.text);
                 }

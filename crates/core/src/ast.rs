@@ -175,6 +175,8 @@ pub enum ExprKind<'s> {
     Str(Vec<StrPart<'s>>),
     Name(&'s str),
     List(Vec<Expr<'s>>),
+    /// Only in `HashMap::from`.
+    Pair(Box<Expr<'s>>, Box<Expr<'s>>),
     Neg(Box<Expr<'s>>),
     Not(Box<Expr<'s>>),
     Binary(BinOp, Box<Expr<'s>>, Box<Expr<'s>>),
@@ -195,7 +197,8 @@ pub enum ExprKind<'s> {
     If(Box<Cond<'s>>, Block<'s>, Option<Box<Expr<'s>>>),
     While(Box<Cond<'s>>, Block<'s>),
     Loop(Block<'s>),
-    For(Name<'s>, Box<Iter<'s>>, Block<'s>),
+    /// With a second name for the values of a map.
+    For(Name<'s>, Option<Name<'s>>, Box<Iter<'s>>, Block<'s>),
     Match(Box<Expr<'s>>, Vec<Arm<'s>>),
     Return(Option<Box<Expr<'s>>>),
     Break,

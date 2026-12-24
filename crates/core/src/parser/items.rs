@@ -117,6 +117,12 @@ impl<'s> Parser<'s> {
         } else {
             uses.push(Use::Module(self.name("a module")?));
         }
+        if let Some(Use::Module(name)) = uses.last()
+            && name.text == "collections"
+        {
+            let diag = Diag::new(name.span, "`HashMap` and `HashSet` need no `use`");
+            return Err(diag.help("they are always there: remove this line"));
+        }
         if self.at("::") {
             let diag = Diag::new(self.token.span, "`use` brings in whole modules");
             return Err(diag

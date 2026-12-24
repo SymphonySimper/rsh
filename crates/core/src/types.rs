@@ -14,6 +14,9 @@ pub enum Type {
     /// The error inside a `Result`.
     Error,
     List(Rc<Type>),
+    /// Its keys and its values.
+    Map(Rc<(Type, Type)>),
+    Set(Rc<Type>),
     Option(Rc<Type>),
     Result(Rc<Type>),
     /// Work in the background, and what it returns.
@@ -45,6 +48,14 @@ pub struct FnType {
 impl Type {
     pub fn list(item: Type) -> Self {
         Self::List(Rc::new(item))
+    }
+
+    pub fn map(key: Type, value: Type) -> Self {
+        Self::Map(Rc::new((key, value)))
+    }
+
+    pub fn set(key: Type) -> Self {
+        Self::Set(Rc::new(key))
     }
 
     pub fn option(item: Type) -> Self {
@@ -90,9 +101,10 @@ impl Unifier {
     fn occurs(&self, id: u32, ty: &Type) -> bool {
         match self.resolve(ty) {
             Type::Var(other) => other == id,
-            Type::List(t) | Type::Option(t) | Type::Result(t) | Type::Task(t) => {
+            Type::List(t) | Type::Set(t) | Type::Option(t) | Type::Result(t) | Type::Task(t) => {
                 self.occurs(id, &t)
             }
+            Type::Map(t) => self.occurs(id, &t.0) || self.occurs(id, &t.1),
             Type::Fn(f) => self.occurs(id, &f.ret) || f.params.iter().any(|p| self.occurs(id, p)),
             _ => false,
         }
@@ -111,7 +123,9 @@ impl Unifier {
                 }
                 fits
             }
+            (Type::Map(x), Type::Map(y)) => self.unify(&x.0, &y.0) && self.unify(&x.1, &y.1),
             (Type::List(x), Type::List(y))
+            | (Type::Set(x), Type::Set(y))
             | (Type::Option(x), Type::Option(y))
             | (Type::Result(x), Type::Result(y))
             | (Type::Task(x), Type::Task(y)) => self.unify(x, y),

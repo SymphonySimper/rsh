@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::bytecode::Shape;
 use crate::commands::Step;
 use crate::exit::{self, Exit};
+use crate::map::{Map, Set};
 use crate::tasks::Task;
 
 /// Copying a value is cheap: text and lists are shared until changed.
@@ -26,6 +27,8 @@ pub enum Value {
     Tag(u16),
     Str(Rc<String>),
     List(Rc<Vec<Value>>),
+    Map(Rc<Map>),
+    Set(Rc<Set>),
     Data(Rc<Data>),
     Fn(Rc<Closure>),
     Err(Rc<Failure>),
@@ -106,6 +109,30 @@ impl Value {
                 out.push(']');
                 Ok(())
             }
+            Self::Map(map) => {
+                out.push('{');
+                for (i, (key, value)) in map.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    Self::from(key).write(shapes, out, true);
+                    out.push_str(": ");
+                    value.write(shapes, out, true);
+                }
+                out.push('}');
+                Ok(())
+            }
+            Self::Set(set) => {
+                out.push('{');
+                for (i, key) in set.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    Self::from(key).write(shapes, out, true);
+                }
+                out.push('}');
+                Ok(())
+            }
             Self::Data(data) => {
                 let shape = &shapes[data.shape as usize];
                 let named = !shape.fields.is_empty();
@@ -142,6 +169,8 @@ impl PartialEq for Value {
             (Self::Tag(a), Self::Tag(b)) => a == b,
             (Self::Str(a), Self::Str(b)) => a == b,
             (Self::List(a), Self::List(b)) => a == b,
+            (Self::Map(a), Self::Map(b)) => a == b,
+            (Self::Set(a), Self::Set(b)) => a == b,
             (Self::Data(a), Self::Data(b)) => a.shape == b.shape && a.fields == b.fields,
             (Self::Err(a), Self::Err(b)) => a.message == b.message && a.code == b.code,
             (Self::Task(a), Self::Task(b)) => Arc::ptr_eq(a, b),

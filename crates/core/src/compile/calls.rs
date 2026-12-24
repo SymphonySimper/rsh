@@ -148,6 +148,14 @@ impl<'s> Compiler<'s> {
     ) -> Type {
         let builtin = signatures::function(module, name, &mut self.types);
         let builtin = builtin.expect("the caller has looked for it");
+        if let Type::Map(of) = &builtin.ret {
+            self.key_later.push((span, of.0.clone()));
+        } else if let Type::Set(key) = &builtin.ret {
+            self.key_later.push((span, Type::clone(key)));
+        }
+        if builtin.id == Builtin::MapFrom {
+            return self.map_from(builtin.ret, args, dst, span);
+        }
         let base = self.args(span, name, &builtin.params, args);
         if let (Builtin::Path, [arg]) = (builtin.id, args) {
             self.check_path(arg, false);
@@ -172,6 +180,54 @@ impl<'s> Compiler<'s> {
         };
         self.emit(op, span);
         builtin.ret
+    }
+
+    /// `HashMap::from([(key, value), ...])`.
+    fn map_from(&mut self, ty: Type, args: &[Expr<'s>], dst: Reg, span: Span) -> Type {
+        let (
+            [
+                Expr {
+                    kind: ExprKind::List(pairs),
+                    ..
+                },
+            ],
+            Type::Map(of),
+        ) = (args, &ty)
+        else {
+            let diag = Diag::new(span, "`HashMap::from` takes the pairs themselves");
+            let help = "write `HashMap::from([(\"a\", 1), (\"b\", 2)])`, or use `insert` in a loop";
+            self.diags.push(diag.help(help));
+            return ty;
+        };
+        let old = self.alloc(span);
+        let base = self.alloc(span);
+        let id = Builtin::MapNew;
+        self.emit(
+            Op::Builtin {
+                dst: base,
+                base,
+                id,
+            },
+            span,
+        );
+        for pair in pairs {
+            let ExprKind::Pair(key, value) = &pair.kind else {
+                let diag = Diag::new(pair.span, "this is not a key with its value");
+                self.diags.push(diag.help("write both, as in `(\"a\", 1)`"));
+                continue;
+            };
+            self.scoped(|c| {
+                for (expr, want) in [(key, &of.0), (value, &of.1)] {
+                    let reg = c.alloc(expr.span);
+                    let got = c.expr(expr, Some(want), reg);
+                    c.expect(expr.span, want, &got);
+                }
+            });
+            let id = Builtin::Insert;
+            self.emit(Op::Builtin { dst: old, base, id }, pair.span);
+        }
+        self.emit(Op::Take { dst, src: base }, span);
+        ty
     }
 
     pub(super) fn call_value(
@@ -214,7 +270,7 @@ impl<'s> Compiler<'s> {
         dst: Reg,
         span: Span,
     ) -> Type {
-        let changes = ["push", "pop", "extend", "push_str"].contains(&name.text);
+        let changes = signatures::CHANGING.contains(&name.text);
         if changes && let Some(ty) = self.mutating(recv, name, args, dst, span) {
             return ty;
         }
@@ -268,6 +324,13 @@ impl<'s> Compiler<'s> {
                             diag.help("a path is not plain text: use `.to_str()` first")
                         }
                         (_, "to_string" | "to_str") => diag.help("use `\"{value}\"`"),
+                        (Type::Map(_) | Type::Set(_), "iter" | "into_iter") => {
+                            diag.help("go through it as it is: `for x in ...`")
+                        }
+                        (Type::Map(_), "contains") => diag.help("use `contains_key`"),
+                        (Type::Map(_), "entry") => {
+                            diag.help("use `map.insert(key, map.get(key).unwrap_or(0) + 1)`")
+                        }
                         (_, "iter" | "into_iter" | "collect" | "clone") => {
                             diag.help("rsh does not need it: remove it")
                         }

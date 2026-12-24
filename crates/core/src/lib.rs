@@ -21,6 +21,7 @@ mod glob;
 mod ids;
 mod launch;
 mod lexer;
+mod map;
 mod parser;
 mod paths;
 mod patterns;

@@ -25,7 +25,7 @@ The same things in three shells. In rsh, most of what can fail gives a `Result`,
 | Ask yes or no | `read -rp "Go? " a; [[ $a == y ]]` | `read -P "Go? " a; test $a = y` | `io::confirm("Go?")?` |
 | Choose one | `select f in *; do break; done` | `ls \| fzf` | `io::choose("File", fs::glob("*")?)?` |
 
-## Lists
+## Lists and maps
 
 | To | bash | fish | rsh |
 | --- | --- | --- | --- |
@@ -35,6 +35,9 @@ The same things in three shells. In rsh, most of what can fail gives a `Result`,
 | Count | `${#items[@]}` | `count $items` | `items.len()` |
 | Pass each as an argument | `git add "${list[@]}"` | `git add $list` | `cmd!("git add {..list}")` |
 | Is something in it | `[[ " ${items[*]} " == *" a "* ]]` | `contains a $items` | `items.contains("a")` |
+| Make a map | `declare -A ports=([web]=80)` | none | `let ports = HashMap::from([("web", 80)]);` |
+| Look something up | `${ports[web]}` | none | `ports.get("web")` |
+| Go through a map | `for k in "${!ports[@]}"; do ...; done` | none | `for (name, port) in ports { print("{name} {port}"); }` |
 
 ## Conditions and loops
 

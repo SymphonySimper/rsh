@@ -4,6 +4,7 @@ use crate::ast::{BinOp, Expr, ExprKind, StrPart};
 use crate::bytecode::{Op, Reg};
 use crate::diag::{Diag, Span};
 use crate::ids::Builtin;
+use crate::signatures;
 use crate::types::Type;
 use crate::value::Value;
 
@@ -174,14 +175,17 @@ impl<'s> Compiler<'s> {
             ExprKind::Index(list, index) => {
                 let (src, ty) = self.operand(list);
                 let (index_reg, index_ty) = self.operand(index);
-                self.expect(index.span, &Type::Int, &index_ty);
+                let item = self.item_type(&ty, list.span);
+                if self.types.resolve(&item) != Type::Unknown {
+                    self.expect(index.span, &Type::Int, &index_ty);
+                }
                 let op = Op::Index {
                     dst,
                     src,
                     index: index_reg,
                 };
                 self.emit(op, span);
-                self.item_type(&ty, list.span)
+                item
             }
             ExprKind::StructLit(name, fields) => self.struct_lit(name, fields, dst, span),
             ExprKind::Path(path, args) => self.path(path, args.as_deref(), dst, span),
@@ -224,6 +228,14 @@ impl<'s> Compiler<'s> {
                 self.end_loop(start);
                 self.unit(dst, span)
             }
+            ExprKind::Pair(first, second) => {
+                self.expr(first, None, DISCARD);
+                self.expr(second, None, DISCARD);
+                let diag = Diag::new(span, "a pair is only for `HashMap::from([...])`");
+                self.diags
+                    .push(diag.help("give the two values names in a `struct`"));
+                Type::Unknown
+            }
             ExprKind::Loop(body) => {
                 let start = self.here();
                 self.frame().loops.push(Loop::default());
@@ -235,8 +247,8 @@ impl<'s> Compiler<'s> {
                     Type::Never
                 }
             }
-            ExprKind::For(name, iter, body) => {
-                self.for_loop(*name, iter, body, span);
+            ExprKind::For(name, second, iter, body) => {
+                self.for_loop(*name, *second, iter, body, span);
                 self.unit(dst, span)
             }
             ExprKind::Return(value) => {
@@ -337,7 +349,9 @@ pub(super) fn has_block(expr: &Expr) -> bool {
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => has_block(a) || has_block(b),
         ExprKind::Call(callee, args) => has_block(callee) || args.iter().any(has_block),
         ExprKind::Method(recv, name, args) => {
-            name.text == "pop" || has_block(recv) || args.iter().any(has_block)
+            signatures::CHANGING.contains(&name.text)
+                || has_block(recv)
+                || args.iter().any(has_block)
         }
         ExprKind::Str(parts) => parts
             .iter()

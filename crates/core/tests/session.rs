@@ -97,6 +97,12 @@ fn keeps_variables() {
         ("let mut e: List<str> = [];", ""),
         ("e.push(\"a\"); e", "[\"a\"]"),
         ("e.push(1);", "expected `str`, found `int`"),
+        (
+            "let mut m = HashMap::new();",
+            "the type of `m` is not known",
+        ),
+        ("let mut m = HashMap::from([(\"a\", 1)]);", ""),
+        ("m.insert(\"b\", 2); m.len()", "2"),
     ]);
 }
 
@@ -269,6 +275,8 @@ fn hands_variables_to_another_session() {
         let maybe = Some(-1.5);
         let place = path("a b/c");
         let numbers = ["1", "-2"];
+        let ports = HashMap::from([("web", ["80", "443"])]);
+        let odd = HashSet::from([path("x")]);
         struct Point { x: int }
         let work = Point { x: 1 };
     "#;
@@ -277,7 +285,7 @@ fn hands_variables_to_another_session() {
         assert!(matches!(result, Ok(Outcome::Done)), "{result:?}");
     };
     run(&mut first, code);
-    let line = "echo {text} {..list} {maybe.unwrap()} {place} {..numbers} {twice(4)}";
+    let line = "echo {text} {..list} {maybe.unwrap()} {place} {..numbers} {twice(4)} {..ports.get(\"web\").unwrap()} {odd.len()}";
     first.check(line).expect("valid");
     let source = first.source(line).expect("can be written");
     let mut commands = Vec::new();

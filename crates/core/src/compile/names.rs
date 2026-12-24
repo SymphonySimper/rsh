@@ -126,6 +126,9 @@ impl<'s> Compiler<'s> {
 
     /// Reports a module that is unknown, or that the script does not `use`.
     pub(super) fn check_module(&mut self, name: Name<'s>) -> bool {
+        if signatures::is_type(name.text) {
+            return true;
+        }
         if signatures::functions(name.text).is_none() {
             let diag = self.unknown_module(name, "enum or module");
             self.diags.push(diag);

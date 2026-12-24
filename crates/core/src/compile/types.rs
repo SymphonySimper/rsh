@@ -14,6 +14,8 @@ impl<'s> Compiler<'s> {
     pub(super) fn settle(&self, ty: &Type) -> Option<Type> {
         Some(match self.types.resolve(ty) {
             Type::List(t) => Type::list(self.settle(&t)?),
+            Type::Map(t) => Type::map(self.settle(&t.0)?, self.settle(&t.1)?),
+            Type::Set(t) => Type::set(self.settle(&t)?),
             Type::Option(t) => Type::option(self.settle(&t)?),
             Type::Result(t) => Type::result(self.settle(&t)?),
             Type::Task(t) => Type::task(self.settle(&t)?),
@@ -23,10 +25,12 @@ impl<'s> Compiler<'s> {
     }
 
     pub(super) fn name_type(&mut self, name: Name<'s>, ty: Type, public: bool) {
-        const BUILT_IN: [&str; 7] = [
+        const BUILT_IN: [&str; 9] = [
             "Command",
             "Error",
             "ExitStatus",
+            "HashMap",
+            "HashSet",
             "List",
             "Option",
             "Result",
@@ -69,12 +73,25 @@ impl<'s> Compiler<'s> {
             }
         };
         let wrap: Option<fn(Type) -> Type> = match name {
+            "HashSet" => Some(Type::set),
             "List" => Some(Type::list),
             "Option" => Some(Type::option),
             "Result" => Some(Type::result),
             "Task" => Some(Type::task),
             _ => None,
         };
+        if name == "HashMap" {
+            let [key, value] = args.as_slice() else {
+                let message = "`HashMap` takes two types, as in `HashMap<str, int>`";
+                self.error(ty.span, message.to_owned());
+                return Type::Unknown;
+            };
+            let (key, value) = (self.type_expr(key), self.type_expr(value));
+            self.key_later.push((ty.span, key.clone()));
+            let full = Type::map(key, value);
+            self.nest_later.push((ty.span, full.clone()));
+            return full;
+        }
         if let Some(wrap) = wrap {
             let [inner] = args.as_slice() else {
                 self.error(
@@ -84,13 +101,13 @@ impl<'s> Compiler<'s> {
                 return Type::Unknown;
             };
             let full = wrap(self.type_expr(inner));
+            if let Type::Set(key) = &full {
+                self.key_later.push((ty.span, Type::clone(key)));
+            }
             self.nest_later.push((ty.span, full.clone()));
             return full;
         }
-        if !args.is_empty() {
-            self.error(ty.span, format!("`{name}` does not take type arguments"));
-        }
-        match name {
+        let found = match name {
             "int" => Type::Int,
             "float" => Type::Float,
             "bool" => Type::Bool,
@@ -113,12 +130,18 @@ impl<'s> Compiler<'s> {
                         "i32" | "i64" | "u32" | "u64" | "usize" => diag.help("use `int`"),
                         "f32" | "f64" => diag.help("use `float`"),
                         "Vec" => diag.help("use `List`"),
+                        "BTreeMap" => diag.help("use `HashMap`, and `.keys().sorted()`"),
+                        "BTreeSet" => diag.help("use `HashSet`, and `.to_list().sorted()`"),
                         "Path" | "PathBuf" => diag.help("use `path`"),
                         _ => diag,
                     });
                     Type::Unknown
                 }),
+        };
+        if !args.is_empty() && found != Type::Unknown {
+            self.error(ty.span, format!("`{name}` does not take type arguments"));
         }
+        found
     }
 
     /// How a type is written in a script.
@@ -132,6 +155,8 @@ impl<'s> Compiler<'s> {
             Type::Path => "path".to_owned(),
             Type::Error => "Error".to_owned(),
             Type::List(t) => format!("List<{}>", self.show(&t)),
+            Type::Map(t) => format!("HashMap<{}, {}>", self.show(&t.0), self.show(&t.1)),
+            Type::Set(t) => format!("HashSet<{}>", self.show(&t)),
             Type::Option(t) => format!("Option<{}>", self.show(&t)),
             Type::Result(t) => format!("Result<{}>", self.show(&t)),
             Type::Task(t) => format!("Task<{}>", self.show(&t)),
@@ -209,7 +234,11 @@ impl<'s> Compiler<'s> {
 
     pub(super) fn check_shown(&mut self, span: Span, ty: &Type) {
         let mut inner = self.types.resolve(ty);
-        while let Type::List(item) = &inner {
+        while let Some(item) = match &inner {
+            Type::List(item) => Some(&**item),
+            Type::Map(of) => Some(&of.1),
+            _ => None,
+        } {
             inner = self.types.resolve(item);
         }
         let help = match inner {
@@ -237,8 +266,35 @@ impl<'s> Compiler<'s> {
                     || self.is_nested(&t)
             }
             Type::List(t) | Type::Task(t) => self.is_nested(&t),
+            Type::Map(t) => self.is_nested(&t.1),
             _ => false,
         }
+    }
+
+    /// What in this type cannot be looked up, as a key of a map must be.
+    pub(super) fn not_a_key(&self, ty: &Type, depth: u32) -> Option<Type> {
+        // Types can contain themselves, so stop at some point.
+        if depth > 16 {
+            return None;
+        }
+        let mut inside: Vec<&Type> = Vec::new();
+        let ty = self.types.resolve(ty);
+        match &ty {
+            Type::Unit | Type::Bool | Type::Int | Type::Str | Type::Path => {}
+            Type::Var(_) | Type::Never | Type::Unknown => {}
+            Type::List(t) | Type::Option(t) => inside.push(t),
+            Type::Struct(i) => {
+                let fields = self.structs[*i as usize].fields.iter();
+                inside.extend(fields.map(|(_, ty)| ty));
+            }
+            Type::Enum(i) => {
+                let variants = self.enums[*i as usize].variants.iter();
+                inside.extend(variants.flat_map(|variant| &variant.payload));
+            }
+            _ => return Some(ty),
+        }
+        let mut inside = inside.into_iter();
+        inside.find_map(|ty| self.not_a_key(ty, depth + 1))
     }
 
     pub(super) fn contains_fn(&self, ty: &Type, depth: u32) -> bool {
@@ -251,6 +307,7 @@ impl<'s> Compiler<'s> {
             Type::List(t) | Type::Option(t) | Type::Result(t) | Type::Task(t) => {
                 self.contains_fn(&t, depth + 1)
             }
+            Type::Map(t) => self.contains_fn(&t.1, depth + 1),
             Type::Struct(i) => self.structs[i as usize]
                 .fields
                 .iter()

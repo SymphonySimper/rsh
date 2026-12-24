@@ -12,6 +12,7 @@ use crate::commands::Host;
 use crate::compile::compile_line;
 use crate::diag::{Diag, Span};
 use crate::entry::Entry;
+use crate::map::Key;
 use crate::parser::{Link, parse, parse_line};
 use crate::prompt::{Canvas, Painter, Shell};
 use crate::reference;
@@ -381,7 +382,7 @@ impl Session {
     /// The methods of a variable, and what they do.
     pub fn methods(&self, variable: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
         let found = self.variables.iter().find(|v| v.name == variable);
-        reference::members(reference::owner(found.map_or(&Type::Unknown, |v| &v.ty)))
+        reference::methods(found.map_or(&Type::Unknown, |v| &v.ty))
     }
 }
 
@@ -424,6 +425,22 @@ fn literal(value: &Value, ty: &Type) -> Option<String> {
             let items = items.iter().map(|item| literal(item, inner));
             format!("[{}]", items.collect::<Option<Vec<_>>>()?.join(", "))
         }
+        (Value::Map(map), Type::Map(of)) => {
+            let pair = |(key, value): (&Key, &Value)| {
+                Some(format!(
+                    "({}, {})",
+                    literal(&key.into(), &of.0)?,
+                    literal(value, &of.1)?
+                ))
+            };
+            let pairs = map.iter().map(pair).collect::<Option<Vec<_>>>()?;
+            format!("HashMap::from([{}])", pairs.join(", "))
+        }
+        (Value::Set(set), Type::Set(inner)) => {
+            let items = set.iter().map(|key| literal(&key.into(), inner));
+            let items = items.collect::<Option<Vec<_>>>()?;
+            format!("HashSet::from([{}])", items.join(", "))
+        }
         _ => return None,
     })
 }
@@ -458,6 +475,8 @@ fn type_name(ty: &Type) -> Option<String> {
         Type::Path => "path".to_owned(),
         Type::List(inner) => format!("List<{}>", type_name(inner)?),
         Type::Option(inner) => format!("Option<{}>", type_name(inner)?),
+        Type::Map(of) => format!("HashMap<{}, {}>", type_name(&of.0)?, type_name(&of.1)?),
+        Type::Set(inner) => format!("HashSet<{}>", type_name(inner)?),
         _ => return None,
     })
 }

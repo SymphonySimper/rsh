@@ -167,6 +167,7 @@ struct Compiler<'s> {
     show_later: Vec<(Span, Type)>,
     nest_later: Vec<(Span, Type)>,
     compare_later: Vec<(Span, Type)>,
+    key_later: Vec<(Span, Type)>,
 
     funcs: Vec<Option<Func>>,
     static_funcs: Vec<Static>,
@@ -324,11 +325,15 @@ impl<'s> Compiler<'s> {
             let ty = match self.settle(&local.ty) {
                 Some(ty) => ty,
                 None => {
-                    self.diags.push(
-                        Diag::new(span, format!("the type of `{}` is not known", local.name)).help(
-                            format!("add it, as in `let {}: List<int> = [];`", local.name),
-                        ),
-                    );
+                    let name = &local.name;
+                    let usual = match self.types.resolve(&local.ty) {
+                        Type::Map(_) => "HashMap<str, int> = HashMap::new()",
+                        Type::Set(_) => "HashSet<str> = HashSet::new()",
+                        _ => "List<int> = []",
+                    };
+                    let diag = Diag::new(span, format!("the type of `{name}` is not known"));
+                    self.diags
+                        .push(diag.help(format!("add it, as in `let {name}: {usual};`")));
                     continue;
                 }
             };
@@ -354,6 +359,17 @@ impl<'s> Compiler<'s> {
         for (span, ty) in std::mem::take(&mut self.compare_later) {
             if self.contains_fn(&ty, 0) {
                 self.error(span, "functions cannot be compared".to_owned());
+            }
+        }
+        for (span, ty) in std::mem::take(&mut self.key_later) {
+            if let Some(bad) = self.not_a_key(&ty, 0) {
+                let diag = Diag::new(span, format!("`{}` cannot be a key", self.show(&bad)));
+                self.diags.push(match bad {
+                    Type::Float => {
+                        diag.help("two that look the same can differ: use an `int` or text")
+                    }
+                    _ => diag.help("use text, numbers, or structs, enums and lists of them"),
+                });
             }
         }
         for (span, ty) in std::mem::take(&mut self.nest_later) {

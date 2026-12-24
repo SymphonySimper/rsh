@@ -1,5 +1,7 @@
 //! Runs scripts and compares what they print, or the errors they give.
 
+mod maps;
+
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 

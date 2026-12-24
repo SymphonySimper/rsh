@@ -167,6 +167,12 @@ impl<'s> Parser<'s> {
                     return Ok(ExprKind::Unit);
                 }
                 let inner = self.with_structs(true, Self::expr)?;
+                if self.eat(",")? {
+                    let second = self.with_structs(true, Self::expr)?;
+                    self.eat(",")?;
+                    self.expect(")")?;
+                    return Ok(ExprKind::Pair(Box::new(inner), Box::new(second)));
+                }
                 self.expect(")")?;
                 inner.kind
             }
@@ -236,7 +242,14 @@ impl<'s> Parser<'s> {
             }
             "for" => {
                 self.advance()?;
+                let pair = self.eat("(")?;
                 let name = self.name("a variable name")?;
+                let mut second = None;
+                if pair {
+                    self.expect(",")?;
+                    second = Some(self.name("a variable name")?);
+                    self.expect(")")?;
+                }
                 self.expect("in")?;
                 let iter = self.with_structs(false, |p| {
                     let from = p.expr()?;
@@ -251,7 +264,7 @@ impl<'s> Parser<'s> {
                         inclusive,
                     })
                 })?;
-                ExprKind::For(name, Box::new(iter), self.block()?)
+                ExprKind::For(name, second, Box::new(iter), self.block()?)
             }
             "match" => {
                 self.advance()?;

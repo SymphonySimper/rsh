@@ -146,6 +146,12 @@ impl<'s> Compiler<'s> {
                 );
                 Type::Unknown
             }
+            Type::Map(_) => {
+                let diag = Diag::new(span, "a map has keys, not positions");
+                self.diags
+                    .push(diag.help("use `.get(key)`, and `.insert(key, value)` to change it"));
+                Type::Unknown
+            }
             list => {
                 let item = self.types.fresh();
                 self.expect(span, &Type::list(item.clone()), &list);

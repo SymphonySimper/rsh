@@ -75,6 +75,27 @@ pub fn method_names(ty: &Type) -> &'static [&'static str] {
             "sorted",
             "sorted_by",
         ],
+        Type::Map(_) => &[
+            "contains_key",
+            "get",
+            "insert",
+            "is_empty",
+            "keys",
+            "len",
+            "remove",
+            "values",
+        ],
+        Type::Set(_) => &[
+            "contains",
+            "difference",
+            "insert",
+            "intersection",
+            "is_empty",
+            "len",
+            "remove",
+            "to_list",
+            "union",
+        ],
         Type::Option(_) => &["is_none", "is_some", "map", "ok_or", "unwrap", "unwrap_or"],
         Type::Result(_) => &["context", "is_err", "is_ok", "ok", "unwrap", "unwrap_or"],
         Type::Task(_) => &["is_done", "wait"],
@@ -97,7 +118,24 @@ pub fn method_names(ty: &Type) -> &'static [&'static str] {
     }
 }
 
-/// Looks up a method. `recv` is resolved and is the first parameter.
+/// The methods that change a variable.
+pub const CHANGING: [&str; 6] = ["extend", "insert", "pop", "push", "push_str", "remove"];
+
+/// What a method that changes a variable takes and gives.
+pub fn changing(recv: &Type, name: &str) -> Option<(Vec<Type>, Type)> {
+    Some(match (recv, name) {
+        (Type::List(item), "push") => (vec![Type::clone(item)], Type::Unit),
+        (Type::List(_), "extend") => (vec![recv.clone()], Type::Unit),
+        (Type::List(item), "pop") => (vec![], Type::option(Type::clone(item))),
+        (Type::Str, "push_str") => (vec![Type::Str], Type::Unit),
+        (Type::Map(of), "insert") => (vec![of.0.clone(), of.1.clone()], Type::option(of.1.clone())),
+        (Type::Map(of), "remove") => (vec![of.0.clone()], Type::option(of.1.clone())),
+        (Type::Set(key), "insert" | "remove") => (vec![Type::clone(key)], Type::Bool),
+        _ => return None,
+    })
+}
+
+/// Looks up a method that only reads. `recv` is resolved and is the first parameter.
 pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature> {
     use Type::{Bool, Float, Int, Path, Str};
     let (params, ret, id) = match recv {
@@ -180,6 +218,31 @@ pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature>
                 "find" => (vec![test()], Type::option(item()), B::FindItem),
                 "any" => (vec![test()], Bool, B::Any),
                 "all" => (vec![test()], Bool, B::All),
+                _ => return None,
+            }
+        }
+        Type::Map(of) => {
+            let (key, value) = (|| of.0.clone(), || of.1.clone());
+            match name {
+                "len" => (vec![], Int, B::MapLen),
+                "is_empty" => (vec![], Bool, B::MapIsEmpty),
+                "get" => (vec![key()], Type::option(value()), B::MapGet),
+                "contains_key" => (vec![key()], Bool, B::MapContains),
+                "keys" => (vec![], Type::list(key()), B::MapKeys),
+                "values" => (vec![], Type::list(value()), B::MapValues),
+                _ => return None,
+            }
+        }
+        Type::Set(key) => {
+            let key = || Type::clone(key);
+            match name {
+                "len" => (vec![], Int, B::MapLen),
+                "is_empty" => (vec![], Bool, B::MapIsEmpty),
+                "contains" => (vec![key()], Bool, B::MapContains),
+                "to_list" => (vec![], Type::list(key()), B::MapKeys),
+                "union" => (vec![recv.clone()], recv.clone(), B::Union),
+                "intersection" => (vec![recv.clone()], recv.clone(), B::Intersection),
+                "difference" => (vec![recv.clone()], recv.clone(), B::Difference),
                 _ => return None,
             }
         }
@@ -276,6 +339,8 @@ mod tests {
             Type::Str,
             Type::Path,
             Type::list(Type::Str),
+            Type::map(Type::Str, Type::Int),
+            Type::set(Type::Str),
             Type::option(Type::Str),
             Type::result(Type::Str),
             Type::task(Type::Str),
@@ -285,9 +350,9 @@ mod tests {
         ];
         for ty in kinds {
             for name in method_names(&ty) {
-                // These change the value, so the compiler handles them itself.
-                let special = matches!(*name, "push" | "pop" | "extend" | "push_str");
-                assert!(special || method(&ty, name, &mut types).is_some(), "{name}");
+                let changes = changing(&ty, name).is_some();
+                assert_eq!(changes, CHANGING.contains(name), "{name}");
+                assert!(changes || method(&ty, name, &mut types).is_some(), "{name}");
             }
         }
     }

@@ -1,5 +1,6 @@
 //! Built-in functions and methods.
 
+mod maps;
 mod system;
 
 use std::cmp::Ordering;
@@ -245,6 +246,21 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
                 _ => option(found),
             }
         }
+
+        B::MapNew
+        | B::MapGet
+        | B::MapValues
+        | B::SetNew
+        | B::SetFrom
+        | B::Union
+        | B::Intersection
+        | B::Difference
+        | B::MapLen
+        | B::MapIsEmpty
+        | B::MapContains
+        | B::MapKeys
+        | B::Insert
+        | B::Remove => maps::run(vm, id, base),
 
         B::IsSome => Value::Bool(!matches!(vm.take(base), Value::None)),
         B::IsNone => Value::Bool(matches!(vm.take(base), Value::None)),

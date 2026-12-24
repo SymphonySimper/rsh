@@ -26,13 +26,13 @@ See [examples/tour.rsh](examples/tour.rsh) for more of the language, and the oth
 
 ## How it differs from Rust
 
-- Types are `int`, `float`, `bool`, `str`, `path`, `List<T>`, `Option<T>`, `Result<T>`, `Task<T>`, structs, enums and `fn(T) -> U`.
+- Types are `int`, `float`, `bool`, `str`, `path`, `List<T>`, `HashMap<K, V>`, `HashSet<T>`, `Option<T>`, `Result<T>`, `Task<T>`, structs, enums and `fn(T) -> U`.
 - No borrowing or lifetimes. Values are copied when changed, so `let b = a;` never lets `b` change `a`.
 - `{...}` inside a string is an expression.
 - `main` can take arguments, and each `pub fn` is a command of the script.
 - `#[cfg(target_os = "windows")]` says which system a function is for, and those for other systems are checked too.
 - `task::spawn(|| ...)` and `list.par_map(...)` run things at the same time, without `async` or `await`.
-- Not there yet: maps, `impl`, generic functions.
+- There are no generic functions, to keep it small. `impl` is not there yet.
 
 ## Commands
 

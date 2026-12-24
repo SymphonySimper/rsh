@@ -2,7 +2,8 @@
 
 use crate::ast::{BinOp, Block, Cond, Expr, ExprKind, Iter, Name, Stmt};
 use crate::bytecode::{Op, Reg};
-use crate::diag::Span;
+use crate::diag::{Diag, Span};
+use crate::ids::Builtin;
 use crate::signatures;
 use crate::types::Type;
 
@@ -153,17 +154,52 @@ impl<'s> Compiler<'s> {
     pub(super) fn for_loop(
         &mut self,
         name: Name<'s>,
+        value: Option<Name<'s>>,
         iter: &Iter<'s>,
         body: &Block<'s>,
         span: Span,
     ) {
+        // Where a map is, to look up the value of each key.
+        let map = self.alloc(span);
         let base = self.alloc(span);
         let second = self.alloc(span);
         let item = self.alloc(span);
+        let mut values = Type::Unknown;
         let (ty, op) = match iter {
             Iter::List(list) => {
                 let ty = self.expr(list, None, base);
-                let ty = self.item_type(&ty, list.span);
+                let ty = match (self.types.resolve(&ty), value) {
+                    (Type::Map(of), Some(_)) => {
+                        self.emit(
+                            Op::Copy {
+                                dst: map,
+                                src: base,
+                            },
+                            span,
+                        );
+                        values = of.1.clone();
+                        self.keys(base, span);
+                        of.0.clone()
+                    }
+                    (Type::Set(key), None) => {
+                        self.keys(base, span);
+                        Type::clone(&key)
+                    }
+                    (Type::Map(_), None) => {
+                        let diag = Diag::new(name.span, "a map has keys and values");
+                        self.diags
+                            .push(diag.help("write `for (key, value) in map`, or use `.keys()`"));
+                        Type::Unknown
+                    }
+                    (Type::Unknown, _) => Type::Unknown,
+                    (ty, Some(_)) => {
+                        let ty = self.show(&ty);
+                        let message = format!("`{ty}` has one value at a time, not two");
+                        self.error(name.span, message);
+                        Type::Unknown
+                    }
+                    (ty, None) => self.item_type(&ty, list.span),
+                };
                 self.int(0, second, span);
                 (ty, Op::ForList { base, to: 0 })
             }
@@ -172,6 +208,12 @@ impl<'s> Compiler<'s> {
                 to,
                 inclusive,
             } => {
+                if let Some(name) = value {
+                    self.error(
+                        name.span,
+                        "a range has one value at a time, not two".to_owned(),
+                    );
+                }
                 let ty = self.expr(from, None, base);
                 self.expect(from.span, &Type::Int, &ty);
                 let ty = self.expr(to, None, second);
@@ -196,13 +238,63 @@ impl<'s> Compiler<'s> {
             ty,
             mutable: false,
         });
+        let locals = self.frame().locals.len();
+        if let Some(name) = value {
+            let reg = self.alloc(span);
+            let args = self.alloc(span);
+            let key = self.alloc(span);
+            self.emit(
+                Op::Copy {
+                    dst: args,
+                    src: map,
+                },
+                span,
+            );
+            self.emit(
+                Op::Copy {
+                    dst: key,
+                    src: item,
+                },
+                span,
+            );
+            let op = Op::Builtin {
+                dst: reg,
+                base: args,
+                id: Builtin::MapGet,
+            };
+            self.emit(op, span);
+            let name = name.text;
+            self.frame().locals.push(Local {
+                name,
+                reg,
+                ty: values,
+                mutable: false,
+            });
+        }
         self.loop_body(body);
-        self.frame().locals.pop();
+        self.frame().locals.truncate(locals - 1);
         let next = self.here();
         self.patch(vec![enter], next);
         let again = self.emit(op, span);
         self.patch(vec![again], start);
         self.end_loop(next);
+        if value.is_some() {
+            // Let go of the map, so that changing it is cheap.
+            self.emit(Op::Unit { dst: map }, span);
+        }
+    }
+
+    /// Replaces a map or a set with a list of its keys.
+    fn keys(&mut self, reg: Reg, span: Span) {
+        let id = Builtin::MapKeys;
+        self.emit(
+            Op::Builtin {
+                dst: reg,
+                base: reg,
+                id,
+            },
+            span,
+        );
     }
 }
 
