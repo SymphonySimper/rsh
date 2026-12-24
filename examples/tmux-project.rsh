@@ -1,5 +1,3 @@
-#!/usr/bin/env rsh-run
-
 use std::{env, fs, io};
 
 /// Go to the session of a project, or start one

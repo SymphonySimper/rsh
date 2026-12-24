@@ -24,8 +24,8 @@ impl State {
         env: &BTreeMap<String, String>,
     ) -> Result<Part, Failed> {
         if step.external {
-            resolve(&step.program, env)?;
-            return step.command(env).map(Part::Program);
+            let file = resolve(&step.program, env)?;
+            return Ok(Part::Program(file, step.command(env)?));
         }
         let name = step.program.as_str();
         let from_file = step.redirects.iter().any(|(kind, _)| kind.is_input());
@@ -56,24 +56,24 @@ impl State {
             Some(Err(message)) => Some((message, 2)),
             None => None,
         };
-        resolve(name, env).map_err(|missing| unknown.unwrap_or(missing))?;
-        step.command(env).map(Part::Program)
+        let file = resolve(name, env).map_err(|missing| unknown.unwrap_or(missing))?;
+        Ok(Part::Program(file, step.command(env)?))
     }
 
     /// Gives the terminal to programs until they have ended.
     #[cfg(unix)]
     pub(super) fn start(
         &mut self,
-        commands: Vec<Command>,
+        commands: Vec<(String, Command)>,
         helpers: Vec<Helper>,
     ) -> Result<Option<Exit>, Failed> {
-        let names = commands.iter().map(name_of).collect::<Vec<_>>();
-        let job = crate::foreground::Job::start(commands, &self.interrupt).map_err(|(i, e)| {
+        let job = crate::foreground::Job::start(commands, &self.interrupt);
+        let job = job.map_err(|(name, e)| {
             let why = rsh_core::reason(&e);
-            (format!("cannot run `{}`: {why}", names[i]), 126)
+            (format!("cannot run `{name}`: {why}"), 126)
         })?;
         let failed = job.wait();
-        let failed = failed.map_err(|e| (format!("lost `{}`: {e}", names[0]), 1))?;
+        let failed = failed.map_err(|e| (format!("lost a program: {e}"), 1))?;
         let helped = finish(helpers);
         if failed.is_none() {
             helped?;
@@ -82,28 +82,24 @@ impl State {
     }
 }
 
-fn name_of(command: &Command) -> String {
-    command.get_program().to_string_lossy().into_owned()
-}
-
 /// One part of a pipe.
 pub(super) enum Part {
     Text(String),
     /// Choose from the input, starting with these words.
     Pick(String),
     Files(String, Vec<String>),
-    Program(Command),
+    /// Where it is, and how to start it.
+    Program(PathBuf, Command),
 }
 
 /// Runs programs without giving them the terminal.
 pub(super) fn run_plain(
-    commands: Vec<Command>,
+    commands: Vec<(String, Command)>,
     helpers: Vec<Helper>,
 ) -> Result<Option<Exit>, Failed> {
     let mut children = Vec::new();
     let mut started = Ok(());
-    for mut command in commands {
-        let name = name_of(&command);
+    for (name, mut command) in commands {
         match command.spawn() {
             Ok(child) => children.push((name, child)),
             Err(e) => {
@@ -176,7 +172,7 @@ pub(super) fn help_with(
             };
             files::run(&name, &args, &mut io)
         }
-        Part::Program(_) => Ok(()),
+        Part::Program(..) => Ok(()),
     }
 }
 

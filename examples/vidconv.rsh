@@ -1,5 +1,3 @@
-#!/usr/bin/env rsh-run
-
 /// Make a video smaller
 pub fn shrink(file: path) -> Result<()> {
     let out = file.with_extension("small.mp4");

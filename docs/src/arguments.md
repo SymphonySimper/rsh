@@ -62,7 +62,7 @@ building for Windows with 4 jobs
 
 `run` always loads the file with this name, and nothing else uses it. The commands run in its directory, wherever you are. An argument that is a `path` still starts where you are, and `env::caller_dir()?` is that directory. Any other script runs where you are.
 
-Tab completes commands, options and the values of an enum. It does so for every script on `PATH` that starts with `#!/usr/bin/env rsh-run`, and after `rsh-run script.rsh`. It reads the script itself for that, so there is nothing to install or to keep up to date.
+Tab completes commands, options and the values of an enum, as it does for [any script](#scripts-by-name). It reads the script itself for that, so there is nothing to install or to keep up to date.
 
 Where there is no rsh, as in CI, `rsh-run run.rsh build` does the same.
 
@@ -102,6 +102,19 @@ fn main(file: path, empty: bool) -> Result<()> {
 A script can have both: `main` then runs when no command is given, and has no parameters.
 
 Without commands, a `main` without parameters gets all arguments as text from `env::args()`.
+
+## Scripts by name
+
+A file whose name ends with `.rsh` is a script in rsh. In a directory on `PATH`, its name alone starts it, from the shell and from other scripts:
+
+```text
+~/bin/vidconv.rsh
+~/videos> vidconv shrink holiday.mp4
+```
+
+It needs no first line with `#!`, and no permission to run. So this works in the same way on Windows, and the shell runs the script itself instead of starting another program. A program with the same name comes first.
+
+Only others, such as bash or systemd, cannot start it like that. Give them `rsh-run ~/bin/vidconv.rsh`. Or, on Linux and macOS, begin the script with `#!/usr/bin/env rsh-run`, and `chmod +x` it.
 
 ## Asking
 

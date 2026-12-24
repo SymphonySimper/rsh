@@ -404,3 +404,31 @@ fn a_linked_script_has_its_modules() {
     let output = rsh_run().arg(&link).output();
     assert_eq!(output.expect("rsh-run").stdout, b"hello\n");
 }
+
+/// They need no first line for the system, and no permission to run.
+#[test]
+fn scripts_run_others_by_name() {
+    let text = "fn main() -> Result<()> {
+    let words = \"two three\";
+    print(cmd!(\"tool one {words}\").output()?.exit_ok()?.stdout.trim());
+    print(cmd!(\"./tool.rsh four\").output()?.exit_ok()?.stdout.trim());
+    cmd!(\"tool fail\").status()?.exit_ok()
+}";
+    let dir = Dir::with("by-name", "main.rsh", text);
+    let tool = "use std::env;
+fn main() -> Result<()> {
+    if env::args() == [\"fail\"] { exit(3); }
+    print(\"{env::args()}\");
+    Ok(())
+}";
+    dir.file("tool.rsh", tool);
+    let output = rsh_run()
+        .arg("main.rsh")
+        .current_dir(&dir.0)
+        .env("PATH", &dir.0)
+        .output()
+        .expect("rsh-run");
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).expect("text");
+    let expected = "[\"one\", \"two three\"]\n[\"four\"]\nerror: `tool` failed with status 3";
+    assert!(text.starts_with(expected), "{text}");
+}

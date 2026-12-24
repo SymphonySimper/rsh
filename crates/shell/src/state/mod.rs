@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-use rsh_core::{Exit, Failed, Host, Step};
+use rsh_core::{Exit, Failed, Host, Step, is_script};
 
 use crate::ask;
 use crate::commands::{COMMANDS, FILES};
@@ -229,6 +229,10 @@ impl State {
             return Err(("usage: learn <program> [command]".to_owned(), 2));
         };
         let path = resolve(program, env)?;
+        if is_script(&path) {
+            let message = format!("Tab reads `{}` itself", path.display());
+            return Err((message, 2));
+        }
         let output = Command::new(path)
             .args(rest)
             .arg("--help")
@@ -324,17 +328,27 @@ impl State {
 }
 
 impl State {
-    /// Runs programs and commands of the shell, joined by pipes.
+    /// Runs programs and commands of the shell, joined by pipes. `typed` if the
+    /// user did so, and not code that they ran.
     fn run_all(
         &mut self,
         steps: &[Step],
         env: &BTreeMap<String, String>,
+        typed: bool,
     ) -> Result<Option<Exit>, Failed> {
         // Find every program before starting any.
         let alone = steps.len() == 1;
         let parts = steps.iter().enumerate();
         let parts = parts.map(|(i, step)| self.part(step, alone, i == 0, env));
         let parts = parts.collect::<Result<Vec<_>, _>>()?;
+        if let ([step], [Part::Program(file, _)]) = (steps, parts.as_slice())
+            && typed
+            && step.redirects.is_empty()
+            && is_script(file)
+        {
+            let done = project::run_script(file, &step.program, &step.args, env, self);
+            return done.map(|()| None);
+        }
         // Choosing needs the keyboard, which programs are given otherwise.
         let picks = parts.iter().any(|part| matches!(part, Part::Pick(_)));
         let mut commands = Vec::new();
@@ -350,14 +364,14 @@ impl State {
                 // With output in a file, the next one gets an empty pipe.
                 to = (!step.to_file()).then_some(writer);
             }
-            if let Part::Program(mut command) = part {
+            if let Part::Program(_, mut command) = part {
                 if let Some(from) = from {
                     command.stdin(from);
                 }
                 if let Some(to) = to {
                     command.stdout(to);
                 }
-                commands.push(command);
+                commands.push((step.program.clone(), command));
                 continue;
             }
             let mut from = from.map(|from| Box::new(from) as Box<dyn Read + Send>);
@@ -415,7 +429,7 @@ impl Host for State {
                 project::as_program(step)?;
             }
         }
-        let Some(exit) = self.run_all(&steps, env)? else {
+        let Some(exit) = self.run_all(&steps, env, true)? else {
             return Ok(());
         };
         if !self.attended {
@@ -433,7 +447,7 @@ impl Host for State {
         steps: &[Step],
         env: &BTreeMap<String, String>,
     ) -> Result<Option<Exit>, Failed> {
-        let exit = self.run_all(steps, env)?;
+        let exit = self.run_all(steps, env, false)?;
         if exit.as_ref().is_some_and(Exit::interrupted) {
             // Ctrl+C only reached the program, but is meant for all of it.
             self.interrupt.store(true, Ordering::Relaxed);

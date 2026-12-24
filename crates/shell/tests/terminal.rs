@@ -631,6 +631,32 @@ pub fn to_gif() {}";
     }
 }
 
+/// They need no first line for the system, and no permission to run.
+#[test]
+fn runs_scripts_by_name() {
+    let t = Terminal::new("by-name");
+    let script = "use std::env;
+/// Greet somebody
+pub fn hello(name: str) { print(\"hello {name}\"); }
+pub fn away() -> Result<()> { env::set_current_dir(\"/\")?; Err(\"far\") }";
+    t.program("other", "");
+    fs::write(t.dir.join("bin/greet.rsh"), script).expect("a script");
+    t.send("\x0cgree\t");
+    t.wait("> greet");
+    t.send(" \t");
+    t.until("the commands", |s| s.contains("Greet somebody"));
+    assert_eq!(t.run("greet hello you"), "hello you");
+    assert_eq!(t.run("../bin/greet.rsh hello you"), "hello you");
+    assert!(t.run("greet hello").contains("usage: greet hello <name>"));
+    assert!(t.run("greet away").contains("far"));
+    assert_eq!(t.run("shell::status()"), "1");
+    assert!(t.run("pwd").ends_with("home"));
+    assert!(t.run("which greet").ends_with("bin/greet.rsh"));
+    // A program with this name comes first.
+    t.program("greet", "echo program");
+    assert_eq!(t.run("greet hello you"), "program");
+}
+
 #[test]
 fn asks_questions() {
     let t = Terminal::new("ask");

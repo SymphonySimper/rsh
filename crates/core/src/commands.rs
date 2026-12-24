@@ -14,6 +14,10 @@ use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use crate::ast::Redirect;
 use crate::exit::Exit;
 
+/// The program that runs scripts, and what their names end with.
+pub const RUNNER: &str = "rsh-run";
+pub const SCRIPT: &str = "rsh";
+
 /// A message and an exit status.
 pub type Failed = (String, i32);
 
@@ -172,15 +176,23 @@ fn wait(children: Vec<(&str, Child)>) -> Result<Option<Exit>, Failed> {
 impl Step {
     /// The command with its files opened, but no pipes yet.
     pub fn command(&self, env: &BTreeMap<String, String>) -> Result<Command, Failed> {
-        let mut command = Command::new(&self.program);
-        if cfg!(windows) {
-            // It is `npm.cmd` in fact, which Windows does not look for.
-            let own = self.env.iter().rfind(|(name, _)| name == "PATH");
-            let path = own.map(|(_, path)| path).or_else(|| env.get("PATH"));
-            if let Some(found) = find_program(&self.program, path.map(String::as_str)) {
-                command = Command::new(found);
-            }
+        let own = self.env.iter().rfind(|(name, _)| name == "PATH");
+        let path = own.map(|(_, path)| path).or_else(|| env.get("PATH"));
+        let found = find_program(&self.program, path.map(String::as_str));
+        let script = found.as_ref().filter(|file| is_script(file));
+        let mut command = match &found {
+            _ if script.is_some() => Command::new(runner()),
+            // Nobody has to look for it again. And Windows would not find
+            // `npm`, which is `npm.cmd` in fact.
+            Some(file) if cfg!(windows) || file.is_absolute() => Command::new(file),
+            _ => Command::new(&self.program),
+        };
+        // Some programs do different things for different names.
+        #[cfg(unix)]
+        if script.is_none() {
+            std::os::unix::process::CommandExt::arg0(&mut command, &self.program);
         }
+        command.args(script);
         command.args(&self.args).envs(env);
         command.envs(self.env.iter().map(|(name, value)| (name, value)));
         if let Some(dir) = &self.dir {
@@ -358,26 +370,46 @@ pub fn signal(status: ExitStatus) -> Option<i32> {
     (status.code() == Some(CONTROL_C)).then_some(SIGINT)
 }
 
-/// Finds a program the way running it would, without starting it.
+/// Finds a program the way running it would, without starting it. If there is
+/// none, this looks for a script with that name.
 pub fn find_program(name: &str, path: Option<&str>) -> Option<PathBuf> {
+    let runs = |file: &Path| is_program(file) || is_script(file) && file.is_file();
     if name.contains(std::path::is_separator) {
-        return is_program(Path::new(name)).then(|| name.into());
+        return runs(Path::new(name)).then(|| name.into());
     }
     let path = match path {
         Some(path) => path.into(),
         None => std::env::var_os("PATH")?,
     };
-    std::env::split_paths(&path).find_map(|dir| {
-        let file = dir.join(name);
-        if cfg!(windows) && file.extension().is_none() {
-            let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE".to_owned());
-            return extensions
-                .split(';')
-                .map(|ext| dir.join(format!("{name}{ext}")))
-                .find(|file| is_program(file));
-        }
-        is_program(&file).then_some(file)
-    })
+    let dirs = || std::env::split_paths(&path);
+    let extensions = match cfg!(windows) && Path::new(name).extension().is_none() {
+        true => std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE".to_owned()),
+        false => String::new(),
+    };
+    let mut programs = dirs().flat_map(|dir| {
+        let names = extensions.split(';');
+        names.map(move |extension| dir.join(format!("{name}{extension}")))
+    });
+    let script = || {
+        let named = |dir: PathBuf| dir.join(format!("{name}.{SCRIPT}"));
+        dirs().map(named).find(|file| file.is_file())
+    };
+    programs.find(|file| runs(file)).or_else(script)
+}
+
+/// Whether this is a script in rsh, by its name. It needs no first line that
+/// says so, and the system does not have to know how to start it.
+pub fn is_script(file: &Path) -> bool {
+    file.extension()
+        .is_some_and(|extension| extension == SCRIPT)
+}
+
+/// The program that runs scripts, which is installed next to the shell.
+fn runner() -> PathBuf {
+    let name = format!("{RUNNER}{}", std::env::consts::EXE_SUFFIX);
+    let near = std::env::current_exe().map(|this| this.with_file_name(&name));
+    let near = near.ok().filter(|file| file.is_file());
+    near.unwrap_or_else(|| name.into())
 }
 
 #[cfg(unix)]

@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use rsh_core::{Session, next_words, reference};
+use rsh_core::{SCRIPT, Session, next_words, reference};
 
 use crate::commands::{COMMANDS, FILES};
 use crate::dirs::{Dirs, matching};
@@ -425,10 +425,14 @@ impl Cache {
                 let entries = fs::read_dir(&dir).into_iter().flatten().flatten();
                 let names = entries.filter_map(|entry| {
                     let name = entry.file_name().into_string().ok()?;
+                    let parts = name.rsplit_once('.');
+                    if let Some((stem, SCRIPT)) = parts {
+                        return Some(stem.to_owned());
+                    }
                     if !cfg!(windows) {
                         return Some(name);
                     }
-                    let (stem, extension) = name.rsplit_once('.')?;
+                    let (stem, extension) = parts?;
                     let extension = format!(".{}", extension.to_lowercase());
                     let runs = extensions.split(';').any(|known| known == extension);
                     runs.then(|| stem.to_owned())

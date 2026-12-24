@@ -3,8 +3,6 @@
 A shell with a typed, Rust-like scripting language. A script is checked in full before its first line runs: types, unhandled errors, missing `match` arms, and programs that are not installed.
 
 ```rust
-#!/usr/bin/env rsh-run
-
 use std::fs;
 
 struct Release { name: str, size: int }

@@ -70,12 +70,11 @@ mod unix {
         /// Starts programs, which the caller has joined by pipes. The first error
         /// stops the rest, and so does an interrupt.
         pub fn start(
-            commands: Vec<Command>,
+            commands: Vec<(String, Command)>,
             interrupt: &AtomicBool,
-        ) -> Result<Self, (usize, io::Error)> {
+        ) -> Result<Self, (String, io::Error)> {
             let mut job: Option<Self> = None;
-            for (i, mut command) in commands.into_iter().enumerate() {
-                let name = command.get_program().to_string_lossy().into_owned();
+            for (i, (name, mut command)) in commands.into_iter().enumerate() {
                 command.process_group(job.as_ref().map_or(0, |job| job.group.as_raw()));
                 let child = match spawn(&mut command) {
                     Ok(child) => child,
@@ -88,7 +87,7 @@ mod unix {
                             }
                         }
                         let _ = give_terminal(getpgrp());
-                        return Err((i, e));
+                        return Err((name, e));
                     }
                 };
                 let pid = Pid::from_raw(child.id() as i32);
@@ -106,7 +105,8 @@ mod unix {
                     let _ = give_terminal(pid);
                 }
             }
-            let job = job.ok_or_else(|| (0, io::Error::other("there is nothing to run")))?;
+            let job =
+                job.ok_or_else(|| (String::new(), io::Error::other("there is nothing to run")))?;
             // Whoever comes second, this or the handler, sees the other.
             IN_FRONT.store(job.group.as_raw(), Ordering::SeqCst);
             if interrupt.load(Ordering::SeqCst) {

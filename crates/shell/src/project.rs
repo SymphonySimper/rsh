@@ -1,12 +1,14 @@
-//! `run`: the commands of a project, which are the functions in `run.rsh`.
+//! `run`: the commands of a project, which are the functions in `run.rsh`. Other
+//! scripts start and complete in the same way.
 
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rsh_core::{
-    Entry, Exit, Failed, Host, Launch, PROJECT, Source, Step, find, find_program, next_words,
+    Entry, Exit, Failed, Host, Launch, PROJECT, RUNNER, Source, Step, find, find_program,
+    is_script, next_words,
 };
 
 use crate::complete::Item;
@@ -15,8 +17,6 @@ use crate::{files, tasks};
 
 /// Tells the program to only run a command of the project.
 pub const FLAG: &str = "--run";
-/// The program that scripts are for.
-const RUNNER: &str = "rsh-run";
 
 /// Finds the file here or in a directory above, and reads it.
 #[expect(
@@ -47,16 +47,41 @@ pub fn run(
     state: Option<&mut State>,
 ) -> Result<(), Failed> {
     let (file, text) = read()?;
+    launch(&file, &text, "run", args, env, state)
+}
+
+/// Runs another script in the same way, which saves the start of a program.
+#[expect(clippy::disallowed_methods, reason = "the user ran it")]
+pub fn run_script(
+    file: &Path,
+    typed: &str,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+    state: &mut State,
+) -> Result<(), Failed> {
+    let text = std::fs::read_to_string(file).map_err(|e| files::fail("read", file, &e))?;
+    let file = file.display().to_string();
+    launch(&file, &text, typed, args, env, Some(state))
+}
+
+fn launch(
+    file: &str,
+    text: &str,
+    typed: &str,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+    state: Option<&mut State>,
+) -> Result<(), Failed> {
     let source = Source {
-        file: &file,
-        text: &text,
+        file,
+        text,
         loose: false,
     };
     let interrupt = state.as_ref().map(|state| Arc::clone(&state.interrupt));
     let mut programs = state.map(Programs);
     let stdout = io::stdout();
     let status = source.launch(Launch {
-        typed: "run",
+        typed,
         args: args.to_vec(),
         live: stdout.is_terminal(),
         out: Box::new(stdout),
@@ -133,12 +158,12 @@ pub fn complete_script(words: &[String], word: &str) -> Option<Vec<Item>> {
         if !file.is_file() {
             return None;
         }
-    } else {
+    } else if !is_script(&file) {
         // Most programs are no script, and can be large.
         let mut start = Vec::new();
         let program = std::fs::File::open(&file).ok()?;
         program.take(256).read_to_end(&mut start).ok()?;
-        if !is_script(&start) {
+        if !names_runner(&start) {
             return None;
         }
     }
@@ -146,8 +171,8 @@ pub fn complete_script(words: &[String], word: &str) -> Option<Vec<Item>> {
     of_script(&file.display().to_string(), &text, args, word)
 }
 
-/// Whether a file that starts like this is for `rsh-run`.
-fn is_script(start: &[u8]) -> bool {
+/// Whether a file that starts like this is for `rsh-run`, whatever its name.
+fn names_runner(start: &[u8]) -> bool {
     let line = start.split(|byte| *byte == b'\n').next();
     let line = String::from_utf8_lossy(line.unwrap_or_default());
     let mut words = line.strip_prefix("#!").unwrap_or("").split_whitespace();
@@ -214,7 +239,7 @@ mod tests {
             "#!/bin/rsh-run",
             "#! /usr/bin/env -S rsh-run --x",
         ] {
-            assert!(is_script(yes.as_bytes()), "{yes}");
+            assert!(names_runner(yes.as_bytes()), "{yes}");
         }
         for no in [
             "#!/bin/sh\nrsh-run x",
@@ -222,7 +247,7 @@ mod tests {
             "",
             "#!/bin/rsh-runner",
         ] {
-            assert!(!is_script(no.as_bytes()), "{no}");
+            assert!(!names_runner(no.as_bytes()), "{no}");
         }
     }
 }

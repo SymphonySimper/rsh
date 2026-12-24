@@ -1,4 +1,3 @@
-#!/usr/bin/env rsh-run
 // A tour.
 use std::env;
 use std::fs;
