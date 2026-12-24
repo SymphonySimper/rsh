@@ -3,10 +3,12 @@
 rsh is a shell for Linux, macOS and Windows. Its language looks like Rust, and a script is checked in full before its first line runs: types, errors that nobody handles, missing cases in a `match`, and programs that are not installed.
 
 ```rsh
+use std::fs;
+
 struct Release { name: str, size: int }
 
 fn releases(dir: str) -> Result<List<Release>> {
-    let files = ls(dir)?.filter(|f| !f.is_dir && f.size > 1.mb());
+    let files = fs::ls(dir)?.filter(|f| !f.is_dir && f.size > 1.mb());
     Ok(files.map(|f| Release { name: f.name, size: f.size }))
 }
 

@@ -40,7 +40,7 @@ struct Call {
 pub struct Vm<'p> {
     pub program: &'p Program,
     pub args: Vec<String>,
-    /// Changes made by `set_env`, passed to every command.
+    /// Changes made by `env::set`, passed to every command.
     pub env: BTreeMap<String, String>,
     regs: Vec<Value>,
     calls: Vec<Call>,

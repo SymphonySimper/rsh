@@ -165,7 +165,7 @@ impl<'s> Compiler<'s> {
             diag("a path that starts at the root cannot be joined to another")
                 .help("remove the `/` at the start")
         } else if text == "~" || text.starts_with("~/") {
-            diag("`~` is only a name here").help("write `home() / \"...\"`")
+            diag("`~` is only a name here").help("write `env::home() / \"...\"`")
         } else {
             return;
         });

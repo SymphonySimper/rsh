@@ -43,6 +43,7 @@ pub fn compile_line<'s>(
 ) -> Result<Program, Vec<Diag>> {
     let mut compiler = Compiler {
         given: Some(variables),
+        all_modules: true,
         ..Compiler::default()
     };
     compiler.script(script);
@@ -125,6 +126,9 @@ enum Found {
 struct Compiler<'s> {
     types: Unifier,
     diags: Vec<Diag>,
+    /// The modules that the script uses.
+    modules: Vec<&'s str>,
+    all_modules: bool,
     functions: HashMap<&'s str, Signature>,
     named: HashMap<&'s str, Type>,
     structs: Vec<StructInfo<'s>>,
@@ -150,6 +154,7 @@ impl<'s> Compiler<'s> {
     // Setup
 
     fn script(&mut self, script: &Script<'s>) {
+        self.uses(&script.uses);
         let entry = signatures::ENTRY_FIELDS;
         self.add_struct("Entry", entry.to_vec());
         self.named.insert("Entry", signatures::ENTRY);

@@ -230,7 +230,7 @@ impl Shell {
     /// Runs a line in the background. What can be wrong with it is said now.
     fn start_task(&mut self, line: &str) -> i32 {
         if line::is_code(line, |name| self.session.is_variable(name)) {
-            eprintln!("error: `&` is for commands: run code with `spawn(|| ...)`");
+            eprintln!("error: `&` is for commands: run code with `task::spawn(|| ...)`");
             return NOT_VALID;
         }
         if let Err(rejected) = self.session.check(line) {

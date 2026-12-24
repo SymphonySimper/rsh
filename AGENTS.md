@@ -48,10 +48,11 @@ Follow the Linux kernel style:
 - Lists and text are shared until changed. Changing one in place must not leave a second copy in a register, or every `push` copies the list.
 - Tasks run in threads with a virtual machine each, and values go between them as copies (`tasks.rs`). Values themselves use `Rc`, so that scripts without tasks pay nothing.
 - Only the checker tells `path` and `str` apart. Built-ins that take a path take `str`, which accepts both.
+- Built-in functions are in modules of `std` (`signatures.rs`), and scripts say which they `use`. Only a few basics need none, so that names stay free for the user. The prompt and `config.rsh` have all modules.
 
 ## Documentation
 
-- What a built-in does is written in one place: its `///` comment in `core/src/reference.rs`. The site, `help` and completion all use it, and a test fails if one is missing.
+- What a built-in does is written in one place: its `///` comment in `core/src/reference/`. The site, `help` and completion all use it, and a test fails if one is missing.
 - Shell commands and keys are described in `shell/src/commands.rs`.
 - Every `rsh` block and every rsh cell of the cheat sheet is checked by a test. A block followed by an `output` block is also run. Mark one that must be refused with `rsh,refused`.
 - A change to the language or the shell changes `docs/` in the same commit.

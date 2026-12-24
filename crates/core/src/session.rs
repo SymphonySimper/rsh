@@ -259,18 +259,16 @@ impl Session {
     pub fn functions(&self) -> impl Iterator<Item = (&str, &str)> {
         let own = self.items.iter().filter(|item| item.is_fn);
         let own = own.map(|item| (item.name.as_str(), "your function"));
-        let groups = reference::groups().filter(|g| g.owner.is_empty());
-        let built_in = groups.flat_map(|group| group.items);
-        built_in.map(|item| (item.name, item.summary())).chain(own)
+        let built_in = reference::members("");
+        built_in
+            .map(|(name, about)| -> (&str, &str) { (name, about) })
+            .chain(own)
     }
 
     /// The methods of a variable, and what they do.
     pub fn methods(&self, variable: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
         let found = self.variables.iter().find(|v| v.name == variable);
-        let owner = reference::owner(found.map_or(&Type::Unknown, |v| &v.ty));
-        let groups = reference::groups().filter(move |g| g.owner == owner);
-        let items = groups.flat_map(|group| group.items);
-        items.map(|item| (item.name, item.summary()))
+        reference::members(reference::owner(found.map_or(&Type::Unknown, |v| &v.ty)))
     }
 }
 

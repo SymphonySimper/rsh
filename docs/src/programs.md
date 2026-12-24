@@ -45,4 +45,4 @@ match $(grep -q TODO notes.txt) {
 }
 ```
 
-A script does not start if a program that it names is missing. Test for one that is optional with `has("name")`.
+A script does not start if a program that it names is missing. Test for one that is optional with `program::has("name")`.

@@ -1,5 +1,7 @@
 #!/usr/bin/env rsh-run
 // A tour.
+use std::fs;
+
 struct Release { name: str, size: int, tags: List<str> }
 enum Shape { Circle(float), Rect(float, float), Empty }
 
@@ -17,7 +19,7 @@ fn first_word(text: str) -> Option<str> {
 }
 
 fn load(path: str) -> Result<int> {
-    let text = read(path).context("loading config")?;
+    let text = fs::read(path).context("loading config")?;
     Ok(text.trim().parse_int()?)
 }
 
@@ -51,8 +53,8 @@ let code = match $(sh -c "exit 3") { Ok(_) => 0, Err(e) => e.code };
 print("code {code}");
 let mut i = 0;
 while true { i += 1; if i % 2 == 0 { continue; } if i > 6 { break; } print(i); }
-for e in ls("crates")? { print("{e.name} {e.is_dir}"); }
-print(glob("crates/**/*.toml")?);
+for e in fs::ls("crates")? { print("{e.name} {e.is_dir}"); }
+print(fs::glob("crates/**/*.toml")?);
 print("{{braces}} {"nested {1 + 2}"}");
 let f = |a: int, b: int| a * b;
 print(f(6, 7));

@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use rsh_core::Session;
+use rsh_core::{Session, reference};
 
 use crate::commands::{COMMANDS, FILES};
 use crate::dirs::{Dirs, matching};
@@ -36,6 +36,15 @@ impl Item {
             label: text.to_owned(),
             help: help.to_owned(),
             open: false,
+        }
+    }
+
+    /// A function or method, which goes on with its arguments.
+    fn call((name, help): (&str, &str)) -> Self {
+        Self {
+            text: format!("{name}("),
+            open: true,
+            ..Self::new(name, help)
         }
     }
 }
@@ -464,16 +473,21 @@ fn code(line: &str, session: &Session) -> Completions {
     let word = &line[start..];
     if let Some(before) = line[..start].strip_suffix('.') {
         let variable = &before[before.trim_end_matches(is_name).len()..];
-        let methods = session.methods(variable).map(|(name, help)| Item {
-            label: name.to_owned(),
-            open: true,
-            help: help.to_owned(),
-            text: format!("{name}("),
-        });
-        return Completions {
-            start,
-            items: select(methods.collect(), word),
+        let methods = session.methods(variable).map(Item::call).collect();
+        let items = select(methods, word);
+        return Completions { start, items };
+    }
+    if let Some(before) = line[..start].strip_suffix("::") {
+        let module = &before[before.trim_end_matches(is_name).len()..];
+        let items = if module == "std" {
+            reference::modules()
+                .map(|(name, help)| Item::new(name, help))
+                .collect()
+        } else {
+            reference::members(module).map(Item::call).collect()
         };
+        let items = select(items, word);
+        return Completions { start, items };
     }
     if word.is_empty() || word.starts_with(|c: char| c.is_ascii_digit()) {
         return Completions::default();
@@ -486,13 +500,11 @@ fn code(line: &str, session: &Session) -> Completions {
 }
 
 fn functions(session: &Session) -> Vec<Item> {
-    let functions = session.functions().map(|(name, help)| Item {
-        label: name.to_owned(),
+    let modules = reference::modules().map(|(name, help)| Item {
         open: true,
-        help: help.to_owned(),
-        text: format!("{name}("),
+        ..Item::new(&format!("{name}::"), help)
     });
-    functions.collect()
+    modules.chain(session.functions().map(Item::call)).collect()
 }
 
 fn variables(session: &Session) -> Vec<Item> {

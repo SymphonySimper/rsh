@@ -11,7 +11,8 @@ use crate::signatures::{self, Signature};
 use crate::types::{Type, Unifier};
 
 pub struct Group {
-    /// The type that has these methods, or nothing for functions.
+    /// The type that has these methods, or the module that has these functions.
+    /// Nothing for functions that need no module.
     pub owner: &'static str,
     pub title: &'static str,
     pub items: &'static [Item],
@@ -46,6 +47,38 @@ pub fn groups() -> impl Iterator<Item = &'static Group> {
     functions::GROUPS.iter().chain(methods::GROUPS)
 }
 
+impl Group {
+    pub fn is_module(&self) -> bool {
+        signatures::functions(self.owner).is_some()
+    }
+}
+
+/// The modules, and what they are for.
+pub fn modules() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let groups = functions::GROUPS.iter();
+    let modules = groups.filter(|group| !group.owner.is_empty());
+    modules.map(|group| {
+        let about = group.title.split_once(": ").map_or("", |(_, about)| about);
+        (group.owner, about)
+    })
+}
+
+/// What a module or a type has, and what it does.
+pub fn members<'a>(owner: &'a str) -> impl Iterator<Item = (&'static str, &'static str)> + use<'a> {
+    let items = groups().filter(move |group| group.owner == owner);
+    let items = items.flat_map(|group| group.items);
+    items.map(|item| (item.name, item.summary()))
+}
+
+/// The full name, as in `fs::read` and `str.trim`.
+pub fn full_name(owner: &str, name: &str) -> String {
+    match owner {
+        "" => name.to_owned(),
+        _ if signatures::functions(owner).is_some() => format!("{owner}::{name}"),
+        _ => format!("{owner}.{name}"),
+    }
+}
+
 impl Item {
     /// Everything, as Markdown.
     pub fn text(&self) -> String {
@@ -60,7 +93,7 @@ impl Item {
         line[..end].trim_end_matches('.')
     }
 
-    /// Names and types, as in `cp(from: str, to: str) -> Result<()>`.
+    /// Names and types, as in `fs::cp(from: str, to: str) -> Result<()>`.
     pub fn signature(&self, owner: &str) -> String {
         let mut types = Unifier::default();
         let Some(Signature { params, ret, .. }) = signature(owner, self.name, &mut types) else {
@@ -71,10 +104,11 @@ impl Item {
             seen: Vec::new(),
         };
         // The receiver comes first, so that its own type is `T`.
-        let mut out = String::new();
-        if !owner.is_empty() {
-            out = names.show(&receiver(owner, &mut Unifier::default())) + ".";
-        }
+        let mut out = if signatures::functions(owner).is_some() {
+            full_name(owner, "")
+        } else {
+            names.show(&receiver(owner, &mut Unifier::default())) + "."
+        };
         out = out + self.name + "(";
         for (i, (name, ty)) in self.params.iter().zip(&params).enumerate() {
             let comma = if i > 0 { ", " } else { "" };
@@ -126,8 +160,8 @@ fn receiver(owner: &str, types: &mut Unifier) -> Type {
 }
 
 fn signature(owner: &str, name: &str, types: &mut Unifier) -> Option<Signature> {
-    if owner.is_empty() {
-        return signatures::function(name, types);
+    if signatures::functions(owner).is_some() {
+        return signatures::function(owner, name, types);
     }
     let recv = receiver(owner, types);
     signatures::method(&recv, name, types).or_else(|| {
@@ -194,15 +228,16 @@ mod tests {
 
     #[test]
     fn covers_everything() {
-        for owner in [
+        let modules = signatures::MODULES.iter().map(|(name, _)| *name);
+        let types = [
             "", "str", "path", "List", "Option", "Result", "Task", "int", "float",
-        ] {
+        ];
+        for owner in modules.chain(types) {
             let mut types = Unifier::default();
-            let mut known: Vec<&str> = if owner.is_empty() {
-                signatures::FUNCTIONS.to_vec()
-            } else {
-                signatures::method_names(&receiver(owner, &mut types)).to_vec()
-            };
+            let known = signatures::functions(owner);
+            let known =
+                known.unwrap_or_else(|| signatures::method_names(&receiver(owner, &mut types)));
+            let mut known = known.to_vec();
             let groups = groups().filter(|group| group.owner == owner);
             let items: Vec<&Item> = groups.flat_map(|group| group.items).collect();
             let mut found: Vec<&str> = items.iter().map(|item| item.name).collect();
@@ -225,8 +260,11 @@ mod tests {
     #[test]
     fn shows_types() {
         let show = |owner, name| find(owner, name).expect("exists").signature(owner);
-        assert_eq!(show("", "cp"), "cp(from: str, to: str) -> Result<()>");
-        assert_eq!(show("", "spawn"), "spawn(work: fn() -> T) -> Task<T>");
+        assert_eq!(show("fs", "cp"), "fs::cp(from: str, to: str) -> Result<()>");
+        assert_eq!(
+            show("task", "spawn"),
+            "task::spawn(work: fn() -> T) -> Task<T>"
+        );
         assert_eq!(
             show("List", "map"),
             "List<T>.map(change: fn(T) -> U) -> List<U>"

@@ -76,7 +76,9 @@ pub const GROUPS: &[Group] = reference! {
         /// The extension without its dot.
         ///
         /// ```rsh
-        /// let scripts = glob("*")?.filter(|p| p.extension() == Some("rsh"));
+        /// use std::fs;
+        ///
+        /// let scripts = fs::glob("*")?.filter(|p| p.extension() == Some("rsh"));
         /// ```
         extension();
         /// The same place with another last part.
@@ -189,7 +191,9 @@ pub const GROUPS: &[Group] = reference! {
         /// Like `map`, but several items at a time, on every core. The results keep their order.
         ///
         /// ```rsh
-        /// let sums = glob("*.iso")?.par_map(|file| $(sha256sum {file}));
+        /// use std::fs;
+        ///
+        /// let sums = fs::glob("*.iso")?.par_map(|file| $(sha256sum {file}));
         /// for sum in sums {
         ///     print(sum?);
         /// }
@@ -222,7 +226,9 @@ pub const GROUPS: &[Group] = reference! {
         /// A `Result`: the value, or an error with this message.
         ///
         /// ```rsh
-        /// let user = env("USER").ok_or("USER is not set")?;
+        /// use std::env;
+        ///
+        /// let user = env::get("USER").ok_or("USER is not set")?;
         /// ```
         ok_or(message);
         /// What `change` gives for the value, if there is one.
@@ -242,7 +248,9 @@ pub const GROUPS: &[Group] = reference! {
         /// Puts `message` before that of an error, to say what was being done.
         ///
         /// ```rsh
-        /// let settings = read("settings.txt").context("loading settings")?;
+        /// use std::fs;
+        ///
+        /// let settings = fs::read("settings.txt").context("loading settings")?;
         /// ```
         context(message);
     }

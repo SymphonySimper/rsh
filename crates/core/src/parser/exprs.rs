@@ -282,13 +282,13 @@ impl<'s> Parser<'s> {
             _ => {
                 let name = self.name("an expression")?;
                 if self.eat("::")? {
-                    let variant = self.name("a variant name")?;
+                    let item = self.name("a name")?;
                     let args = if self.eat("(")? {
-                        self.args(")")?
+                        Some(self.args(")")?)
                     } else {
-                        Vec::new()
+                        None
                     };
-                    ExprKind::Variant(name, variant, args)
+                    ExprKind::Path(name, item, args)
                 } else if self.struct_ok
                     && self.at("{")
                     && name.text.starts_with(|c: char| c.is_ascii_uppercase())

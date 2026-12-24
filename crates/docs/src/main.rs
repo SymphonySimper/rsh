@@ -35,8 +35,8 @@ fn main() -> ExitCode {
 }
 
 fn functions() -> String {
-    let mut out = "# Functions\n\nThese are available everywhere. A `str` parameter also takes a `path`. At the prompt, `help spawn` shows the same text.\n".to_owned();
-    for group in groups().filter(|group| group.owner.is_empty()) {
+    let mut out = "# Functions\n\nMost functions are in a module. A script says which modules it uses at the top: `use std::fs;`, `use std::{fs, env};`, or `use std::*;` for all. The prompt and `config.rsh` have all of them. A `str` parameter also takes a `path`. At the prompt, `help fs::read` shows the same text, and `help fs` lists a module.\n".to_owned();
+    for group in groups().filter(|group| group.is_module()) {
         write_group(&mut out, group);
     }
     out
@@ -44,7 +44,7 @@ fn functions() -> String {
 
 fn methods() -> String {
     let mut out = "# Methods\n\nCalled on a value, as in `name.trim()`. `T` stands for any type. At the prompt, `help str.trim` shows the same text.\n".to_owned();
-    for group in groups().filter(|group| !group.owner.is_empty()) {
+    for group in groups().filter(|group| !group.is_module()) {
         write_group(&mut out, group);
     }
     out

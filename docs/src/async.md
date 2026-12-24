@@ -33,8 +33,10 @@ There is no `fg`, `bg` or Ctrl+Z. Decide at the start whether something runs in 
 `spawn` starts work in the background and goes on at once. `wait` gives its result.
 
 ```rsh
-let tests = spawn(|| $(cargo test));
-let lints = spawn(|| $(cargo clippy));
+use std::task;
+
+let tests = task::spawn(|| $(cargo test));
+let lints = task::spawn(|| $(cargo clippy));
 tests.wait()?;
 lints.wait()?;
 ```
@@ -42,8 +44,10 @@ lints.wait()?;
 For the same work on many things, `par_map` uses every core, and keeps the order:
 
 ```rsh
+use std::time;
+
 fn slow_square(n: int) -> int {
-    sleep(0.01);
+    time::sleep(0.01);
     n * n
 }
 print([1, 2, 3, 4].par_map(slow_square));
@@ -58,10 +62,10 @@ There is no `async` and no `await`. Any function can run in a task, and does not
 
 | In async Rust | In rsh |
 | --- | --- |
-| `tokio::spawn(work())` | `spawn(work)` |
+| `tokio::spawn(work())` | `task::spawn(work)` |
 | `handle.await` | `task.wait()` |
 | `join_all(...)` | `list.par_map(...)` |
-| `sleep(...).await` | `sleep(...)` |
+| `sleep(...).await` | `time::sleep(...)` |
 
 ### What to expect
 

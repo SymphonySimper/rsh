@@ -334,7 +334,7 @@ fn never_leaves_a_paused_program_behind() {
 #[test]
 fn follows_the_prompt_format() {
     let t = Terminal::new("prompt");
-    t.send("\x0cset_env(\"RSH_PROMPT\", \"path status $\")\r");
+    t.send("\x0cenv::set(\"RSH_PROMPT\", \"path status $\")\r");
     t.until("one row", |s| s.ends_with("\n~ $"));
     t.send("\x0cfalse\r");
     t.until("the status", |s| s == "~ $ false\n~ 1 $");

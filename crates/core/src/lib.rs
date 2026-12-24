@@ -69,7 +69,7 @@ pub fn missing_programs(program: &Program) -> Vec<Diag> {
         if commands::find_program(name, None).is_none() {
             missing.push(
                 Diag::new(*span, format!("program `{name}` is not installed")).help(format!(
-                    "if it is optional, test `has(\"{name}\")` and run it as `$({{\"{name}\"}} ...)`"
+                    "if it is optional, test `program::has(\"{name}\")` and run it as `$({{\"{name}\"}} ...)`"
                 )),
             );
         }

@@ -33,7 +33,9 @@ match answer {
 If only one case matters, use `if let`:
 
 ```rsh
-if let Some(user) = env("USER") {
+use std::env;
+
+if let Some(user) = env::get("USER") {
     print("hello {user}");
 }
 ```

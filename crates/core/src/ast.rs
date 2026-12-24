@@ -4,10 +4,19 @@ use crate::diag::Span;
 
 #[derive(Debug)]
 pub struct Script<'s> {
+    pub uses: Vec<Use<'s>>,
     pub functions: Vec<Function<'s>>,
     pub structs: Vec<Struct<'s>>,
     pub enums: Vec<Enum<'s>>,
     pub body: Block<'s>,
+}
+
+/// What `use` brings into the script.
+#[derive(Debug)]
+pub enum Use<'s> {
+    Module(Name<'s>),
+    /// `use std::*`.
+    All,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -127,7 +136,9 @@ pub enum ExprKind<'s> {
     Field(Box<Expr<'s>>, Name<'s>),
     Index(Box<Expr<'s>>, Box<Expr<'s>>),
     StructLit(Name<'s>, Vec<(Name<'s>, Expr<'s>)>),
-    Variant(Name<'s>, Name<'s>, Vec<Expr<'s>>),
+    /// `Enum::Variant` or `module::function`, and what is in the parentheses
+    /// after it, if there are any.
+    Path(Name<'s>, Name<'s>, Option<Vec<Expr<'s>>>),
     Block(Block<'s>),
     If(Box<Cond<'s>>, Block<'s>, Option<Box<Expr<'s>>>),
     While(Box<Cond<'s>>, Block<'s>),

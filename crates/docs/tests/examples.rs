@@ -69,7 +69,14 @@ fn examples_are_right() {
     let mut count = 0;
     for (name, text) in pages().into_iter().chain(items) {
         let blocks = blocks(&text);
+        // The prompt and `config.rsh` have every module.
+        let modules = if name == "shell.md" {
+            "use std::*;\n"
+        } else {
+            ""
+        };
         for (at, (kind, src)) in blocks.iter().enumerate() {
+            let src = &format!("{modules}{src}");
             match *kind {
                 "rsh" => assert_eq!(mistakes(src), "", "in {name}"),
                 "rsh,refused" => assert_ne!(mistakes(src), "", "in {name}:\n{src}"),
@@ -96,6 +103,7 @@ fn examples_are_right() {
 
 /// What the snippets in the cheat sheet use.
 const BEFORE: &str = r#"
+    use std::*;
     let name = "a"; let file = "b"; let dir = path("c"); let list = ["x"];
     let text = "t"; let n = 1; let mut i = 0; let mut items = [""];
     i += 1; items.push(text); print("{name}{file}{dir}{list}{n}{i}{items}");

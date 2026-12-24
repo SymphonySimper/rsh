@@ -183,15 +183,19 @@ impl<'s> Compiler<'s> {
                 self.item_type(&ty, list.span)
             }
             ExprKind::StructLit(name, fields) => self.struct_lit(*name, fields, dst, span),
-            ExprKind::Variant(owner, name, args) => {
+            ExprKind::Path(owner, name, args) => {
                 let Some(Type::Enum(index)) = self.named.get(owner.text).cloned() else {
-                    self.error(owner.span, format!("unknown enum `{}`", owner.text));
-                    return Type::Unknown;
+                    return self.module_call(*owner, *name, args.as_deref(), dst, span);
                 };
                 let Some((payload, shape)) = self.variant(index, *name) else {
                     return Type::Unknown;
                 };
-                let base = self.args(span, name.text, &payload, args);
+                let base = self.args(
+                    span,
+                    name.text,
+                    &payload,
+                    args.as_deref().unwrap_or_default(),
+                );
                 self.emit(Op::Shape { dst, base, shape }, span);
                 Type::Enum(index)
             }

@@ -10,6 +10,7 @@
 # The language
 
 - [Values and variables](values.md)
+- [Modules](modules.md)
 - [Conditions, loops and functions](control.md)
 - [Structs, enums and match](types.md)
 - [When things fail](errors.md)

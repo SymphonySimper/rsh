@@ -1,6 +1,6 @@
 //! Functions, structs, enums and types.
 
-use crate::ast::{Block, Enum, Expr, Function, Param, Script, Struct, TypeExpr, TypeKind};
+use crate::ast::{Block, Enum, Expr, Function, Param, Script, Struct, TypeExpr, TypeKind, Use};
 use crate::diag::{Diag, Span};
 use crate::lexer::Tok;
 
@@ -8,6 +8,7 @@ use super::{PResult, Parser};
 
 impl<'s> Parser<'s> {
     pub(super) fn script(&mut self) -> PResult<Script<'s>> {
+        let mut uses = Vec::new();
         let mut functions = Vec::new();
         let mut structs = Vec::new();
         let mut enums = Vec::new();
@@ -23,6 +24,7 @@ impl<'s> Parser<'s> {
                 ));
             }
             match self.text() {
+                "use" if self.at("use") => self.use_std(&mut uses)?,
                 "fn" if self.at("fn") => functions.push(self.function()?),
                 "struct" if self.at("struct") => structs.push(self.struct_def()?),
                 "enum" if self.at("enum") => enums.push(self.enum_def()?),
@@ -30,6 +32,7 @@ impl<'s> Parser<'s> {
             }
         }
         Ok(Script {
+            uses,
             functions,
             structs,
             enums,
@@ -39,6 +42,30 @@ impl<'s> Parser<'s> {
                 tail,
             },
         })
+    }
+
+    /// `use std::fs;`, `use std::{fs, env};` or `use std::*;`
+    fn use_std(&mut self, uses: &mut Vec<Use<'s>>) -> PResult<()> {
+        self.advance()?;
+        let library = self.name("`std`")?;
+        if library.text != "std" {
+            let diag = Diag::new(library.span, format!("unknown library `{}`", library.text));
+            return Err(diag.help("everything built in is in `std`, as in `use std::fs;`"));
+        }
+        self.expect("::")?;
+        if self.eat("*")? {
+            uses.push(Use::All);
+        } else if self.eat("{")? {
+            let names = self.list("}", |p| p.name("a module"))?;
+            uses.extend(names.into_iter().map(Use::Module));
+        } else {
+            uses.push(Use::Module(self.name("a module")?));
+        }
+        if self.at("::") {
+            let diag = Diag::new(self.token.span, "`use` brings in whole modules");
+            return Err(diag.help("write the module before each function, as in `fs::read(file)`"));
+        }
+        self.expect(";")
     }
 
     fn function(&mut self) -> PResult<Function<'s>> {

@@ -11,11 +11,13 @@ pub(super) fn about_command(name: &str) -> Option<String> {
     Some(format!("{}\n  {about}\n", usage.trim_end()))
 }
 
-/// Explains built-in functions, and methods as `len` or `str.len`.
+/// Explains built-in functions, and methods as `len` or `str.len`,
+/// and lists what is in a module.
 pub(super) fn help_about(names: &[String]) -> Result<String, Failed> {
     let mut out = String::new();
     for name in names {
-        let (owner, short) = name.split_once('.').unwrap_or(("", name));
+        let parts = name.split_once("::").or_else(|| name.split_once('.'));
+        let (owner, short) = parts.unwrap_or(("", name));
         let before = out.len();
         for group in reference::groups() {
             let wanted = owner.is_empty() || owner == group.owner;
@@ -26,6 +28,10 @@ pub(super) fn help_about(names: &[String]) -> Result<String, Failed> {
                     out.push('\n');
                 }
             }
+        }
+        for (item, about) in reference::members(name) {
+            let item = reference::full_name(name, item);
+            out += &format!("  {item:<22} {about}\n");
         }
         out += &about_command(name).unwrap_or_default();
         for (own, _, about) in FILES.iter().filter(|(own, ..)| own == name) {
@@ -40,6 +46,11 @@ pub(super) fn help_about(names: &[String]) -> Result<String, Failed> {
 
 pub(super) fn help() -> String {
     let mut out = "Type a program and its arguments, or code such as `let x = 1;`.\n\n".to_owned();
+    out += "Functions are in modules: `help fs` shows what is in one.\n\n";
+    for (module, about) in reference::modules() {
+        out += &format!("  {module:<22} {about}\n");
+    }
+    out.push('\n');
     for (name, usage, about) in COMMANDS {
         out += &format!("  {:<22} {about}\n", format!("{name} {usage}"));
     }

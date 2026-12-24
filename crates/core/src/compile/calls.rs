@@ -6,6 +6,7 @@ use crate::diag::{Diag, Span};
 use crate::signatures;
 use crate::types::Type;
 
+use super::names::{closest, list};
 use super::{Compiler, DISCARD, Found, Frame};
 
 impl<'s> Compiler<'s> {
@@ -91,12 +92,63 @@ impl<'s> Compiler<'s> {
                 }
             };
         }
-        let Some(builtin) = signatures::function(name, &mut self.types) else {
-            for arg in args {
-                self.expr(arg, None, DISCARD);
-            }
-            return self.unknown_name(callee.span, name, true);
+        if signatures::is_function("", name) {
+            return self.builtin_call("", name, args, dst, span);
+        }
+        for arg in args {
+            self.expr(arg, None, DISCARD);
+        }
+        self.unknown_name(callee.span, name, true)
+    }
+
+    /// `fs::read(file)`, or a mistake in something like it.
+    pub(super) fn module_call(
+        &mut self,
+        module: Name<'s>,
+        name: Name<'s>,
+        args: Option<&[Expr<'s>]>,
+        dst: Reg,
+        span: Span,
+    ) -> Type {
+        if self.check_module(module)
+            && let Some(args) = args.filter(|_| signatures::is_function(module.text, name.text))
+        {
+            return self.builtin_call(module.text, name.text, args, dst, span);
+        }
+        for arg in args.unwrap_or_default() {
+            self.expr(arg, None, DISCARD);
+        }
+        let Some(known) = signatures::functions(module.text) else {
+            return Type::Unknown;
         };
+        let full = format!("{}::{}", module.text, name.text);
+        self.diags.push(if known.contains(&name.text) {
+            Diag::new(span, format!("`{full}` is a built-in and must be called")).help(format!(
+                "write `{full}()`, or wrap it to pass it along: `|x| {full}(x)`"
+            ))
+        } else {
+            let diag = Diag::new(
+                name.span,
+                format!("`{}` has no function `{}`", module.text, name.text),
+            );
+            match closest(name.text, known.iter().copied()) {
+                Some(near) => diag.help(format!("did you mean `{}::{near}`?", module.text)),
+                None => diag.help(format!("it has {}", list(known))),
+            }
+        });
+        Type::Unknown
+    }
+
+    fn builtin_call(
+        &mut self,
+        module: &str,
+        name: &str,
+        args: &[Expr<'s>],
+        dst: Reg,
+        span: Span,
+    ) -> Type {
+        let builtin = signatures::function(module, name, &mut self.types);
+        let builtin = builtin.expect("the caller has looked for it");
         let base = self.args(span, name, &builtin.params, args);
         if let (Builtin::Path, [arg]) = (builtin.id, args) {
             self.check_path(arg, false);

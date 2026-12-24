@@ -8,8 +8,8 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 | --- | --- | --- | --- |
 | Set a variable | `name=world` | `set name world` | `let name = "world";` |
 | Change it | `i=$((i + 1))` | `set i (math $i + 1)` | `i += 1;` |
-| Set one for programs | `export EDITOR=hx` | `set -x EDITOR hx` | `set_env("EDITOR", "hx");` |
-| Read one, or use another value | `${PORT:-80}` | `set -q PORT; or set PORT 80` | `env("PORT").unwrap_or("80")` |
+| Set one for programs | `export EDITOR=hx` | `set -x EDITOR hx` | `env::set("EDITOR", "hx");` |
+| Read one, or use another value | `${PORT:-80}` | `set -q PORT; or set PORT 80` | `env::get("PORT").unwrap_or("80")` |
 | Use it in text | `"hi $name"` | `"hi $name"` | `"hi {name}"` |
 | Calculate | `$((n * 2))` | `(math "$n * 2")` | `n * 2` |
 | Length | `${#text}` | `string length $text` | `text.len()` |
@@ -19,7 +19,7 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 | Split | `IFS=, read -ra parts <<< "$text"` | `string split , $text` | `text.split(",")` |
 | Show | `echo "$text"` | `echo $text` | `print(text);` |
 | Show an error | `echo "$text" >&2` | `echo $text >&2` | `eprint(text);` |
-| Read a line | `read -r line` | `read line` | `input()` |
+| Read a line | `read -r line` | `read line` | `io::input()` |
 
 ## Lists
 
@@ -41,11 +41,11 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 | Decide | `if [[ -z $text ]]; then ...; fi` | `if test -z "$text"; ...; end` | `if text.is_empty() { print("empty"); }` |
 | Go through a list | `for x in "${list[@]}"; do ...; done` | `for x in $list; ...; end` | `for x in list { print(x); }` |
 | Go through numbers | `for i in {1..3}; do ...; done` | `for i in (seq 3); ...; end` | `for i in 1..4 { print(i); }` |
-| Go through lines | `while read -r l; do ...; done < "$file"` | `while read l; ...; end < $file` | `for l in read(file)?.lines() { print(l); }` |
+| Go through lines | `while read -r l; do ...; done < "$file"` | `while read l; ...; end < $file` | `for l in fs::read(file)?.lines() { print(l); }` |
 | Several cases | `case $name in a) ...;; esac` | `switch $name; case a; ...; end` | `match name { "a" => print(1), _ => print(2) }` |
 | Repeat while | `while (( i < 3 )); do ...; done` | `while test $i -lt 3; ...; end` | `while i < 3 { i += 1; }` |
 | Define a function | `greet() { echo "hi $1"; }` | `function greet; echo hi $argv[1]; end` | `fn greet(who: str) { print("hi {who}"); }` |
-| Arguments of the script | `"$@"` | `$argv` | `args()` |
+| Arguments of the script | `"$@"` | `$argv` | `env::args()` |
 | Leave with a status | `exit 2` | `exit 2` | `exit(2);` |
 
 ## Programs
@@ -60,9 +60,9 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 | The exit status | `$?` | `$status` | `match $(make) { Ok(_) => 0, Err(e) => e.code }` |
 | Pipe | `ls \| wc -l` | `ls \| wc -l` | `$(ls \| wc -l)?;` |
 | Write output to a file | `date > "$file"` | `date > $file` | `$(date > {file})?;` |
-| Is it installed | `command -v git` | `type -q git` | `has("git")` |
-| Run in the background | `make &` | `make &` | `let _t = spawn(\|\| $(make));` |
-| Wait for it | `wait` | `wait` | `spawn(\|\| $(make)).wait()?;` |
+| Is it installed | `command -v git` | `type -q git` | `program::has("git")` |
+| Run in the background | `make &` | `make &` | `let _t = task::spawn(\|\| $(make));` |
+| Wait for it | `wait` | `wait` | `task::spawn(\|\| $(make)).wait()?;` |
 | Many at once | `xargs -P8 -n1 gzip` | `xargs -P8 -n1 gzip` | `list.par_map(\|f\| $(gzip {f}))` |
 
 ## Files and paths
@@ -70,20 +70,20 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 | To | bash | fish | rsh |
 | --- | --- | --- | --- |
 | Join | `"$dir/$name"` | `"$dir/$name"` | `dir / name` |
-| The home directory | `~` | `~` | `home()` |
+| The home directory | `~` | `~` | `env::home()` |
 | The last part | `basename "$file"` | `path basename $file` | `path(file).name()` |
 | The directory | `dirname "$file"` | `path dirname $file` | `path(file).parent()` |
 | Change the extension | `"${file%.*}.md"` | `path change-extension md $file` | `path(file).with_extension("md")` |
 | Follow all links | `realpath "$file"` | `path resolve $file` | `path(file).resolve()?` |
 | Where a link leads | `readlink "$file"` | `readlink $file` | `path(file).read_link()?` |
-| Does it exist | `[[ -e $file ]]` | `test -e $file` | `exists(file)` |
+| Does it exist | `[[ -e $file ]]` | `test -e $file` | `dir.exists()` |
 | Is it a directory | `[[ -d $dir ]]` | `test -d $dir` | `dir.is_dir()` |
-| Read a file | `text=$(< "$file")` | `set text (cat $file \| string collect)` | `let text = read(file)?;` |
-| Write a file | `printf %s "$text" > "$file"` | `printf %s $text > $file` | `write(file, text)?;` |
-| Files that match | `*.txt` | `*.txt` | `glob("*.txt")?` |
-| In all directories | `shopt -s globstar; **/*.txt` | `**.txt` | `glob("**/*.txt")?` |
-| Create a directory | `mkdir -p "$dir"` | `mkdir -p $dir` | `mkdir(dir)?;` |
-| Delete with everything in it | `rm -rf "$dir"` | `rm -rf $dir` | `rm_all(dir)?;` |
+| Read a file | `text=$(< "$file")` | `set text (cat $file \| string collect)` | `let text = fs::read(file)?;` |
+| Write a file | `printf %s "$text" > "$file"` | `printf %s $text > $file` | `fs::write(file, text)?;` |
+| Files that match | `*.txt` | `*.txt` | `fs::glob("*.txt")?` |
+| In all directories | `shopt -s globstar; **/*.txt` | `**.txt` | `fs::glob("**/*.txt")?` |
+| Create a directory | `mkdir -p "$dir"` | `mkdir -p $dir` | `fs::mkdir(dir)?;` |
+| Delete with everything in it | `rm -rf "$dir"` | `rm -rf $dir` | `fs::rm_all(dir)?;` |
 
 ## At the prompt
 

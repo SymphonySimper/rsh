@@ -19,9 +19,9 @@ type PResult<T> = Result<T, Diag>;
 /// script cannot overflow the stack.
 const MAX_DEPTH: u32 = 120;
 
-const KEYWORDS: [&str; 22] = [
-    "let", "mut", "fn", "struct", "enum", "if", "else", "match", "while", "loop", "for", "in",
-    "return", "break", "continue", "true", "false", "impl", "use", "pub", "trait", "const",
+const KEYWORDS: [&str; 23] = [
+    "use", "let", "mut", "fn", "struct", "enum", "if", "else", "match", "while", "loop", "for",
+    "in", "return", "break", "continue", "true", "false", "impl", "use", "pub", "trait", "const",
 ];
 
 pub fn parse(src: &str) -> PResult<Script<'_>> {

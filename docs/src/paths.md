@@ -3,12 +3,14 @@
 Paths have a type of their own. Write them with `/` on every system, and join them with `/`:
 
 ```rsh
-let config = home() / ".config" / "app" / "settings.toml";
+use std::{env, fs};
+
+let config = env::home() / ".config" / "app" / "settings.toml";
 if !config.exists() {
     if let Some(dir) = config.parent() {
-        mkdir(dir)?;
+        fs::mkdir(dir)?;
     }
-    write(config, "theme = \"light\"\n")?;
+    fs::write(config, "theme = \"light\"\n")?;
 }
 ```
 
@@ -19,10 +21,12 @@ A path can be used wherever text can: as an argument, in `"{config}"`, or in a f
 In other shells, `rm -rf "$dir/$name"` deletes the whole directory if `name` is empty. Here, joining an empty part stops the script, and so does joining a part that starts at the root:
 
 ```rsh,refused
-let cache = home() / ".cache" / "";
+use std::env;
+
+let cache = env::home() / ".cache" / "";
 ```
 
-`~` only means the home directory in commands. In code, the checker points you to `home()`.
+`~` only means the home directory in commands. In code, the checker points you to `env::home()`.
 
 ## Links
 
@@ -35,7 +39,7 @@ Questions such as `exists`, `is_file` and `size` follow links. For the link itse
 | Where one link leads | `p.read_link()?` | one step |
 | A path without `.` and `..` | `p.normalize()` | no, only looks at the text |
 
-`symlink(target, link)` makes one.
+`fs::symlink(target, link)` makes one.
 
 ## Between systems
 

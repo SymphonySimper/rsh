@@ -23,7 +23,7 @@ The prompt never waits for git. In a slow repository, the branch appears at the 
 To change it, set `RSH_PROMPT` in the [configuration](#configuration). This is the usual one:
 
 ```rsh
-set_env("RSH_PROMPT", "path branch newline >");
+env::set("RSH_PROMPT", "path branch newline >");
 ```
 
 | Word | Shows |
@@ -84,7 +84,7 @@ End a line with `&`, and go on working. See [Async and background work](async.md
 `~/.config/rsh/config.rsh`, or `%APPDATA%\rsh\config.rsh` on Windows, runs when the shell starts. It is a normal script: define functions in it, or set variables for programs.
 
 ```rsh
-set_env("EDITOR", "hx");
+env::set("EDITOR", "hx");
 
 fn gs() -> Result<()> {
     $(git status --short --branch)?;

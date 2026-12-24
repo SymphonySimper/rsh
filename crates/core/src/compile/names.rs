@@ -1,5 +1,6 @@
 //! Finding what a name stands for, and suggesting one that is close.
 
+use crate::ast::{Name, Use};
 use crate::bytecode::{Op, Reg};
 use crate::diag::{Diag, Span};
 use crate::signatures;
@@ -36,7 +37,7 @@ impl<'s> Compiler<'s> {
     pub(super) fn unknown_name(&mut self, span: Span, name: &str, called: bool) -> Type {
         let mut known: Vec<&str> = self.functions.keys().copied().collect();
         if called {
-            known.extend(signatures::FUNCTIONS);
+            known.extend(signatures::functions("").unwrap_or_default());
         }
         for frame in &self.frames {
             known.extend(frame.locals.iter().map(|l| l.name));
@@ -45,6 +46,15 @@ impl<'s> Compiler<'s> {
         let diag = Diag::new(span, format!("unknown {what} `{name}`"));
         self.diags.push(match closest(name, known) {
             Some(near) => diag.help(format!("did you mean `{near}`?")),
+            None if called && let Some(module) = signatures::module_with(name) => {
+                diag.help(match self.has_module(module) {
+                    true => format!("it is `{module}::{name}`"),
+                    false => format!("it is `{module}::{name}`, after `use std::{module};`"),
+                })
+            }
+            None if signatures::functions(name).is_some() => diag.help(format!(
+                "`{name}` is a module: use what is in it, as in `{name}::...`"
+            )),
             None if name == "println" => diag.help("use `print`"),
             None if name == "eprintln" => diag.help("use `eprint`"),
             None => diag,
@@ -85,7 +95,7 @@ impl<'s> Compiler<'s> {
             self.emit(op, span);
             return Type::func(function.params, function.ret);
         }
-        if signatures::FUNCTIONS.contains(&name) {
+        if signatures::is_function("", name) {
             self.diags.push(
                 Diag::new(span, format!("`{name}` is a built-in and must be called"))
                     .help(format!("to pass it along, wrap it: `|x| {name}(x)`")),
@@ -93,6 +103,66 @@ impl<'s> Compiler<'s> {
             return Type::Unknown;
         }
         self.unknown_name(span, name, false)
+    }
+}
+
+impl<'s> Compiler<'s> {
+    pub(super) fn uses(&mut self, uses: &[Use<'s>]) {
+        for name in uses {
+            match name {
+                Use::All => self.all_modules = true,
+                Use::Module(name) if signatures::functions(name.text).is_some() => {
+                    self.modules.push(name.text);
+                }
+                Use::Module(name) => {
+                    self.unknown_module(*name, "module");
+                }
+            }
+        }
+    }
+
+    fn has_module(&self, name: &str) -> bool {
+        self.all_modules || self.modules.contains(&name)
+    }
+
+    /// Reports a module that is unknown, or that the script does not `use`.
+    pub(super) fn check_module(&mut self, name: Name<'s>) -> bool {
+        if signatures::functions(name.text).is_none() {
+            self.unknown_module(name, "enum or module");
+            return false;
+        }
+        if !self.has_module(name.text) {
+            let text = name.text;
+            // Once is enough: the rest of the script is right with it.
+            self.modules.push(text);
+            let diag = Diag::new(
+                name.span,
+                format!("the script does not use the module `{text}`"),
+            );
+            self.diags
+                .push(diag.help(format!("add `use std::{text};` at the top")));
+        }
+        true
+    }
+
+    fn unknown_module(&mut self, name: Name<'s>, what: &str) {
+        let diag = Diag::new(name.span, format!("unknown {what} `{}`", name.text));
+        let modules = signatures::MODULES.iter().map(|(module, _)| *module);
+        let enums = self.enums.iter().map(|e| e.name);
+        self.diags
+            .push(match closest(name.text, modules.chain(enums)) {
+                Some(near) => diag.help(format!("did you mean `{near}`?")),
+                None => diag,
+            });
+    }
+}
+
+/// `` `a`, `b` and `c` ``
+pub(super) fn list(names: &[&str]) -> String {
+    let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
     }
 }
 

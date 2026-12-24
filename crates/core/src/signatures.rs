@@ -18,12 +18,43 @@ pub const ENTRY_FIELDS: [(&str, Type); 4] = [
     ("is_dir", Type::Bool),
 ];
 
-/// Every built-in function, for "did you mean" suggestions.
-pub const FUNCTIONS: [&str; 28] = [
-    "print", "eprint", "args", "env", "set_env", "input", "exit", "has", "cwd", "cd", "read",
-    "write", "append", "ls", "exists", "is_dir", "mkdir", "rm", "rm_all", "cp", "mv", "glob",
-    "path", "home", "temp_dir", "symlink", "spawn", "sleep",
+/// The functions that every script has.
+const PRELUDE: &[&str] = &["print", "eprint", "exit", "path"];
+
+/// The modules of `std`, and the functions in them.
+pub const MODULES: &[(&str, &[&str])] = &[
+    ("env", &["args", "get", "set", "home", "temp_dir"]),
+    (
+        "fs",
+        &[
+            "read", "write", "append", "ls", "glob", "mkdir", "rm", "rm_all", "cp", "mv",
+            "symlink", "cwd", "cd",
+        ],
+    ),
+    ("io", &["input"]),
+    ("program", &["has"]),
+    ("task", &["spawn"]),
+    ("time", &["sleep"]),
 ];
+
+/// What is in a module, or what needs no module if there is no name.
+pub fn functions(module: &str) -> Option<&'static [&'static str]> {
+    if module.is_empty() {
+        return Some(PRELUDE);
+    }
+    let found = MODULES.iter().find(|(name, _)| *name == module);
+    found.map(|(_, functions)| *functions)
+}
+
+pub fn is_function(module: &str, name: &str) -> bool {
+    functions(module).is_some_and(|functions| functions.contains(&name))
+}
+
+/// The module that has a function.
+pub fn module_with(function: &str) -> Option<&'static str> {
+    let found = MODULES.iter().find(|(_, names)| names.contains(&function));
+    found.map(|(module, _)| *module)
+}
 
 /// The methods of a type, for completion.
 pub fn method_names(ty: &Type) -> &'static [&'static str] {
@@ -105,45 +136,40 @@ pub fn method_names(ty: &Type) -> &'static [&'static str] {
     }
 }
 
-pub fn function(name: &str, types: &mut Unifier) -> Option<Signature> {
+pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signature> {
     use Type::{Bool, Int, Never, Path, Str, Unit};
     let done = || Type::result(Unit);
-    let (params, ret, id) = match name {
-        "print" => (vec![types.fresh()], Unit, B::Print),
-        "eprint" => (vec![types.fresh()], Unit, B::PrintErr),
-        "args" => (vec![], Type::list(Str), B::Args),
-        "env" => (vec![Str], Type::option(Str), B::Env),
-        "set_env" => (vec![Str, Str], Unit, B::SetEnv),
-        "input" => (vec![], Type::option(Str), B::Input),
-        "exit" => (vec![Int], Never, B::Exit),
-        "has" => (vec![Str], Bool, B::Has),
-        "cwd" => (vec![], Type::result(Path), B::Cwd),
-        "cd" => (vec![Str], done(), B::Cd),
-        "read" => (vec![Str], Type::result(Str), B::Read),
-        "write" => (vec![Str, Str], done(), B::Write),
-        "append" => (vec![Str, Str], done(), B::AppendFile),
-        "ls" => (vec![Str], Type::result(Type::list(ENTRY)), B::Ls),
-        "exists" => (vec![Str], Bool, B::Exists),
-        "is_dir" => (vec![Str], Bool, B::IsDir),
-        "mkdir" => (vec![Str], done(), B::Mkdir),
-        "rm" => (vec![Str], done(), B::Rm),
-        "rm_all" => (vec![Str], done(), B::RmAll),
-        "cp" => (vec![Str, Str], done(), B::Cp),
-        "mv" => (vec![Str, Str], done(), B::Mv),
-        "glob" => (vec![Str], Type::result(Type::list(Path)), B::Glob),
-        "path" => (vec![Str], Path, B::Path),
-        "home" => (vec![], Path, B::Home),
-        "temp_dir" => (vec![], Path, B::TempDir),
-        "spawn" => {
+    let (params, ret, id) = match (module, name) {
+        ("", "print") => (vec![types.fresh()], Unit, B::Print),
+        ("", "eprint") => (vec![types.fresh()], Unit, B::PrintErr),
+        ("", "exit") => (vec![Int], Never, B::Exit),
+        ("", "path") => (vec![Str], Path, B::Path),
+        ("env", "args") => (vec![], Type::list(Str), B::Args),
+        ("env", "get") => (vec![Str], Type::option(Str), B::Env),
+        ("env", "set") => (vec![Str, Str], Unit, B::SetEnv),
+        ("env", "home") => (vec![], Path, B::Home),
+        ("env", "temp_dir") => (vec![], Path, B::TempDir),
+        ("fs", "read") => (vec![Str], Type::result(Str), B::Read),
+        ("fs", "write") => (vec![Str, Str], done(), B::Write),
+        ("fs", "append") => (vec![Str, Str], done(), B::AppendFile),
+        ("fs", "ls") => (vec![Str], Type::result(Type::list(ENTRY)), B::Ls),
+        ("fs", "glob") => (vec![Str], Type::result(Type::list(Path)), B::Glob),
+        ("fs", "mkdir") => (vec![Str], done(), B::Mkdir),
+        ("fs", "rm") => (vec![Str], done(), B::Rm),
+        ("fs", "rm_all") => (vec![Str], done(), B::RmAll),
+        ("fs", "cp") => (vec![Str, Str], done(), B::Cp),
+        ("fs", "mv") => (vec![Str, Str], done(), B::Mv),
+        ("fs", "symlink") => (vec![Str, Str], done(), B::Symlink),
+        ("fs", "cwd") => (vec![], Type::result(Path), B::Cwd),
+        ("fs", "cd") => (vec![Str], done(), B::Cd),
+        ("io", "input") => (vec![], Type::option(Str), B::Input),
+        ("program", "has") => (vec![Str], Bool, B::Has),
+        ("task", "spawn") => {
             let out = types.fresh();
-            (
-                vec![Type::func(vec![], out.clone())],
-                Type::task(out),
-                B::Spawn,
-            )
+            let work = Type::func(vec![], out.clone());
+            (vec![work], Type::task(out), B::Spawn)
         }
-        "sleep" => (vec![Type::Float], Unit, B::Sleep),
-        "symlink" => (vec![Str, Str], done(), B::Symlink),
+        ("time", "sleep") => (vec![Type::Float], Unit, B::Sleep),
         _ => return None,
     };
     Some(Signature { params, ret, id })
@@ -297,8 +323,14 @@ mod tests {
     #[test]
     fn listed_names_exist() {
         let mut types = Unifier::default();
-        for name in FUNCTIONS {
-            assert!(function(name, &mut types).is_some(), "{name}");
+        let modules = MODULES.iter().map(|(module, _)| *module).chain([""]);
+        for module in modules {
+            for name in functions(module).expect("a module") {
+                assert!(
+                    function(module, name, &mut types).is_some(),
+                    "{module}::{name}"
+                );
+            }
         }
         let kinds = [
             Type::Str,

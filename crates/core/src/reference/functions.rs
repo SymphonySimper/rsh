@@ -3,7 +3,7 @@
 use super::{Group, Item, reference};
 
 pub const GROUPS: &[Group] = reference! {
-    "" "Output and input" {
+    "" "Everywhere" {
         /// Shows a value on a line of its own.
         ///
         /// Lists, structs and enums can be shown too. An `Option` or `Result` cannot, until you have dealt with the missing value or the error.
@@ -17,48 +17,41 @@ pub const GROUPS: &[Group] = reference! {
         print(value);
         /// Shows a value on the error output, for messages that are not results.
         eprint(value);
-        /// Reads one line that the user types, or `None` at the end of the input.
-        input();
+        /// Ends the script with a status: 0 for success, 1 to 255 for failure.
+        exit(status);
+        /// Makes a path from text. Write it with `/` on every system.
+        ///
+        /// Join more parts with `/`. An empty path, or joining one that starts at the root, stops the script: both are signs of a mistake that could, for example, delete the wrong directory.
+        ///
+        /// ```rsh
+        /// use std::env;
+        ///
+        /// let config = env::home() / ".config" / "app.toml";
+        /// let backup = path("backups") / config.name().unwrap();
+        /// ```
+        path(text);
     }
-    "" "The script and its environment" {
+    "env" "`env`: arguments, variables and places" {
         /// The arguments that the script was started with, without its own name.
         args();
         /// The value of an environment variable, if it is set.
         ///
         /// ```rsh
-        /// let editor = env("EDITOR").unwrap_or("vi");
+        /// use std::env;
+        ///
+        /// let editor = env::get("EDITOR").unwrap_or("vi");
         /// ```
-        env(name);
+        get(name);
         /// Sets an environment variable for the programs started from now on.
         ///
         /// In a task, this only affects that task.
-        set_env(name, value);
-        /// Whether a program is installed.
-        ///
-        /// A script does not start if a program it names is missing, so test optional ones and run them by a name in braces.
-        ///
-        /// ```rsh
-        /// if has("notify-send") {
-        ///     $({"notify-send"} done)?;
-        /// }
-        /// ```
-        has(program);
-        /// Ends the script with a status: 0 for success, 1 to 255 for failure.
-        exit(status);
-        /// The current directory.
-        cwd();
-        /// Changes the current directory.
-        ///
-        /// This fails in a task, because all tasks share one current directory.
-        cd(dir);
-        /// Waits for a number of seconds.
-        ///
-        /// ```rsh
-        /// sleep(0.5);
-        /// ```
-        sleep(seconds);
+        set(name, value);
+        /// The user's home directory.
+        home();
+        /// The directory for temporary files.
+        temp_dir();
     }
-    "" "Files and directories" {
+    "fs" "`fs`: files and directories" {
         /// The text in a file. Fails if the file is not text.
         read(file);
         /// Replaces what is in a file, and creates it if necessary.
@@ -70,7 +63,9 @@ pub const GROUPS: &[Group] = reference! {
         /// Each entry has a `name`, a `path`, a `size` in bytes, and `is_dir`.
         ///
         /// ```rsh
-        /// let large = ls("downloads")?.filter(|f| f.size > 100.mb());
+        /// use std::fs;
+        ///
+        /// let large = fs::ls("downloads")?.filter(|f| f.size > 100.mb());
         /// for file in large.sorted_by(|f| f.size) {
         ///     print("{file.name}: {file.size}");
         /// }
@@ -81,13 +76,11 @@ pub const GROUPS: &[Group] = reference! {
         /// `*` stands for any part of a name, `?` for one character, and `**` for any number of directories. Files whose names start with `.` only match a pattern that says so.
         ///
         /// ```rsh
-        /// let sources = glob("src/**/*.rs")?;
+        /// use std::fs;
+        ///
+        /// let sources = fs::glob("src/**/*.rs")?;
         /// ```
         glob(pattern);
-        /// Whether something exists at a path. Follows links.
-        exists(path);
-        /// Whether a path is a directory. Follows links.
-        is_dir(path);
         /// Creates a directory, and those around it. Having it already is fine.
         mkdir(dir);
         /// Deletes a file or an empty directory. Deletes links, not what they lead to.
@@ -102,32 +95,53 @@ pub const GROUPS: &[Group] = reference! {
         ///
         /// A relative target starts from the directory of the link. On Windows, this needs developer mode or administrator rights.
         symlink(target, link);
-    }
-    "" "Paths" {
-        /// Makes a path from text. Write it with `/` on every system.
+        /// The current directory.
+        cwd();
+        /// Changes the current directory.
         ///
-        /// Join more parts with `/`. An empty path, or joining one that starts at the root, stops the script: both are signs of a mistake that could, for example, delete the wrong directory.
+        /// This fails in a task, because all tasks share one current directory.
+        cd(dir);
+    }
+    "io" "`io`: the keyboard" {
+        /// Reads one line that the user types, or `None` at the end of the input.
+        input();
+    }
+    "program" "`program`: other programs" {
+        /// Whether a program is installed.
+        ///
+        /// A script does not start if a program it names is missing, so test optional ones and run them by a name in braces.
         ///
         /// ```rsh
-        /// let config = home() / ".config" / "app.toml";
-        /// let backup = path("backups") / config.name().unwrap();
+        /// use std::program;
+        ///
+        /// if program::has("notify-send") {
+        ///     $({"notify-send"} done)?;
+        /// }
         /// ```
-        path(text);
-        /// The user's home directory.
-        home();
-        /// The directory for temporary files.
-        temp_dir();
+        has(program);
     }
-    "" "Background tasks" {
+    "task" "`task`: work in the background" {
         /// Starts work in the background, and goes on at once.
         ///
         /// The task gets copies of the values it uses. The script waits for all its tasks before it ends, and fails if one of them did and nobody asked.
         ///
         /// ```rsh
-        /// let build = spawn(|| $(cargo build));
+        /// use std::task;
+        ///
+        /// let build = task::spawn(|| $(cargo build));
         /// print("building...");
         /// build.wait()?;
         /// ```
         spawn(work);
+    }
+    "time" "`time`: waiting" {
+        /// Waits for a number of seconds.
+        ///
+        /// ```rsh
+        /// use std::time;
+        ///
+        /// time::sleep(0.5);
+        /// ```
+        sleep(seconds);
     }
 };

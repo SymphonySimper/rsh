@@ -19,7 +19,13 @@ impl Write for Output {
     }
 }
 
+/// Modules only matter to the test for them.
+fn with_modules(src: &str) -> String {
+    format!("use std::*; {src}")
+}
+
 fn execute(src: &str) -> (String, Outcome) {
+    let src = &with_modules(src);
     let program = check(src).unwrap_or_else(|diags| {
         let text: String = diags.iter().map(|d| d.render("test", src)).collect();
         panic!("{text}");
@@ -51,9 +57,46 @@ fn fails(src: &str, expected: &str) {
 /// The script is refused with exactly these messages.
 #[track_caller]
 fn refuses(src: &str, expected: &[&str]) {
+    assert_eq!(mistakes(&with_modules(src)), expected);
+}
+
+fn mistakes(src: &str) -> Vec<String> {
     let diags = check(src).err().unwrap_or_default();
-    let found: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
-    assert_eq!(found, expected);
+    diags.into_iter().map(|d| d.message).collect()
+}
+
+#[test]
+fn modules() {
+    for fine in [
+        "use std::fs; print(fs::cwd().is_ok());",
+        "use std::{env, fs}; print(env::home() / \"x\"); print(fs::cwd().is_ok());",
+        "use std::*; time::sleep(0.0);",
+        // Names of functions and variables are the user's own.
+        "use std::fs; fn read(n: int) -> int { n } let fs = 1; print(read(fs)); fs::rm(\"x\")?;",
+    ] {
+        assert_eq!(mistakes(fine), [""; 0], "{fine}");
+    }
+    let bad = |src, message| assert_eq!(mistakes(src), [message], "{src}");
+    // Once for each module.
+    bad(
+        "fs::rm(\"x\")?; fs::rm(\"y\")?;",
+        "the script does not use the module `fs`",
+    );
+    bad(
+        "use std::fs; fs::raed(\"x\");",
+        "`fs` has no function `raed`",
+    );
+    bad(
+        "use std::*; let f = fs::cwd;",
+        "`fs::cwd` is a built-in and must be called",
+    );
+    bad("use std::nope;", "unknown module `nope`");
+    bad("nope::x();", "unknown enum or module `nope`");
+    bad("use fs;", "unknown library `fs`");
+    bad("use std::fs::read;", "`use` brings in whole modules");
+    let old = check("spawn(|| 1);").expect_err("it is in a module");
+    let help = old[0].help.as_deref();
+    assert_eq!(help, Some("it is `task::spawn`, after `use std::task;`"));
 }
 
 #[test]
@@ -333,7 +376,7 @@ fn errors_are_values() {
 #[test]
 fn main_function() {
     prints(
-        "fn main() -> Result<()> { print(args()); Ok(()) }",
+        "fn main() -> Result<()> { print(env::args()); Ok(()) }",
         "[\"one\", \"two\"]",
     );
     assert!(matches!(
@@ -407,11 +450,11 @@ fn refuses_wrong_types() {
 #[test]
 fn refuses_unhandled_errors() {
     let message = "this `Result` is not handled: it may be an error";
-    refuses("rm(\"x\");", &[message]);
+    refuses("fs::rm(\"x\");", &[message]);
     refuses("$(ls);", &[message]);
-    refuses("fn f() { mkdir(\"x\"); } f();", &[message]);
+    refuses("fn f() { fs::mkdir(\"x\"); } f();", &[message]);
     refuses(
-        "print(read(\"x\"));",
+        "print(fs::read(\"x\"));",
         &["`Result<str>` cannot be shown as text"],
     );
     refuses(
@@ -485,7 +528,7 @@ fn commands() {
     prints(r#"print($(printf "b\\na\\n" | sort)?);"#, "a\nb");
     prints(r#"print($(yes | head -n 1)?);"#, "y");
     prints(
-        r#"set_env("RSH_X", "v"); print($(sh -c 'echo "$RSH_X"')?);"#,
+        r#"env::set("RSH_X", "v"); print($(sh -c 'echo "$RSH_X"')?);"#,
         "v",
     );
     prints(
@@ -508,21 +551,21 @@ fn files() {
     let src = format!(
         r##"
         let dir = r#"{}"#;
-        mkdir("{{dir}}/sub/deep")?;
-        cd(dir)?;
-        write("a.txt", "one\n")?;
-        append("a.txt", "two\n")?;
-        print(read("a.txt")?.lines());
-        cp("a.txt", "sub")?;
-        mv("a.txt", "b.txt")?;
-        print(cp("b.txt", "b.txt").is_err());
-        for e in ls(".")? {{ print("{{e.name}} {{e.is_dir}}"); }}
-        print(glob("**/*.txt")?.len());
-        print(rm("sub").is_err());
-        cd("..")?;
-        rm_all(dir)?;
-        print(exists(dir));
-        print(read("nope").is_err());
+        fs::mkdir("{{dir}}/sub/deep")?;
+        fs::cd(dir)?;
+        fs::write("a.txt", "one\n")?;
+        fs::append("a.txt", "two\n")?;
+        print(fs::read("a.txt")?.lines());
+        fs::cp("a.txt", "sub")?;
+        fs::mv("a.txt", "b.txt")?;
+        print(fs::cp("b.txt", "b.txt").is_err());
+        for e in fs::ls(".")? {{ print("{{e.name}} {{e.is_dir}}"); }}
+        print(fs::glob("**/*.txt")?.len());
+        print(fs::rm("sub").is_err());
+        fs::cd("..")?;
+        fs::rm_all(dir)?;
+        print(path(dir).exists());
+        print(fs::read("nope").is_err());
         "##,
         dir.display()
     );
@@ -557,7 +600,7 @@ fn paths() {
          src\\lib\\main.rs\ntrue\n../lib\nb\n15\ntrue\na,b\n<x>",
     );
     fails(
-        "let name = \"\"; rm_all(path(\"a\") / name)?;",
+        "let name = \"\"; fs::rm_all(path(\"a\") / name)?;",
         "a path cannot be empty",
     );
     fails(
@@ -599,19 +642,19 @@ fn links() {
     std::fs::create_dir(&dir).expect("directory");
     let src = r#"
         let dir = path("DIR").resolve()?;
-        write(dir / "real.txt", "12345")?;
+        fs::write(dir / "real.txt", "12345")?;
         let link = dir / "link";
-        symlink("real.txt", link)?;
-        symlink("gone", dir / "broken")?;
+        fs::symlink("real.txt", link)?;
+        fs::symlink("gone", dir / "broken")?;
         print(link.is_symlink() && link.is_file() && link.size()? == 5);
         print(link.read_link()?);
         print(link.resolve()? == dir / "real.txt");
         print(link.absolute()? == link);
         let broken = dir / "broken";
         print(broken.is_symlink() && !broken.exists() && broken.resolve().is_err());
-        for entry in ls(dir)? { print(entry.path.relative_to(dir)?); }
+        for entry in fs::ls(dir)? { print(entry.path.relative_to(dir)?); }
         print($(ls {dir / "real.txt"})? == (dir / "real.txt").to_str());
-        rm_all(dir)?;
+        fs::rm_all(dir)?;
     "#;
     prints(
         &src.replace("DIR", dir.to_str().expect("text")),
@@ -625,20 +668,20 @@ fn tasks() {
         r#"
         struct Page { name: str, words: List<int> }
         let base = 10;
-        let task = spawn(|| Page { name: "a", words: [base, 2] });
-        let other = spawn(|| { sleep(0.02); Some("x") });
+        let task = task::spawn(|| Page { name: "a", words: [base, 2] });
+        let other = task::spawn(|| { time::sleep(0.02); Some("x") });
         print(task.wait());
         print(task.wait().words.len());
         print(other.wait() == Some("x") && other.is_done());
         // Tasks change copies.
         let mut list = [1];
-        let grown = spawn(|| { let mut mine = list; mine.push(2); mine.len() });
+        let grown = task::spawn(|| { let mut mine = list; mine.push(2); mine.len() });
         list.push(5);
         list.push(6);
         print("{grown.wait()} {list.len()}");
         // Several at once, in order.
-        print([5, 3, 1].par_map(|n| { sleep(n.to_float() / 200.0); n * base }));
-        let failed = spawn(|| $(false));
+        print([5, 3, 1].par_map(|n| { time::sleep(n.to_float() / 200.0); n * base }));
+        let failed = task::spawn(|| $(false));
         print(failed.wait().is_err());
         fn twice(x: int) -> int { x * 2 }
         print([1, 2].par_map(twice));
@@ -651,11 +694,11 @@ fn tasks() {
 fn tasks_that_fail() {
     // Nobody asked, but a failure is never lost.
     fails(
-        "fn f() -> Result<()> { Err(\"broken\") } let _t = spawn(f);",
+        "fn f() -> Result<()> { Err(\"broken\") } let _t = task::spawn(f);",
         "broken",
     );
     fails(
-        "let t = spawn(|| 1 / [0][0]); print(t.wait());",
+        "let t = task::spawn(|| 1 / [0][0]); print(t.wait());",
         "cannot divide by zero",
     );
     fails(
@@ -663,11 +706,11 @@ fn tasks_that_fail() {
         "cannot divide by zero",
     );
     fails(
-        "fn f() -> Result<()> { cd(\"/\")?; Ok(()) } spawn(f).wait()?;",
+        "fn f() -> Result<()> { fs::cd(\"/\")?; Ok(()) } task::spawn(f).wait()?;",
         "a task cannot change the directory, as all share it",
     );
     refuses(
-        "let t = spawn(|| 1); print(\"{t}\");",
+        "let t = task::spawn(|| 1); print(\"{t}\");",
         &["`Task<int>` cannot be shown as text"],
     );
 }
@@ -676,7 +719,7 @@ fn tasks_that_fail() {
 fn tasks_run_at_the_same_time() {
     let start = std::time::Instant::now();
     prints(
-        "let ts = [1, 2, 3, 4].map(|n| spawn(|| { sleep(0.2); n })); for t in ts { print(t.wait()); }",
+        "let ts = [1, 2, 3, 4].map(|n| task::spawn(|| { time::sleep(0.2); n })); for t in ts { print(t.wait()); }",
         "1\n2\n3\n4",
     );
     assert!(start.elapsed().as_millis() < 600, "{:?}", start.elapsed());
@@ -684,7 +727,8 @@ fn tasks_run_at_the_same_time() {
 
 #[test]
 fn tasks_print_whole_lines() {
-    let src = "for _i in 0..8 { let _t = spawn(|| for n in 0..500 { print(\"line {n} end\"); }); }";
+    let src =
+        "for _i in 0..8 { let _t = task::spawn(|| for n in 0..500 { print(\"line {n} end\"); }); }";
     let (text, outcome) = execute(src);
     assert!(matches!(outcome, Outcome::Done), "{outcome:?}");
     assert_eq!(text.lines().count(), 4000);
