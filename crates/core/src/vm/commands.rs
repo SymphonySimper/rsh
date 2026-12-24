@@ -12,6 +12,7 @@ use crate::exit::Exit;
 use crate::ids::Builtin as B;
 use crate::signatures::{OUTPUT, STRUCTS};
 use crate::value::{Data, Value};
+use crate::words;
 
 use super::{Halt, Run, Vm, typed};
 
@@ -20,7 +21,7 @@ impl<'p> Vm<'p> {
     /// runs it if it is a line. The registers from `top` are free.
     pub(super) fn command(&mut self, plan: &CommandPlan, from: usize, top: usize) -> Run<Value> {
         let args = &self.regs[from..from + plan.args as usize];
-        let steps = match commands::resolve(plan, args) {
+        let steps = match words::resolve(plan, args) {
             Ok(steps) if plan.line => steps,
             Ok(steps) => return Ok(Value::Command(steps.into())),
             Err((message, _)) if !plan.line => return self.panic(message),

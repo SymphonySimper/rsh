@@ -34,6 +34,7 @@ mod tasks;
 mod types;
 mod value;
 mod vm;
+mod words;
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
