@@ -113,8 +113,8 @@ A `pub fn` is a command at the prompt, as it is [in a script](arguments.md): its
 ```rsh
 /// Create a directory and go there
 pub fn mkcd(dir: path) -> Result<()> {
-    fs::mkdir(dir)?;
-    fs::cd(dir)
+    fs::create_dir_all(dir)?;
+    env::set_current_dir(dir)
 }
 ```
 
@@ -127,7 +127,7 @@ It comes before a program or a command of the shell with the same name.
 To turn off a command of the shell, use `shell::disable`. With `z` off, the shell also stops remembering directories, which leaves that to a program such as zoxide:
 
 ```rsh
-use std::{fs, shell};
+use std::{env, shell};
 
 fn main() {
     shell::disable("z");
@@ -140,8 +140,8 @@ pub fn z(words: List<str>) -> Result<()> {
     } else {
         cmd!("zoxide query -- {..words}").output()?.exit_ok()?.stdout.trim_end()
     };
-    fs::cd(dir)?;
-    cmd!("zoxide add -- {fs::cwd()?}").status()?.exit_ok()
+    env::set_current_dir(dir)?;
+    cmd!("zoxide add -- {env::current_dir()?}").status()?.exit_ok()
 }
 ```
 
@@ -153,7 +153,7 @@ pub fn z(words: List<str>) -> Result<()> {
 use std::env;
 
 fn main() {
-    env::set("EDITOR", "hx");
+    env::set_var("EDITOR", "hx");
 }
 
 /// What has changed

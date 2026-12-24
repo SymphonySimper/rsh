@@ -21,7 +21,7 @@ So you can always see what is part of rsh, and `read`, `ls` or `spawn` are free 
 `use` brings in modules, never single functions. A script that forgets one does not start:
 
 ```rsh,refused
-fs::rm("old.log")?;
+fs::remove_file("old.log")?;
 ```
 
 Only `print`, `eprint`, `exit` and `path` need no module. The prompt has all modules, so you never write `use` there.

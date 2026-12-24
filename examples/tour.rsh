@@ -20,7 +20,7 @@ fn first_word(text: str) -> Option<str> {
 }
 
 fn load(path: str) -> Result<int> {
-    let text = fs::read(path).context("loading config")?;
+    let text = fs::read_to_string(path).context("loading config")?;
     Ok(text.trim().parse_int()?)
 }
 

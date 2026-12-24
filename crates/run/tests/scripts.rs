@@ -85,9 +85,9 @@ pub fn build_all(target: Option<Os>, jobs: Option<int>, release: bool) {
 
 pub fn places() -> Result<()> {
     print(path("run.rsh").exists());
-    print(env::caller_dir()?.name().unwrap());
-    fs::cd(env::caller_dir()?)?;
-    print(task::spawn(|| env::caller_dir()).wait()?.name().unwrap());
+    print(env::caller_dir()?.file_name().unwrap());
+    env::set_current_dir(env::caller_dir()?)?;
+    print(task::spawn(|| env::caller_dir()).wait()?.file_name().unwrap());
     Ok(())
 }
 
@@ -97,7 +97,7 @@ pub fn test(names: List<str>, scale: Option<float>) {
 }
 
 pub fn fmt(file: path, to: Option<path>, color: bool) -> Result<()> {
-    print("{fs::read(file)?} {path("run.rsh").exists()} {to.is_some()} {color}");
+    print("{fs::read_to_string(file)?} {path("run.rsh").exists()} {to.is_some()} {color}");
     Ok(())
 }
 
@@ -228,7 +228,7 @@ fn main_runs_without_a_command() {
 #[test]
 fn other_scripts_run_where_the_user_is() {
     let src = "use std::{env, fs};
-pub fn here() -> Result<()> { print(\"{fs::cwd()? == env::caller_dir()?} {fs::cwd()?.name().unwrap()}\"); Ok(()) }";
+pub fn here() -> Result<()> { print(\"{env::current_dir()? == env::caller_dir()?} {env::current_dir()?.file_name().unwrap()}\"); Ok(()) }";
     Dir::tool("tool", src).prints("here", "true sub");
 }
 
@@ -242,21 +242,21 @@ pub fn build() {
 pub fn deploy() -> Result<()> { web::dev(None) }";
 
 const WEB: &str = "#!/usr/bin/env rsh-run
-use std::fs;
+use std::{env, fs};
 mod assets;
 /// Open the site
 fn main() -> Result<()> {
-    print(\"main in {fs::cwd()?.name().unwrap()}\");
+    print(\"main in {env::current_dir()?.file_name().unwrap()}\");
     Ok(())
 }
 /// Serve the site
 pub fn dev(file: Option<path>) -> Result<()> {
     let file = file.unwrap_or(path(\"none\"));
-    print(\"{assets::count()?} in {fs::cwd()?.name().unwrap()}, {file.name().unwrap()} {file.exists()}\");
+    print(\"{assets::count()?} in {env::current_dir()?.file_name().unwrap()}, {file.file_name().unwrap()} {file.exists()}\");
     Ok(())
 }
 pub(crate) fn port() -> int { 80 }
-pub fn fail() -> Result<()> { fs::rm(\"nothing\") }";
+pub fn fail() -> Result<()> { fs::remove_file(\"nothing\") }";
 
 /// A project in several files.
 #[test]

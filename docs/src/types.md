@@ -35,7 +35,7 @@ If only one case matters, use `if let`:
 ```rsh
 use std::env;
 
-if let Some(user) = env::get("USER") {
+if let Ok(user) = env::var("USER") {
     print("hello {user}");
 }
 ```

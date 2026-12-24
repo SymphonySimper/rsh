@@ -119,7 +119,8 @@ impl<'s> Parser<'s> {
         }
         if self.at("::") {
             let diag = Diag::new(self.token.span, "`use` brings in whole modules");
-            return Err(diag.help("write the module before each function, as in `fs::read(file)`"));
+            return Err(diag
+                .help("write the module before each function, as in `fs::read_to_string(file)`"));
         }
         self.expect(";")
     }

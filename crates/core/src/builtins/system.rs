@@ -63,15 +63,15 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
 
     Ok(match id {
         B::Args => Value::list(vm.args.iter().map(Value::str).collect()),
-        B::Env => {
+        B::Var => {
             let name = arg!(0, Str);
             let set = vm.env.get(name.as_str()).cloned();
-            option(
-                set.or_else(|| std::env::var(name.as_str()).ok())
-                    .map(Value::str),
-            )
+            match set.or_else(|| std::env::var(name.as_str()).ok()) {
+                Some(value) => Value::str(value),
+                None => vm.failure(format!("the variable `{name}` is not set"), 1),
+            }
         }
-        B::SetEnv => {
+        B::SetVar => {
             let (name, value) = (arg!(0, Str), arg!(1, Str));
             if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
                 return vm.panic(format!("`{name}` cannot be set as an environment variable"));
@@ -101,11 +101,13 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         B::CallerDir if vm.caller_dir.is_some() => {
             path_value(vm, vm.caller_dir.as_deref().unwrap_or(Path::new("")))
         }
-        B::Cwd | B::CallerDir => {
+        B::CurrentDir | B::CallerDir => {
             found!(std::env::current_dir(), "cannot find the current directory")
         }
-        B::Cd if vm.in_task => vm.failure("a task cannot change the directory, as all share it", 1),
-        B::Cd => {
+        B::SetCurrentDir if vm.in_task => {
+            vm.failure("a task cannot change the directory, as all share it", 1)
+        }
+        B::SetCurrentDir => {
             let path = arg!(0, Str);
             vm.caller_dir = vm.caller_dir.take().or(std::env::current_dir().ok());
             done!(
@@ -113,7 +115,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
                 "cannot go to `{path}`"
             )
         }
-        B::Read => {
+        B::ReadToString => {
             let path = arg!(0, Str);
             match fs::read_to_string(path.as_str()) {
                 Ok(text) => Value::str(text),
@@ -150,16 +152,28 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         }
         B::Exists => Value::Bool(Path::new(arg!(0, Str).as_str()).exists()),
         B::IsDir => Value::Bool(Path::new(arg!(0, Str).as_str()).is_dir()),
-        B::Mkdir => changed!(files::create_dir(&arg!(0, Str))),
+        B::CreateDirAll => changed!(files::create_dir(&arg!(0, Str))),
         B::Touch => changed!(files::touch(&arg!(0, Str))),
-        B::Rm => changed!(files::remove(&arg!(0, Str), Full::Refuse("fs::rm_all"))),
-        B::RmAll => changed!(files::remove(&arg!(0, Str), Full::Include)),
-        B::Cp => {
-            let full = Full::Refuse("fs::cp_all");
-            changed!(files::copy(&arg!(0, Str), &arg!(1, Str), full))
+        B::RemoveFile => {
+            let full = Full::Refuse("fs::remove_dir_all");
+            changed!(files::remove(&arg!(0, Str), full))
         }
-        B::CpAll => changed!(files::copy(&arg!(0, Str), &arg!(1, Str), Full::Include)),
-        B::Mv => changed!(files::rename(&arg!(0, Str), &arg!(1, Str))),
+        B::RemoveDirAll => changed!(files::remove_dir_all(&arg!(0, Str))),
+        B::Copy => {
+            let (from, to) = (arg!(0, Str), arg!(1, Str));
+            match files::copy_file(&from, to.as_str().as_ref(), "fs::copy_dir_all") {
+                Ok(size) => Value::Int(size as i64),
+                Err((message, code)) => vm.failure(message, code),
+            }
+        }
+        B::CopyDirAll => {
+            let (from, to) = (arg!(0, Str), arg!(1, Str));
+            changed!(files::copy_dir_all(&from, to.as_str().as_ref()))
+        }
+        B::Rename => {
+            let (from, to) = (arg!(0, Str), arg!(1, Str));
+            changed!(files::rename(&from, to.as_str().as_ref()))
+        }
         B::Glob => {
             let pattern = arg!(0, Str);
             match glob::find(&pattern) {
@@ -189,19 +203,19 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             let path = arg!(0, Str);
             paths::parent(&path).map_or(Value::None, |parent| path_value(vm, parent))
         }
-        B::PathName | B::PathStem | B::PathExtension => {
+        B::PathFileName | B::PathFileStem | B::PathExtension => {
             let path = arg!(0, Str);
             let path = Path::new(path.as_str());
             let part = match id {
-                B::PathName => path.file_name(),
-                B::PathStem => path.file_stem(),
+                B::PathFileName => path.file_name(),
+                B::PathFileStem => path.file_stem(),
                 _ => path.extension(),
             };
             option(part.and_then(|part| part.to_str()).map(Value::str))
         }
-        B::PathWithName => made!(paths::with_name(&arg!(0, Str), &arg!(1, Str))),
+        B::PathWithFileName => made!(paths::with_file_name(&arg!(0, Str), &arg!(1, Str))),
         B::PathWithExtension => made!(paths::with_extension(&arg!(0, Str), &arg!(1, Str))),
-        B::PathParts => {
+        B::PathComponents => {
             let path = arg!(0, Str);
             let parts = Path::new(path.as_str()).components();
             let parts = parts.filter_map(|part| part.as_os_str().to_str());
@@ -226,9 +240,9 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             let path = arg!(0, Str);
             found!(std::path::absolute(path.as_str()), "cannot find `{path}`")
         }
-        B::PathResolve => {
+        B::PathCanonicalize => {
             let path = arg!(0, Str);
-            found!(paths::resolve(&path), "cannot find `{path}`")
+            found!(paths::canonicalize(&path), "cannot find `{path}`")
         }
         B::PathReadLink => {
             let path = arg!(0, Str);

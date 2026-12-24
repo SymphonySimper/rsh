@@ -33,26 +33,12 @@ pub fn push() -> Result<()> {
 }
 ```
 
-## 1. Names from Rust
-
-| Now | Then |
-| --- | --- |
-| `fs::read` | `fs::read_to_string` |
-| `fs::mkdir` | `fs::create_dir_all` |
-| `fs::rm`, `fs::rm_all` | `fs::remove_file`, `fs::remove_dir_all` |
-| `fs::cp`, `fs::mv` | `fs::copy`, `fs::rename` |
-| `fs::cwd`, `fs::cd` | `env::current_dir`, `env::set_current_dir` |
-| `env::get`, `env::set` | `env::var`, which gives a `Result`, and `env::set_var` |
-| `name`, `stem` and `resolve` of a `path` | `file_name`, `file_stem` and `canonicalize` |
-
-`ls`, `cp`, `cd` and the others stay as commands at the prompt. What Rust does not have, or does differently, keeps its own name: `fs::glob` and `fs::append`, but also `fs::ls`, which gives a list, and `env::home`, which is never missing.
-
-## 2. The system, and questions
+## 1. The system, and questions
 
 - `os::name()`, `os::distro()` (an `Option`), `os::version()`, `os::hostname()`, `os::user()`, `env::config_dir()` and `env::rsh_version()`. They read files or ask the system, and start no program.
 - `io::confirm(question)`, `io::input(question)` and `io::choose(question, list)`. Without a keyboard they fail, and never guess an answer.
 
-## 3. Tab for scripts
+## 2. Tab for scripts
 
 Tab completes the commands and options of every rsh script on `PATH`, not only those of `run.rsh`.
 

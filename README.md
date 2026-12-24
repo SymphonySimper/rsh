@@ -38,6 +38,7 @@ See [examples/tour.rsh](examples/tour.rsh) for more of the language, or read the
 
 ## Commands
 
+- Functions with a name from Rust's `std` do the same as there, with two exceptions: `env::args()` leaves out the name of the script, and `fs::rename` also works between disks. Others have a name that Rust does not use.
 - `cmd!("program args")` is a `Command`, and runs with `.status()?` or `.output()?`, as in Rust. `.exit_ok()?` stops the script if the program fails, and a status that nobody looks at is refused.
 - `{x}` is always one argument, whatever it contains. `{..list}` is one argument per item.
 - `.pipe(command)`, `.input(text)`, `.write(file)` and `.append(file)` connect it. If any program in a pipe fails, the whole command does.

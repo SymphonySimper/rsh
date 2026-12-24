@@ -27,25 +27,31 @@ pub const GROUPS: &[Group] = reference! {
         /// use std::env;
         ///
         /// let config = env::home() / ".config" / "app.toml";
-        /// let backup = path("backups") / config.name().unwrap();
+        /// let backup = path("backups") / config.file_name().unwrap();
         /// ```
         path(text);
     }
     "env" "`env`: arguments, variables and places" {
         /// The arguments that the script was started with, without its own name.
         args();
-        /// The value of an environment variable, if it is set.
+        /// The value of an environment variable. Fails if it is not set.
         ///
         /// ```rsh
         /// use std::env;
         ///
-        /// let editor = env::get("EDITOR").unwrap_or("vi");
+        /// let editor = env::var("EDITOR").unwrap_or("vi");
         /// ```
-        get(name);
+        var(name);
         /// Sets an environment variable for the programs started from now on.
         ///
         /// In a task, this only affects that task.
-        set(name, value);
+        set_var(name, value);
+        /// The current directory.
+        current_dir();
+        /// Changes the current directory.
+        ///
+        /// This fails in a task, because all tasks share one current directory.
+        set_current_dir(dir);
         /// Where the user is. The commands of a project run in the directory of
         /// its `run.rsh`, and any script can go somewhere else.
         caller_dir();
@@ -56,7 +62,7 @@ pub const GROUPS: &[Group] = reference! {
     }
     "fs" "`fs`: files and directories" {
         /// The text in a file. Fails if the file is not text.
-        read(file);
+        read_to_string(file);
         /// Replaces what is in a file, and creates it if necessary.
         write(file, text);
         /// Adds text to the end of a file, and creates it if necessary.
@@ -85,31 +91,34 @@ pub const GROUPS: &[Group] = reference! {
         /// ```
         glob(pattern);
         /// Creates a directory, and those around it. Having it already is fine.
-        mkdir(dir);
+        create_dir_all(dir);
         /// Creates an empty file, or marks one as changed now.
         touch(file);
-        /// Deletes a file or an empty directory. Deletes links, not what they lead to.
-        rm(path);
-        /// Deletes a file, or a directory with everything in it.
+        /// Deletes a file. Deletes links, not what they lead to.
+        remove_file(file);
+        /// Deletes a directory with everything in it.
         ///
         /// Refuses a directory that holds your home or the current directory.
-        rm_all(path);
-        /// Copies a file, but not a directory. If the target is a directory, the copy goes inside it.
-        cp(from, to);
-        /// Copies a file, or a directory with everything in it.
-        cp_all(from, to);
-        /// Moves or renames. If the target is a directory, the file goes inside it.
-        mv(from, to);
+        remove_dir_all(dir);
+        /// Copies a file, and gives its size. Replaces what is in `to`, which is the new file and not a directory to put it in.
+        ///
+        /// ```rsh
+        /// use std::fs;
+        ///
+        /// fs::create_dir_all("backup")?;
+        /// for file in fs::glob("*.toml")? {
+        ///     fs::copy(file, path("backup") / file.file_name().unwrap())?;
+        /// }
+        /// ```
+        copy(from, to);
+        /// Copies a directory with everything in it, to `to`. If that is there already, adds to it.
+        copy_dir_all(from, to);
+        /// Gives a file or a directory another name, or moves it to another place. Replaces a file, and also works between disks.
+        rename(from, to);
         /// Makes a symbolic link at `link` that leads to `target`.
         ///
         /// A relative target starts from the directory of the link. On Windows, this needs developer mode or administrator rights.
         symlink(target, link);
-        /// The current directory.
-        cwd();
-        /// Changes the current directory.
-        ///
-        /// This fails in a task, because all tasks share one current directory.
-        cd(dir);
     }
     "io" "`io`: the keyboard" {
         /// Reads one line that the user types, or `None` at the end of the input.

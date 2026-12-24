@@ -16,12 +16,21 @@ use crate::commands::{Failed, reason};
 use crate::paths;
 use crate::value::{Data, Value};
 
-/// What to do with a directory that has something in it.
+/// What to do with a directory.
 #[derive(Clone, Copy)]
 pub enum Full {
     Include,
     /// Leave it alone, and say what would include it.
     Refuse(&'static str),
+}
+
+impl Full {
+    fn allows(self, dir: &str) -> Result<(), Failed> {
+        match self {
+            Self::Include => Ok(()),
+            Self::Refuse(instead) => Err((format!("`{dir}` is a directory: use `{instead}`"), 1)),
+        }
+    }
 }
 
 pub fn fail(what: &str, path: impl AsRef<Path>, e: &io::Error) -> Failed {
@@ -41,20 +50,26 @@ pub fn touch(path: &str) -> Result<(), Failed> {
     changed.map_err(|e| fail("change", path, &e))
 }
 
+/// Deletes a directory, and nothing else.
+pub fn remove_dir_all(path: &str) -> Result<(), Failed> {
+    require_dir(path)?;
+    remove(path, Full::Include)
+}
+
+fn require_dir(path: &str) -> Result<(), Failed> {
+    match fs::metadata(path) {
+        Ok(info) if !info.is_dir() => Err((format!("`{path}` is not a directory"), 1)),
+        _ => Ok(()),
+    }
+}
+
 /// Deletes links, and not what they lead to.
 pub fn remove(path: &str, full: Full) -> Result<(), Failed> {
     let info = fs::symlink_metadata(path).map_err(|e| fail("delete", path, &e))?;
     if !info.is_dir() {
         return remove_file(path.as_ref(), &info).map_err(|e| fail("delete", path, &e));
     }
-    if let Full::Refuse(instead) = full {
-        return fs::remove_dir(path).map_err(|e| match e.kind() {
-            io::ErrorKind::DirectoryNotEmpty => {
-                (format!("`{path}` is not empty: use `{instead}`"), 1)
-            }
-            _ => fail("delete", path, &e),
-        });
-    }
+    full.allows(path)?;
     let whole = fs::canonicalize(path).map_err(|e| fail("delete", path, &e))?;
     let holds = |dir: Option<PathBuf>| {
         let dir = dir.and_then(|dir| dir.canonicalize().ok());
@@ -78,23 +93,31 @@ fn remove_file(path: &Path, info: &fs::Metadata) -> io::Result<()> {
     })
 }
 
-pub fn copy(from: &str, to: &str, full: Full) -> Result<(), Failed> {
-    let (from, to, info) = target("copy", from, to)?;
-    if let (true, Full::Refuse(instead)) = (info.is_dir(), full) {
-        let from = from.display();
-        return Err((format!("`{from}` is a directory: use `{instead}`"), 1));
+/// Copies a file. Returns its size.
+pub fn copy_file(from: &str, to: &Path, instead: &'static str) -> Result<u64, Failed> {
+    check_target("copy", from, to)?;
+    if Path::new(from).is_dir() {
+        Full::Refuse(instead).allows(from)?;
     }
-    copy_all(from, &to, false)
+    fs::copy(from, to).map_err(|e| fail("copy", from, &e))
 }
 
-pub fn rename(from: &str, to: &str) -> Result<(), Failed> {
-    let (from, to, info) = target("move", from, to)?;
-    match fs::rename(from, &to) {
+/// Copies a directory. If `to` is there already, adds to it.
+pub fn copy_dir_all(from: &str, to: &Path) -> Result<(), Failed> {
+    require_dir(from)?;
+    check_target("copy", from, to)?;
+    copy_all(from.as_ref(), to, false)
+}
+
+pub fn rename(from: &str, to: &Path) -> Result<(), Failed> {
+    let info = check_target("move", from, to)?;
+    let from = Path::new(from);
+    match fs::rename(from, to) {
         // Another disk, so copy it over instead.
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
         other => return other.map_err(|e| fail("move", from, &e)),
     }
-    copy_all(from, &to, true)?;
+    copy_all(from, to, true)?;
     let gone = if info.is_dir() {
         fs::remove_dir_all(from)
     } else {
@@ -103,34 +126,27 @@ pub fn rename(from: &str, to: &str) -> Result<(), Failed> {
     gone.map_err(|e| fail("delete", from, &e))
 }
 
-/// Where something goes: into `to` if that is a directory. Refuses what would
-/// destroy it.
-fn target<'p>(
-    what: &str,
-    source: &'p str,
-    to: &str,
-) -> Result<(&'p Path, PathBuf, fs::Metadata), Failed> {
+/// Refuses what would destroy something.
+fn check_target(what: &str, source: &str, to: &Path) -> Result<fs::Metadata, Failed> {
     let from = Path::new(source);
-    let mut to = PathBuf::from(to);
-    if to.is_dir() {
-        let full = fs::canonicalize(from).map_err(|e| fail(what, source, &e))?;
-        let name = from.file_name().or(full.file_name());
-        to.push(name.unwrap_or_default());
-    }
     let info = fs::symlink_metadata(from).map_err(|e| fail(what, source, &e))?;
     // Copying a file onto itself would empty it.
-    let full = fs::canonicalize(from).ok().zip(fs::canonicalize(&to).ok());
+    let full = fs::canonicalize(from).ok().zip(fs::canonicalize(to).ok());
     // `mv readme README`, where the system sees one name for both.
     let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
     let renames_case =
-        what == "move" && from.file_name() != to.file_name() && lower(from) == lower(&to);
+        what == "move" && from.file_name() != to.file_name() && lower(from) == lower(to);
     if full.is_some_and(|(from, to)| from == to) && !renames_case {
         return Err((format!("`{source}` and `{}` are the same", to.display()), 1));
     }
-    if info.is_dir() && inside(&to, from) {
+    if from.is_dir() && inside(to, from) {
         return Err((format!("cannot {what} `{source}` into itself"), 1));
     }
-    Ok((from, to, info))
+    if to.is_dir() && !from.is_dir() {
+        let message = format!("`{}` is a directory: name the file in it", to.display());
+        return Err((message, 1));
+    }
+    Ok(info)
 }
 
 /// Whether a path, which may not exist yet, is in a directory.

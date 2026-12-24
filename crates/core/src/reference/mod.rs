@@ -70,7 +70,7 @@ pub fn members<'a>(owner: &'a str) -> impl Iterator<Item = (&'static str, &'stat
     items.map(|item| (item.name, item.summary()))
 }
 
-/// The full name, as in `fs::read` and `str.trim`.
+/// The full name, as in `fs::read_to_string` and `str.trim`.
 pub fn full_name(owner: &str, name: &str) -> String {
     match owner {
         "" => name.to_owned(),
@@ -93,7 +93,7 @@ impl Item {
         line[..end].trim_end_matches('.')
     }
 
-    /// Names and types, as in `fs::cp(from: str, to: str) -> Result<()>`.
+    /// Names and types, as in `fs::copy(from: str, to: str) -> Result<int>`.
     pub fn signature(&self, owner: &str) -> String {
         let mut types = Unifier::default();
         let Some(Signature { params, ret, .. }) = signature(owner, self.name, &mut types) else {
@@ -181,7 +181,7 @@ fn signature(owner: &str, name: &str, types: &mut Unifier) -> Option<Signature> 
         let (params, ret) = match name {
             "push" | "push_str" => (vec![item], Type::Unit),
             "pop" => (vec![], Type::option(item)),
-            "append" => (vec![recv], Type::Unit),
+            "extend" => (vec![recv], Type::Unit),
             _ => return None,
         };
         let id = crate::ids::Builtin::Print;
@@ -279,7 +279,10 @@ mod tests {
     #[test]
     fn shows_types() {
         let show = |owner, name| find(owner, name).expect("exists").signature(owner);
-        assert_eq!(show("fs", "cp"), "fs::cp(from: str, to: str) -> Result<()>");
+        assert_eq!(
+            show("fs", "copy"),
+            "fs::copy(from: str, to: str) -> Result<int>"
+        );
         assert_eq!(
             show("task", "spawn"),
             "task::spawn(work: fn() -> T) -> Task<T>"

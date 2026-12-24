@@ -202,7 +202,7 @@ impl<'s> Compiler<'s> {
         let ty = self.types.resolve(&ty);
         let (params, ret) = match (&ty, name.text) {
             (Type::List(item), "push") => (vec![Type::clone(item)], Type::Unit),
-            (Type::List(_), "append") => (vec![ty.clone()], Type::Unit),
+            (Type::List(_), "extend") => (vec![ty.clone()], Type::Unit),
             (Type::List(item), "pop") => (vec![], Type::option(Type::clone(item))),
             (Type::Str, "push_str") => (vec![Type::Str], Type::Unit),
             _ => return None,
@@ -211,7 +211,7 @@ impl<'s> Compiler<'s> {
         let list = self.open(&place, span);
         let op = match name.text {
             "push" => Op::Push { list, src },
-            "append" => Op::Append { list, src },
+            "extend" => Op::Append { list, src },
             "push_str" => Op::AppendStr { dst: list, src },
             _ => Op::Pop { dst, list },
         };

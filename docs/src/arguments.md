@@ -89,7 +89,7 @@ use std::fs;
 
 /// Count the lines of a file
 fn main(file: path, empty: bool) -> Result<()> {
-    let lines = fs::read(file)?.lines();
+    let lines = fs::read_to_string(file)?.lines();
     print(lines.filter(|line| empty || line != "").len());
     Ok(())
 }

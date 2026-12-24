@@ -41,7 +41,7 @@ pub fn to_unix(path: &str) -> String {
 /// Reads a path as written in a script, or says why it is not one.
 pub fn new(text: &str) -> Result<PathBuf, String> {
     if text.is_empty() {
-        // `rm_all(path(dir))` with nothing in `dir` must not do anything.
+        // `remove_dir_all(path(dir))` with nothing in `dir` must not do anything.
         return Err("a path cannot be empty".to_owned());
     }
     if text.contains('\0') {
@@ -84,7 +84,7 @@ pub fn parent(path: &str) -> Option<&Path> {
 }
 
 /// Replaces the last part. Fails if there is none, or the new one is not one.
-pub fn with_name(path: &str, name: &str) -> Result<PathBuf, String> {
+pub fn with_file_name(path: &str, name: &str) -> Result<PathBuf, String> {
     let old = Path::new(path);
     if old.file_name().is_none() {
         return Err(format!("`{path}` has no name to replace"));
@@ -201,7 +201,7 @@ fn is_reserved(name: &str) -> bool {
 }
 
 /// The real place of a path, after following every link.
-pub fn resolve(path: &str) -> io::Result<PathBuf> {
+pub fn canonicalize(path: &str) -> io::Result<PathBuf> {
     let real = std::fs::canonicalize(path)?;
     // Windows gives `\\?\C:\dir`, which many programs do not understand.
     let short = real.to_str().and_then(|text| {
@@ -267,10 +267,10 @@ mod tests {
             assert_eq!(parent(none), None, "{none}");
         }
         assert_eq!(
-            with_name("a/b.txt", "c").map(|p| text(&p)),
+            with_file_name("a/b.txt", "c").map(|p| text(&p)),
             Ok("a/c".to_owned())
         );
-        assert!(with_name("a/b", "c/d").is_err() && with_name("..", "a").is_err());
+        assert!(with_file_name("a/b", "c/d").is_err() && with_file_name("..", "a").is_err());
         let extension = |new| with_extension("a/b.tar.gz", new).map(|p| text(&p));
         assert_eq!(extension(".xz"), Ok("a/b.tar.xz".to_owned()));
         assert_eq!(extension(""), Ok("a/b.tar".to_owned()));

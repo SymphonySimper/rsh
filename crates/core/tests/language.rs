@@ -68,18 +68,18 @@ fn mistakes(src: &str) -> Vec<String> {
 #[test]
 fn modules() {
     for fine in [
-        "use std::fs; print(fs::cwd().is_ok());",
-        "use std::{env, fs}; print(env::home() / \"x\"); print(fs::cwd().is_ok());",
+        "use std::fs; print(fs::ls(\"/\").is_ok());",
+        "use std::{env, fs}; print(env::home() / \"x\"); print(fs::ls(\"/\").is_ok());",
         "use std::*; time::sleep(0.0);",
         // Names of functions and variables are the user's own.
-        "use std::fs; fn read(n: int) -> int { n } let fs = 1; print(read(fs)); fs::rm(\"x\")?;",
+        "use std::fs; fn read(n: int) -> int { n } let fs = 1; print(read(fs)); fs::remove_file(\"x\")?;",
     ] {
         assert_eq!(mistakes(fine), [""; 0], "{fine}");
     }
     let bad = |src, message| assert_eq!(mistakes(src), [message], "{src}");
     // Once for each module.
     bad(
-        "fs::rm(\"x\")?; fs::rm(\"y\")?;",
+        "fs::remove_file(\"x\")?; fs::remove_file(\"y\")?;",
         "the script does not use the module `fs`",
     );
     bad(
@@ -87,8 +87,8 @@ fn modules() {
         "`fs` has no function `raed`",
     );
     bad(
-        "use std::*; let f = fs::cwd;",
-        "`fs::cwd` is a built-in and must be called",
+        "use std::*; let f = env::current_dir;",
+        "`env::current_dir` is a built-in and must be called",
     );
     bad("use std::nope;", "unknown module `nope`");
     bad("nope::x();", "unknown enum or module `nope`");
@@ -450,7 +450,7 @@ fn modules_of_a_script() {
             private();
             Page { name, os: Os::Other(super::suffix(LOG)) }
         }
-        fn private() { print(fs::cwd().is_ok()); }
+        fn private() { print(fs::ls(\"/\").is_ok()); }
         pub mod deep {
             pub fn name(page: super::Page) -> str {
                 super::private();
@@ -486,7 +486,7 @@ fn modules_of_a_script() {
         refuses(&format!("{web} {code}"), &[message]);
     }
     // Each module uses `std` itself.
-    let diags = mistakes("use std::fs; mod a { fn f() -> bool { fs::cwd().is_ok() } }");
+    let diags = mistakes("use std::fs; mod a { fn f() -> bool { fs::ls(\"/\").is_ok() } }");
     assert_eq!(diags, ["the script does not use the module `fs`"]);
     refuses("mod a { print(1); }", &["code belongs in a function"]);
     refuses("mod a {} mod a {}", &["module `a` is already defined"]);
@@ -662,11 +662,11 @@ fn refuses_wrong_types() {
 #[test]
 fn refuses_unhandled_errors() {
     let message = "this `Result` is not handled: it may be an error";
-    refuses("fs::rm(\"x\");", &[message]);
+    refuses("fs::remove_file(\"x\");", &[message]);
     refuses("cmd!(\"true\").status();", &[message]);
-    refuses("fn f() { fs::mkdir(\"x\"); } f();", &[message]);
+    refuses("fn f() { fs::create_dir_all(\"x\"); } f();", &[message]);
     refuses(
-        "print(fs::read(\"x\"));",
+        "print(fs::read_to_string(\"x\"));",
         &["`Result<str>` cannot be shown as text"],
     );
     refuses(
@@ -838,7 +838,7 @@ fn commands() {
         "`sh` failed with status 3: no such branch",
     );
     prints(
-        r#"env::set("RSH_X", "v"); print(cmd!("sh -c 'echo $RSH_X'").output()?.stdout);"#,
+        r#"env::set_var("RSH_X", "v"); print(cmd!("sh -c 'echo $RSH_X'").output()?.stdout);"#,
         "v",
     );
 }
@@ -895,8 +895,8 @@ fn text_for_programs() {
         "let file = path(\"{}\");
         cmd!(\"printf one\").pipe(cmd!(\"tr o 0\")).write(file).status()?.exit_ok()?;
         cmd!(\"printf two\").append(file).status()?.exit_ok()?;
-        print(fs::read(file)?);
-        fs::rm(file)?;",
+        print(fs::read_to_string(file)?);
+        fs::remove_file(file)?;",
         file.display()
     );
     prints(&src, "0netwo");
@@ -929,27 +929,31 @@ fn files() {
     let src = format!(
         r##"
         let dir = r#"{}"#;
-        fs::mkdir("{{dir}}/sub/deep")?;
-        fs::cd(dir)?;
+        fs::create_dir_all("{{dir}}/sub/deep")?;
+        env::set_current_dir(dir)?;
         fs::write("a.txt", "one\n")?;
         fs::append("a.txt", "two\n")?;
-        print(fs::read("a.txt")?.lines());
-        fs::cp("a.txt", "sub")?;
-        fs::mv("a.txt", "b.txt")?;
-        print(fs::cp("b.txt", "b.txt").is_err());
+        print(fs::read_to_string("a.txt")?.lines());
+        print(fs::copy("a.txt", "sub").is_err());
+        print(fs::copy("a.txt", "sub/a.txt")?);
+        fs::rename("a.txt", "b.txt")?;
+        print(fs::copy("b.txt", "b.txt").is_err());
         for e in fs::ls(".")? {{ print("{{e.name}} {{e.is_dir}}"); }}
         print(fs::glob("**/*.txt")?.len());
-        print(fs::rm("sub").is_err());
-        fs::cd("..")?;
-        fs::rm_all(dir)?;
+        print(fs::remove_file("sub").is_err() && fs::remove_dir_all("b.txt").is_err());
+        fs::copy_dir_all("sub", "more")?;
+        fs::rename("more", "sub/more")?;
+        print(path("sub/more/a.txt").is_file() && fs::copy_dir_all("sub", "sub/deep").is_err());
+        env::set_current_dir("..")?;
+        fs::remove_dir_all(dir)?;
         print(path(dir).exists());
-        print(fs::read("nope").is_err());
+        print(fs::read_to_string("nope").is_err());
         "##,
         dir.display()
     );
     prints(
         &src,
-        "[\"one\", \"two\"]\ntrue\nb.txt false\nsub true\n2\ntrue\nfalse\ntrue",
+        "[\"one\", \"two\"]\ntrue\n8\ntrue\nb.txt false\nsub true\n2\ntrue\ntrue\nfalse\ntrue",
     );
 }
 
@@ -959,9 +963,9 @@ fn paths() {
         r#"
         let file = path("src//lib/") / "main.rs";
         print(file.to_unix());
-        print([file.name(), file.stem(), file.extension()] == [Some("main.rs"), Some("main"), Some("rs")]);
-        print(file.with_extension("txt").with_name("a.md").to_unix());
-        print(file.parts());
+        print([file.file_name(), file.file_stem(), file.extension()] == [Some("main.rs"), Some("main"), Some("rs")]);
+        print(file.with_extension("txt").with_file_name("a.md").to_unix());
+        print(file.components());
         print(file.to_windows());
         print(file.starts_with("src"));
         if let Some(dir) = file.parent() { print(dir.relative_to("src/x")?.to_unix()); }
@@ -978,7 +982,7 @@ fn paths() {
          src\\lib\\main.rs\ntrue\n../lib\nb\n15\ntrue\na,b\n<x>",
     );
     fails(
-        "let name = \"\"; fs::rm_all(path(\"a\") / name)?;",
+        "let name = \"\"; fs::remove_dir_all(path(\"a\") / name)?;",
         "a path cannot be empty",
     );
     fails(
@@ -1019,20 +1023,20 @@ fn links() {
     let dir = std::env::temp_dir().join(format!("rsh-links-{}", std::process::id()));
     std::fs::create_dir(&dir).expect("directory");
     let src = r#"
-        let dir = path("DIR").resolve()?;
+        let dir = path("DIR").canonicalize()?;
         fs::write(dir / "real.txt", "12345")?;
         let link = dir / "link";
         fs::symlink("real.txt", link)?;
         fs::symlink("gone", dir / "broken")?;
         print(link.is_symlink() && link.is_file() && link.size()? == 5);
         print(link.read_link()?);
-        print(link.resolve()? == dir / "real.txt");
+        print(link.canonicalize()? == dir / "real.txt");
         print(link.absolute()? == link);
         let broken = dir / "broken";
-        print(broken.is_symlink() && !broken.exists() && broken.resolve().is_err());
+        print(broken.is_symlink() && !broken.exists() && broken.canonicalize().is_err());
         for entry in fs::ls(dir)? { print(entry.path.relative_to(dir)?); }
         print(cmd!("printf %s {dir / "real.txt"}").output()?.stdout == (dir / "real.txt").to_str());
-        fs::rm_all(dir)?;
+        fs::remove_dir_all(dir)?;
     "#;
     prints(
         &src.replace("DIR", dir.to_str().expect("text")),
@@ -1084,7 +1088,7 @@ fn tasks_that_fail() {
         "cannot divide by zero",
     );
     fails(
-        "fn f() -> Result<()> { fs::cd(\"/\")?; Ok(()) } task::spawn(f).wait()?;",
+        "fn f() -> Result<()> { env::set_current_dir(\"/\")?; Ok(()) } task::spawn(f).wait()?;",
         "a task cannot change the directory, as all share it",
     );
     refuses(

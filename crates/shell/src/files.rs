@@ -158,20 +158,20 @@ fn cat(args: &Args, io: &mut Io) -> Result<(), Failed> {
     })
 }
 
-/// Options that include whole directories.
-fn full(args: &Args, instead: &'static str) -> Full {
-    if args.has('r') || args.has('R') {
-        Full::Include
-    } else {
-        Full::Refuse(instead)
-    }
+/// Whether the options include whole directories.
+fn whole(args: &Args) -> bool {
+    args.has('r') || args.has('R')
 }
 
 fn remove(path: &str, args: &Args) -> Result<(), Failed> {
     if args.has('f') && fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
         return Ok(());
     }
-    files::remove(path, full(args, "rm -r"))
+    let full = match whole(args) {
+        true => Full::Include,
+        false => Full::Refuse("rm -r"),
+    };
+    files::remove(path, full)
 }
 
 /// Copies or moves to a new name, or into a directory.
@@ -187,10 +187,26 @@ fn transfer(args: &Args, take: bool) -> Result<(), Failed> {
         flags: Vec::new(),
         rest: sources.to_vec(),
     };
-    each(&sources, |source| match take {
-        true => files::rename(source, target),
-        false => files::copy(source, target, full(args, "cp -r")),
+    let whole = whole(args);
+    each(&sources, |source| {
+        let to = place(source, target)?;
+        match take {
+            true => files::rename(source, &to),
+            false if whole && Path::new(source).is_dir() => files::copy_dir_all(source, &to),
+            false => files::copy_file(source, &to, "cp -r").map(drop),
+        }
     })
+}
+
+/// Where something goes: into the target if that is a directory.
+fn place(source: &str, target: &str) -> Result<PathBuf, Failed> {
+    let mut to = PathBuf::from(target);
+    if to.is_dir() {
+        let full = fs::canonicalize(source).map_err(|e| fail("find", source, &e))?;
+        let name = Path::new(source).file_name().or(full.file_name());
+        to.push(name.unwrap_or_default());
+    }
+    Ok(to)
 }
 
 struct Entry {
@@ -410,7 +426,7 @@ mod tests {
         bad("cp", &["@a", "@c"], "use `cp -r`");
         bad("cp", &["-r", "@a", "@a/b/c"], "into itself");
         bad("mv", &["@a", "@a/b"], "into itself");
-        bad("rm", &["@a"], "is not empty: use `rm -r`");
+        bad("rm", &["@a"], "is a directory: use `rm -r`");
         bad("rm", &["@none"], "cannot delete");
         bad("rm", &["-z", "@a"], "does not know the option `-z`");
         assert_eq!(run("cat", &["@a/x"]), Ok("text".to_owned()));

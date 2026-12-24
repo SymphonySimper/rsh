@@ -454,7 +454,7 @@ fn commands_can_be_turned_off() {
     assert_eq!(t.run("help | search remembers"), "");
     // As in the documentation, and in a module.
     let page = include_str!("../../../docs/src/shell.md");
-    let at = page.find("use std::{fs, shell};").expect("the example");
+    let at = page.find("use std::{env, shell};").expect("the example");
     let code = page[at..].split("```").next().unwrap_or_default();
     let t = Terminal::with_config("zoxide", code);
     let log = t.dir.join("log");
@@ -579,12 +579,12 @@ fn configuration_in_several_files() {
     let module = "use std::env;
         /// Show the pods
         pub fn pods(name: Option<str>) { print(\"pods {name.unwrap_or(\"all\")}\"); }
-        pub(crate) fn set() { env::set(\"K8S\", \"on\"); }";
+        pub(crate) fn set() { env::set_var(\"K8S\", \"on\"); }";
     let main = "pub mod k8s; fn main() { k8s::set(); }";
     let t = Terminal::with_modules("modules", main, &[("k8s.rsh", module)]);
     t.send("\x15\x0ck8s \t");
     t.until("its command", |screen| screen.ends_with("\n> k8s pods"));
-    assert_eq!(t.run("env::get(\"K8S\").unwrap()"), "on");
+    assert_eq!(t.run("env::var(\"K8S\").unwrap()"), "on");
     assert_eq!(t.run("k8s pods web"), "pods web");
     assert_eq!(t.run("k8s::pods(None)"), "pods all");
     assert_eq!(t.run("k8s"), "  k8s pods [name]  Show the pods");
@@ -594,9 +594,9 @@ fn configuration_in_several_files() {
 #[test]
 fn draws_the_prompt_with_a_function() {
     // The configuration knows the shell too, and runs its `main`.
-    let main = "fn main() { env::set(\"START\", shell::path()); }";
+    let main = "fn main() { env::set_var(\"START\", shell::path()); }";
     let t = Terminal::with_config("prompt", main);
-    assert_eq!(t.run("env::get(\"START\").unwrap()"), "~");
+    assert_eq!(t.run("env::var(\"START\").unwrap()"), "~");
     let set = |body: &str| {
         t.send(&format!(
             "\x05\x15\x0cshell::set_prompt(|p| {{ {body} }});\r"

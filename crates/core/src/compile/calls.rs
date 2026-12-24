@@ -99,7 +99,7 @@ impl<'s> Compiler<'s> {
         self.unknown_name(callee.span, name, true)
     }
 
-    /// `fs::read(file)`, or a mistake in something like it.
+    /// `fs::read_to_string(file)`, or a mistake in something like it.
     pub(super) fn module_call(
         &mut self,
         module: Name<'s>,
@@ -212,11 +212,7 @@ impl<'s> Compiler<'s> {
         dst: Reg,
         span: Span,
     ) -> Type {
-        let changes = match name.text {
-            "push" | "pop" | "push_str" => true,
-            "append" => !self.may_be_command(recv),
-            _ => false,
-        };
+        let changes = ["push", "pop", "extend", "push_str"].contains(&name.text);
         if changes && let Some(ty) = self.mutating(recv, name, args, dst, span) {
             return ty;
         }
@@ -262,9 +258,7 @@ impl<'s> Compiler<'s> {
                         (Type::Command, "arg" | "args") => {
                             diag.help("write arguments in the text: `cmd!(\"ls {dir} {..more}\")`")
                         }
-                        (Type::List(_), "append") => {
-                            diag.help("keep the list in a variable first: `let mut list = ...;`")
-                        }
+                        (Type::List(_), "append") => diag.help("use `extend`"),
                         (_, "sort") => diag.help("use `sorted()`, which returns a new list"),
                         (Type::Path, text)
                             if signatures::method_names(&Type::Str).contains(&text) =>

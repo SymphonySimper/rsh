@@ -5,7 +5,7 @@ What can fail returns a `Result`, and what can be missing an `Option`. The check
 ```rsh,refused
 use std::fs;
 
-fs::read("notes.txt")
+fs::read_to_string("notes.txt")
 ```
 
 There are three things to do with one.
@@ -16,7 +16,7 @@ There are three things to do with one.
 use std::fs;
 
 fn first_line(file: str) -> Result<str> {
-    let text = fs::read(file).context("looking for the first line")?;
+    let text = fs::read_to_string(file).context("looking for the first line")?;
     text.lines().first().ok_or("{file} is empty")
 }
 ```
@@ -26,7 +26,7 @@ fn first_line(file: str) -> Result<str> {
 ```rsh
 use std::env;
 
-let port = env::get("PORT").unwrap_or("8080");
+let port = env::var("PORT").unwrap_or("8080");
 match port.parse_int() {
     Ok(number) => print("port {number}"),
     Err(e) => print("bad port: {e.message}"),

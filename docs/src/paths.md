@@ -8,7 +8,7 @@ use std::{env, fs};
 let config = env::home() / ".config" / "app" / "settings.toml";
 if !config.exists() {
     if let Some(dir) = config.parent() {
-        fs::mkdir(dir)?;
+        fs::create_dir_all(dir)?;
     }
     fs::write(config, "theme = \"light\"\n")?;
 }
@@ -35,7 +35,7 @@ Questions such as `exists`, `is_file` and `size` follow links. For the link itse
 | To get | Use | Follows links |
 | --- | --- | --- |
 | A full path | `p.absolute()?` | no |
-| The real place | `p.resolve()?` | yes |
+| The real place | `p.canonicalize()?` | yes |
 | Where one link leads | `p.read_link()?` | one step |
 | A path without `.` and `..` | `p.normalize()` | no, only looks at the text |
 

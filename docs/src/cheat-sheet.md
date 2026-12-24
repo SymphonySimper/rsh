@@ -8,8 +8,8 @@ The same things in three shells. In rsh, most of what can fail gives a `Result`,
 | --- | --- | --- | --- |
 | Set a variable | `name=world` | `set name world` | `let name = "world";` |
 | Change it | `i=$((i + 1))` | `set i (math $i + 1)` | `i += 1;` |
-| Set one for programs | `export EDITOR=hx` | `set -x EDITOR hx` | `env::set("EDITOR", "hx");` |
-| Read one, or use another value | `${PORT:-80}` | `set -q PORT; or set PORT 80` | `env::get("PORT").unwrap_or("80")` |
+| Set one for programs | `export EDITOR=hx` | `set -x EDITOR hx` | `env::set_var("EDITOR", "hx");` |
+| Read one, or use another value | `${PORT:-80}` | `set -q PORT; or set PORT 80` | `env::var("PORT").unwrap_or("80")` |
 | Use it in text | `"hi $name"` | `"hi $name"` | `"hi {name}"` |
 | Calculate | `$((n * 2))` | `(math "$n * 2")` | `n * 2` |
 | Length | `${#text}` | `string length $text` | `text.len()` |
@@ -42,7 +42,7 @@ The same things in three shells. In rsh, most of what can fail gives a `Result`,
 | Decide | `if [[ -z $text ]]; then ...; fi` | `if test -z "$text"; ...; end` | `if text.is_empty() { print("empty"); }` |
 | Go through a list | `for x in "${list[@]}"; do ...; done` | `for x in $list; ...; end` | `for x in list { print(x); }` |
 | Go through numbers | `for i in {1..3}; do ...; done` | `for i in (seq 3); ...; end` | `for i in 1..4 { print(i); }` |
-| Go through lines | `while read -r l; do ...; done < "$file"` | `while read l; ...; end < $file` | `for l in fs::read(file)?.lines() { print(l); }` |
+| Go through lines | `while read -r l; do ...; done < "$file"` | `while read l; ...; end < $file` | `for l in fs::read_to_string(file)?.lines() { print(l); }` |
 | Several cases | `case $name in a) ...;; esac` | `switch $name; case a; ...; end` | `match name { "a" => print(1), _ => print(2) }` |
 | Repeat while | `while (( i < 3 )); do ...; done` | `while test $i -lt 3; ...; end` | `while i < 3 { i += 1; }` |
 | Define a function | `greet() { echo "hi $1"; }` | `function greet; echo hi $argv[1]; end` | `fn greet(who: str) { print("hi {who}"); }` |
@@ -75,20 +75,20 @@ A `Command` does nothing until `.status()?` or `.output()?` runs it. See [Runnin
 | --- | --- | --- | --- |
 | Join | `"$dir/$name"` | `"$dir/$name"` | `dir / name` |
 | The home directory | `~` | `~` | `env::home()` |
-| The last part | `basename "$file"` | `path basename $file` | `path(file).name()` |
+| The last part | `basename "$file"` | `path basename $file` | `path(file).file_name()` |
 | The directory | `dirname "$file"` | `path dirname $file` | `path(file).parent()` |
 | Change the extension | `"${file%.*}.md"` | `path change-extension md $file` | `path(file).with_extension("md")` |
-| Follow all links | `realpath "$file"` | `path resolve $file` | `path(file).resolve()?` |
+| Follow all links | `realpath "$file"` | `path resolve $file` | `path(file).canonicalize()?` |
 | Where a link leads | `readlink "$file"` | `readlink $file` | `path(file).read_link()?` |
 | Does it exist | `[[ -e $file ]]` | `test -e $file` | `dir.exists()` |
 | Is it a directory | `[[ -d $dir ]]` | `test -d $dir` | `dir.is_dir()` |
-| Read a file | `text=$(< "$file")` | `set text (cat $file \| string collect)` | `let text = fs::read(file)?;` |
+| Read a file | `text=$(< "$file")` | `set text (cat $file \| string collect)` | `let text = fs::read_to_string(file)?;` |
 | Write a file | `printf %s "$text" > "$file"` | `printf %s $text > $file` | `fs::write(file, text)?;` |
 | Files that match | `*.txt` | `*.txt` | `fs::glob("*.txt")?` |
 | In all directories | `shopt -s globstar; **/*.txt` | `**.txt` | `fs::glob("**/*.txt")?` |
 | Open with its usual program | `xdg-open "$file"` | `open $file` | `os::open(file)?;` |
-| Create a directory | `mkdir -p "$dir"` | `mkdir -p $dir` | `fs::mkdir(dir)?;` |
-| Delete with everything in it | `rm -rf "$dir"` | `rm -rf $dir` | `fs::rm_all(dir)?;` |
+| Create a directory | `mkdir -p "$dir"` | `mkdir -p $dir` | `fs::create_dir_all(dir)?;` |
+| Delete with everything in it | `rm -rf "$dir"` | `rm -rf $dir` | `fs::remove_dir_all(dir)?;` |
 
 ## At the prompt
 

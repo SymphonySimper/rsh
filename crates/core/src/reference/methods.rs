@@ -70,9 +70,9 @@ pub const GROUPS: &[Group] = reference! {
         /// The directory around it. `None` for a root, and for `.` and `..`.
         parent();
         /// The last part.
-        name();
+        file_name();
         /// The last part without its extension.
-        stem();
+        file_stem();
         /// The extension without its dot.
         ///
         /// ```rsh
@@ -82,7 +82,7 @@ pub const GROUPS: &[Group] = reference! {
         /// ```
         extension();
         /// The same place with another last part.
-        with_name(name);
+        with_file_name(name);
         /// With another extension, or without one if it is empty.
         ///
         /// ```rsh
@@ -93,7 +93,7 @@ pub const GROUPS: &[Group] = reference! {
         /// ```
         with_extension(extension);
         /// Each part of the path.
-        parts();
+        components();
         /// Whether it leads to the same place from every directory.
         is_absolute();
         /// Whether its first parts are those of `other`. Compares whole parts, so `ab/c` does not start with `a`.
@@ -107,7 +107,7 @@ pub const GROUPS: &[Group] = reference! {
         /// ../lib/a.rs
         /// ```
         relative_to(base);
-        /// Works out `.` and `..` from the text alone. If a part is a link, that can be another place: `resolve` asks the file system.
+        /// Works out `.` and `..` from the text alone. If a part is a link, that can be another place: `canonicalize` asks the file system.
         normalize();
         /// Whether something is there. Follows links, so a broken one gives `false`.
         exists();
@@ -120,7 +120,7 @@ pub const GROUPS: &[Group] = reference! {
         /// The full path, without following links. It does not need to exist.
         absolute();
         /// The real place, after following every link. Fails if nothing is there.
-        resolve();
+        canonicalize();
         /// Where a link leads, without going there.
         read_link();
         /// The size of the file in bytes. Follows links.
@@ -212,7 +212,7 @@ pub const GROUPS: &[Group] = reference! {
         /// Removes the last item of a variable, and gives it.
         pop();
         /// Adds every item of another list to the end of a variable.
-        append(items);
+        extend(items);
     }
     "Option" "Option" {
         /// Whether there is a value.
@@ -226,9 +226,7 @@ pub const GROUPS: &[Group] = reference! {
         /// A `Result`: the value, or an error with this message.
         ///
         /// ```rsh
-        /// use std::env;
-        ///
-        /// let user = env::get("USER").ok_or("USER is not set")?;
+        /// let kind = path("notes.txt").extension().ok_or("no extension")?;
         /// ```
         ok_or(message);
         /// What `change` gives for the value, if there is one.
@@ -250,7 +248,7 @@ pub const GROUPS: &[Group] = reference! {
         /// ```rsh
         /// use std::fs;
         ///
-        /// let settings = fs::read("settings.txt").context("loading settings")?;
+        /// let settings = fs::read_to_string("settings.txt").context("loading settings")?;
         /// ```
         context(message);
     }

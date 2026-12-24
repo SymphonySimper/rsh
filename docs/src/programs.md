@@ -93,7 +93,7 @@ quietly(cmd!("cargo doc"))?;
 ```rsh
 use std::fs;
 
-fs::cp("notes.txt", "backup")?;
+fs::copy("notes.txt", "backup")?;
 ```
 
 So `cmd!("cp notes.txt backup")` is refused, and the message names the function. If you need the program of that name after all, write `^` before it: `cmd!("^cp -a notes backup")`. This works at the prompt too, where `^ls` runs the program and `ls` the command of the shell. Other programs need no `^`.

@@ -35,7 +35,7 @@ fn main() -> ExitCode {
 }
 
 fn functions() -> String {
-    let mut out = "# Functions\n\nMost functions are in a module. A script says which modules it uses at the top: `use std::fs;`, `use std::{fs, env};`, or `use std::*;` for all. The prompt and `config.rsh` have all of them. A `str` parameter also takes a `path`. At the prompt, `help fs::read` shows the same text, and `help fs` lists a module.\n".to_owned();
+    let mut out = "# Functions\n\nMost functions are in a module. A script says which modules it uses at the top: `use std::fs;`, `use std::{fs, env};`, or `use std::*;` for all. The prompt and `config.rsh` have all of them. A `str` parameter also takes a `path`. At the prompt, `help fs::read_to_string` shows the same text, and `help fs` lists a module.\n".to_owned();
     for group in groups().filter(|group| group.is_module()) {
         write_group(&mut out, group);
     }

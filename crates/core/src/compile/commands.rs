@@ -6,7 +6,7 @@ use crate::diag::{Diag, Span};
 use crate::signatures;
 use crate::types::Type;
 
-use super::{Compiler, Found};
+use super::Compiler;
 
 impl<'s> Compiler<'s> {
     /// `cmd!("...")`: the value, which runs nothing yet.
@@ -67,21 +67,6 @@ impl<'s> Compiler<'s> {
             let diag = Diag::new(name.span, message);
             self.diags
                 .push(diag.help("give the input to the first program"));
-        }
-    }
-
-    /// Whether `.append(...)` on this may add output to a file, and not items
-    /// to a list, which has to be in a variable.
-    pub(super) fn may_be_command(&mut self, recv: &Expr<'s>) -> bool {
-        match &recv.kind {
-            ExprKind::Cmd(_) | ExprKind::Method(..) | ExprKind::Call(..) => true,
-            ExprKind::Name(name) => match self.lookup(name) {
-                Some(Found::Local(_, ty, _) | Found::Capture(_, ty)) => {
-                    self.types.resolve(&ty) == Type::Command
-                }
-                None => false,
-            },
-            _ => false,
         }
     }
 

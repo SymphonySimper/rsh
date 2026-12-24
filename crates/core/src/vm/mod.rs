@@ -43,7 +43,7 @@ struct Call {
 pub struct Vm<'p> {
     pub program: &'p Program,
     pub args: Vec<String>,
-    /// Changes made by `env::set`, passed to every command.
+    /// Changes made by `env::set_var`, passed to every command.
     pub env: BTreeMap<String, String>,
     /// Where the user is, if the script is somewhere else.
     pub caller_dir: Option<PathBuf>,
