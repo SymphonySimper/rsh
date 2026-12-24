@@ -19,10 +19,10 @@ pub const ENTRY_FIELDS: [(&str, Type); 4] = [
 ];
 
 /// Every built-in function, for "did you mean" suggestions.
-pub const FUNCTIONS: [&str; 26] = [
+pub const FUNCTIONS: [&str; 28] = [
     "print", "eprint", "args", "env", "set_env", "input", "exit", "has", "cwd", "cd", "read",
     "write", "append", "ls", "exists", "is_dir", "mkdir", "rm", "rm_all", "cp", "mv", "glob",
-    "path", "home", "temp_dir", "symlink",
+    "path", "home", "temp_dir", "symlink", "spawn", "sleep",
 ];
 
 /// The methods of a type, for completion.
@@ -89,6 +89,7 @@ pub fn method_names(ty: &Type) -> &'static [&'static str] {
             "last",
             "len",
             "map",
+            "par_map",
             "pop",
             "push",
             "reversed",
@@ -97,6 +98,7 @@ pub fn method_names(ty: &Type) -> &'static [&'static str] {
         ],
         Type::Option(_) => &["is_none", "is_some", "map", "ok_or", "unwrap", "unwrap_or"],
         Type::Result(_) => &["context", "is_err", "is_ok", "ok", "unwrap", "unwrap_or"],
+        Type::Task(_) => &["is_done", "wait"],
         Type::Int => &["abs", "gb", "kb", "max", "mb", "min", "to_float"],
         Type::Float => &["abs", "floor", "round", "to_int"],
         _ => &[],
@@ -132,6 +134,15 @@ pub fn function(name: &str, types: &mut Unifier) -> Option<Signature> {
         "path" => (vec![Str], Path, B::Path),
         "home" => (vec![], Path, B::Home),
         "temp_dir" => (vec![], Path, B::TempDir),
+        "spawn" => {
+            let out = types.fresh();
+            (
+                vec![Type::func(vec![], out.clone())],
+                Type::task(out),
+                B::Spawn,
+            )
+        }
+        "sleep" => (vec![Type::Float], Unit, B::Sleep),
         "symlink" => (vec![Str, Str], done(), B::Symlink),
         _ => return None,
     };
@@ -211,10 +222,11 @@ pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature>
                     let by = Type::func(vec![item()], key);
                     (vec![by], recv.clone(), B::SortedBy)
                 }
-                "map" => {
+                "map" | "par_map" => {
                     let out = types.fresh();
                     let by = Type::func(vec![item()], out.clone());
-                    (vec![by], Type::list(out), B::Map)
+                    let id = if name == "map" { B::Map } else { B::ParMap };
+                    (vec![by], Type::list(out), id)
                 }
                 "filter" => (vec![test()], recv.clone(), B::Filter),
                 "find" => (vec![test()], Type::option(item()), B::FindItem),
@@ -251,6 +263,11 @@ pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature>
                 _ => return None,
             }
         }
+        Type::Task(item) => match name {
+            "wait" => (vec![], Type::clone(item), B::TaskWait),
+            "is_done" => (vec![], Bool, B::TaskIsDone),
+            _ => return None,
+        },
         Int => match name {
             "kb" => (vec![], Int, B::Kb),
             "mb" => (vec![], Int, B::Mb),
@@ -289,6 +306,7 @@ mod tests {
             Type::list(Type::Str),
             Type::option(Type::Str),
             Type::result(Type::Str),
+            Type::task(Type::Str),
             Type::Int,
             Type::Float,
         ];

@@ -110,6 +110,9 @@ fn run() -> io::Result<i32> {
         if let Some(problem) = shell.state.later.problem() {
             eprintln!("error: {problem}");
         }
+        for message in shell.session.failed_tasks() {
+            eprintln!("error: in a task: {message}");
+        }
         fresh_row()?;
         shell.state.prepare();
         let mut prompt = Prompt::new(shell.state.job_count(), shell.status);

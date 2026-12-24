@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use crate::ast::{Block, Expr, ExprKind, Script};
 use crate::bytecode::Variable;
@@ -12,9 +13,10 @@ use crate::compile::compile_line;
 use crate::diag::{Diag, Span};
 use crate::parser::{Link, parse, parse_line};
 use crate::signatures;
+use crate::tasks::Task;
 use crate::types::Type;
 use crate::value::Value;
-use crate::vm::Vm;
+use crate::vm::{Halt, Vm};
 use crate::{Outcome, outcome};
 
 /// A function or type that an earlier line defined.
@@ -30,6 +32,8 @@ pub struct Session {
     variables: Vec<Variable>,
     values: Vec<Value>,
     env: BTreeMap<String, String>,
+    /// Still going when the line that started them ended.
+    tasks: Vec<Arc<Task>>,
 }
 
 /// A line that did not pass its checks.
@@ -54,13 +58,29 @@ impl Session {
         &self.env
     }
 
+    /// Failures of tasks that have ended, and that nobody waited for.
+    pub fn failed_tasks(&mut self) -> Vec<String> {
+        let mut failed = Vec::new();
+        self.tasks.retain(|task| {
+            if task.is_done() && !task.is_seen() {
+                match task.wait(&AtomicBool::new(false)) {
+                    Ok(Value::Err(e)) => failed.push(e.message.clone()),
+                    Err(Halt::Panic { message, .. }) => failed.push(message),
+                    _ => {}
+                }
+            }
+            !task.is_done()
+        });
+        failed
+    }
+
     /// Runs code, such as `let x = 1;`, and shows the value of its last part.
     pub fn code(
         &mut self,
         line: &str,
-        out: Box<dyn Write + '_>,
+        out: Box<dyn Write + Send>,
         host: &mut dyn Host,
-        interrupt: &AtomicBool,
+        interrupt: &Arc<AtomicBool>,
     ) -> Result<Outcome, Rejected> {
         // Parse it alone first, so that errors point into the line.
         let script = parse(line)?;
@@ -110,9 +130,9 @@ impl Session {
         &mut self,
         line: &str,
         start: usize,
-        out: Box<dyn Write + '_>,
+        out: Box<dyn Write + Send>,
         host: &mut dyn Host,
-        interrupt: &AtomicBool,
+        interrupt: &Arc<AtomicBool>,
     ) -> Result<(Outcome, Option<(Link, usize)>), Rejected> {
         let (command, next) = parse_line(line, start)?;
         let span = Span::new(start, line.len());
@@ -156,9 +176,9 @@ impl Session {
         &mut self,
         script: &Script,
         offset: u32,
-        out: Box<dyn Write + '_>,
+        out: Box<dyn Write + Send>,
         host: &mut dyn Host,
-        interrupt: &AtomicBool,
+        interrupt: &Arc<AtomicBool>,
     ) -> Result<Outcome, Rejected> {
         let program = compile_line(script, &self.variables).map_err(|mut diags| {
             // Mistakes in the line itself can cause others in what came before.
@@ -178,13 +198,14 @@ impl Session {
                 incomplete: false,
             }
         })?;
-        let mut vm = Vm::new(&program, Vec::new(), out, true);
+        let mut vm = Vm::new(&program, Vec::new(), Arc::new(Mutex::new(out)), true);
         vm.env = std::mem::take(&mut self.env);
-        vm.interrupt = interrupt;
+        vm.interrupt = Arc::clone(interrupt);
         vm.host = Some(host);
         vm.load(self.values.clone());
         let result = vm.run();
         self.env = std::mem::take(&mut vm.env);
+        self.tasks.append(&mut vm.tasks);
 
         // After an early end some variables were never set, so keep the old.
         if matches!(result, Ok(ref value) if !matches!(value, Value::Err(_))) {

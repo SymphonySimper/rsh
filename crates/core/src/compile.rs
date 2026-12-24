@@ -4,6 +4,7 @@
 //! matches anything, so one run reports every mistake once.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::ast::*;
 use crate::bytecode::*;
@@ -382,6 +383,7 @@ impl<'s> Compiler<'s> {
             Type::List(t) => Type::list(self.settle(&t)?),
             Type::Option(t) => Type::option(self.settle(&t)?),
             Type::Result(t) => Type::result(self.settle(&t)?),
+            Type::Task(t) => Type::task(self.settle(&t)?),
             Type::Var(_) => return None,
             ty => ty,
         })
@@ -415,10 +417,12 @@ impl<'s> Compiler<'s> {
             return Err(self.diags);
         }
         Ok(Program {
-            funcs: self.funcs.into_iter().flatten().collect(),
+            code: Arc::new(Code {
+                funcs: self.funcs.into_iter().flatten().collect(),
+                shapes: self.shapes,
+                commands: self.commands,
+            }),
             consts: self.consts,
-            shapes: self.shapes,
-            commands: self.commands,
             needs: self.needs,
             variables: self.variables,
         })
@@ -469,6 +473,7 @@ impl<'s> Compiler<'s> {
             "List" => Some(Type::list),
             "Option" => Some(Type::option),
             "Result" => Some(Type::result),
+            "Task" => Some(Type::task),
             _ => None,
         };
         if let Some(wrap) = wrap {
@@ -527,6 +532,7 @@ impl<'s> Compiler<'s> {
             Type::List(t) => format!("List<{}>", self.show(&t)),
             Type::Option(t) => format!("Option<{}>", self.show(&t)),
             Type::Result(t) => format!("Result<{}>", self.show(&t)),
+            Type::Task(t) => format!("Task<{}>", self.show(&t)),
             Type::Struct(i) => self.structs[i as usize].name.to_owned(),
             Type::Enum(i) => self.enums[i as usize].name.to_owned(),
             Type::Fn(f) => {
@@ -589,6 +595,7 @@ impl<'s> Compiler<'s> {
             Type::Option(_) => "handle `None` first, with `?`, `match` or `unwrap_or`",
             Type::Result(_) => "handle the error first, with `?` or `match`",
             Type::Fn(_) => "call the function",
+            Type::Task(_) => "use its result, which `.wait()` returns",
             Type::Unit => "it has no value",
             _ => return,
         };
@@ -607,7 +614,7 @@ impl<'s> Compiler<'s> {
                 matches!(self.types.resolve(&t), Type::Result(_) | Type::Error)
                     || self.is_nested(&t)
             }
-            Type::List(t) => self.is_nested(&t),
+            Type::List(t) | Type::Task(t) => self.is_nested(&t),
             _ => false,
         }
     }
@@ -619,7 +626,9 @@ impl<'s> Compiler<'s> {
         }
         match self.types.resolve(ty) {
             Type::Fn(_) => true,
-            Type::List(t) | Type::Option(t) | Type::Result(t) => self.contains_fn(&t, depth + 1),
+            Type::List(t) | Type::Option(t) | Type::Result(t) | Type::Task(t) => {
+                self.contains_fn(&t, depth + 1)
+            }
             Type::Struct(i) => self.structs[i as usize]
                 .fields
                 .iter()

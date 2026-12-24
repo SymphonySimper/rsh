@@ -1,19 +1,18 @@
 //! Lines typed one after another at the prompt.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
-use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use rsh_core::{Failed, Host, Outcome, Session, Step};
 
 #[derive(Clone, Default)]
-struct Output(Rc<RefCell<Vec<u8>>>);
+struct Output(Arc<Mutex<Vec<u8>>>);
 
 impl Write for Output {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.0.borrow_mut().extend_from_slice(data);
+        self.0.lock().expect("output").extend_from_slice(data);
         Ok(data.len())
     }
 
@@ -44,13 +43,15 @@ impl Host for Recorder {
 
 /// Runs lines and returns what each one printed, or its first error.
 fn lines(session: &mut Session, lines: &[&str]) -> Vec<String> {
-    let interrupt = AtomicBool::new(false);
+    let interrupt = Arc::new(AtomicBool::new(false));
     let run = |line: &&str| {
         let out = Output::default();
         let mut host = Recorder::default();
         match session.code(line, Box::new(out.clone()), &mut host, &interrupt) {
             Ok(Outcome::Failed(diag, _)) => format!("failed: {}", diag.message),
-            Ok(_) => String::from_utf8_lossy(&out.0.take()).trim_end().to_owned(),
+            Ok(_) => String::from_utf8_lossy(&std::mem::take(&mut *out.0.lock().expect("output")))
+                .trim_end()
+                .to_owned(),
             Err(rejected) if rejected.incomplete => "incomplete".to_owned(),
             Err(rejected) => rejected.diags[0].message.clone(),
         }
@@ -132,7 +133,7 @@ fn stops_when_interrupted() {
     let mut session = Session::default();
     for line in ["loop {}", "for i in 0..9 {}", "fn f() { f(); } f();"] {
         let mut host = Recorder::default();
-        let interrupt = AtomicBool::new(true);
+        let interrupt = Arc::new(AtomicBool::new(true));
         let result = session.code(line, Box::new(io::sink()), &mut host, &interrupt);
         assert!(matches!(result, Ok(Outcome::Exit(130))), "{line}");
     }
@@ -144,7 +145,7 @@ fn runs_command_lines() {
     lines(&mut session, &["let name = \"a b\"; let n = 2;"]);
     let mut run = |line: &str| {
         let mut host = Recorder::default();
-        let interrupt = AtomicBool::new(false);
+        let interrupt = Arc::new(AtomicBool::new(false));
         let mut start = Some(0);
         while let Some(at) = start {
             let out = Box::new(io::sink());

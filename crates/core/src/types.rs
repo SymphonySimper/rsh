@@ -16,6 +16,8 @@ pub enum Type {
     List(Rc<Type>),
     Option(Rc<Type>),
     Result(Rc<Type>),
+    /// Work in the background, and what it returns.
+    Task(Rc<Type>),
     /// An index into the program's structs.
     Struct(u16),
     /// An index into the program's enums.
@@ -46,6 +48,10 @@ impl Type {
 
     pub fn result(item: Type) -> Self {
         Self::Result(Rc::new(item))
+    }
+
+    pub fn task(item: Type) -> Self {
+        Self::Task(Rc::new(item))
     }
 
     pub fn func(params: Vec<Type>, ret: Type) -> Self {
@@ -79,7 +85,9 @@ impl Unifier {
     fn occurs(&self, id: u32, ty: &Type) -> bool {
         match self.resolve(ty) {
             Type::Var(other) => other == id,
-            Type::List(t) | Type::Option(t) | Type::Result(t) => self.occurs(id, &t),
+            Type::List(t) | Type::Option(t) | Type::Result(t) | Type::Task(t) => {
+                self.occurs(id, &t)
+            }
             Type::Fn(f) => self.occurs(id, &f.ret) || f.params.iter().any(|p| self.occurs(id, p)),
             _ => false,
         }
@@ -100,7 +108,8 @@ impl Unifier {
             }
             (Type::List(x), Type::List(y))
             | (Type::Option(x), Type::Option(y))
-            | (Type::Result(x), Type::Result(y)) => self.unify(x, y),
+            | (Type::Result(x), Type::Result(y))
+            | (Type::Task(x), Type::Task(y)) => self.unify(x, y),
             (Type::Fn(x), Type::Fn(y)) => {
                 x.params.len() == y.params.len()
                     && x.params

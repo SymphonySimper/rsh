@@ -4,6 +4,8 @@
 //! them, and every instruction names the ones it uses. Types are already
 //! checked, so instructions such as `AddInt` can assume what they are given.
 
+use std::sync::Arc;
+
 use crate::ast::Redirect;
 use crate::diag::Span;
 use crate::types::Type;
@@ -469,6 +471,12 @@ pub enum Builtin {
     Round,
     Floor,
     AbsFloat,
+
+    Spawn,
+    ParMap,
+    TaskWait,
+    TaskIsDone,
+    Sleep,
 }
 
 #[derive(Debug)]
@@ -521,13 +529,20 @@ pub enum PlanPart {
 }
 
 /// A script that passed every check.
+/// What threads running the same script share.
 #[derive(Debug)]
-pub struct Program {
+pub struct Code {
     /// The first is the script's body.
     pub funcs: Vec<Func>,
-    pub consts: Vec<Value>,
     pub shapes: Vec<Shape>,
     pub commands: Vec<CommandPlan>,
+}
+
+#[derive(Debug)]
+pub struct Program {
+    pub code: Arc<Code>,
+    /// Apart from the code, as each thread needs its own.
+    pub consts: Vec<Value>,
     /// Programs named in `$(...)`, to look for before running.
     pub needs: Vec<(String, Span)>,
     /// Top-level variables, for a session to keep.

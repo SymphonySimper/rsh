@@ -17,11 +17,13 @@ mod paths;
 mod patterns;
 mod session;
 mod signatures;
+mod tasks;
 mod types;
 mod value;
 mod vm;
 
 use std::io::Write;
+use std::sync::{Arc, Mutex};
 
 pub use ast::Redirect;
 pub use bytecode::Program;
@@ -75,8 +77,15 @@ pub fn missing_programs(program: &Program) -> Vec<Diag> {
 }
 
 /// Runs a checked script. `live` shows each line of output at once.
-pub fn run(program: &Program, args: Vec<String>, out: Box<dyn Write + '_>, live: bool) -> Outcome {
-    outcome(Vm::new(program, args, out, live).run())
+pub fn run(
+    program: &Program,
+    args: Vec<String>,
+    out: Box<dyn Write + Send>,
+    live: bool,
+) -> Outcome {
+    let mut vm = Vm::new(program, args, Arc::new(Mutex::new(out)), live);
+    let result = vm.run();
+    outcome(vm.finish_tasks(result))
 }
 
 fn outcome(result: Result<Value, Halt>) -> Outcome {

@@ -5,12 +5,14 @@ use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic;
+use std::time::{Duration, Instant};
 
 use crate::bytecode::Builtin as B;
 use crate::commands::{find_program, reason};
 use crate::value::{Data, Failure, Value};
 use crate::vm::{Halt, Vm, compare, typed};
-use crate::{glob, paths};
+use crate::{glob, paths, tasks};
 
 /// Runs a built-in with its arguments in the registers from `base`.
 pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
@@ -56,7 +58,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         }
         B::PrintErr => {
             let mut text = String::new();
-            vm.take(base).show(&vm.program.shapes, &mut text);
+            vm.take(base).show(&vm.program.code.shapes, &mut text);
             text.push('\n');
             vm.flush()?;
             // There is nowhere left to report a failure to write this.
@@ -80,6 +82,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             vm.env.insert(name.to_string(), value.to_string());
             Value::Unit
         }
+        B::Input if vm.in_task => return vm.panic("a task cannot read input"),
         B::Input => {
             vm.flush()?;
             let mut line = String::new();
@@ -105,6 +108,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
                 1,
             ),
         },
+        B::Cd if vm.in_task => vm.failure("a task cannot change the directory, as all share it", 1),
         B::Cd => {
             let path = arg!(0, Str);
             done!(
@@ -291,6 +295,32 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         B::PathToWindows => Value::str(arg!(0, Str).replace('/', "\\")),
         B::PathToStr => vm.take(base),
 
+        B::Spawn => {
+            let work = vm.take(base);
+            tasks::spawn(vm, &work)?
+        }
+        B::ParMap => {
+            let (list, by) = (arg!(0, List), vm.take(base + 1));
+            Value::list(tasks::par_map(vm, &list, &by)?)
+        }
+        B::TaskWait => arg!(0, Task).wait(&vm.interrupt)?,
+        B::TaskIsDone => Value::Bool(arg!(0, Task).is_done()),
+        B::Sleep => {
+            let seconds = arg!(0, Float);
+            let Ok(time) = Duration::try_from_secs_f64(seconds) else {
+                return vm.panic(format!("cannot sleep for {seconds} seconds"));
+            };
+            vm.flush()?;
+            let start = Instant::now();
+            while let Some(left) = time.checked_sub(start.elapsed()).filter(|t| !t.is_zero()) {
+                if vm.interrupt.load(atomic::Ordering::Relaxed) {
+                    return Err(Halt::Exit(130));
+                }
+                std::thread::sleep(left.min(Duration::from_millis(50)));
+            }
+            Value::Unit
+        }
+
         B::StrLen => Value::Int(arg!(0, Str).len() as i64),
         B::StrIsEmpty => Value::Bool(arg!(0, Str).is_empty()),
         B::Trim => Value::str(arg!(0, Str).trim()),
@@ -387,7 +417,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             let (list, by) = (arg!(0, List), arg!(1, Fn));
             let mut keyed = Vec::with_capacity(list.len());
             for item in list.iter() {
-                keyed.push((vm.call(&by, item.clone(), top)?, item.clone()));
+                keyed.push((vm.call(&by, Some(item.clone()), top)?, item.clone()));
             }
             keyed.sort_by(|a, b| order(&a.0, &b.0));
             Value::list(keyed.into_iter().map(|(_, item)| item).collect())
@@ -396,7 +426,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             let (list, by) = (arg!(0, List), arg!(1, Fn));
             let mut out = Vec::with_capacity(list.len());
             for item in list.iter() {
-                out.push(vm.call(&by, item.clone(), top)?);
+                out.push(vm.call(&by, Some(item.clone()), top)?);
             }
             Value::list(out)
         }
@@ -404,7 +434,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             let (list, test) = (arg!(0, List), arg!(1, Fn));
             let mut out = Vec::new();
             for item in list.iter() {
-                if typed!(vm.call(&test, item.clone(), top)?, Bool) {
+                if typed!(vm.call(&test, Some(item.clone()), top)?, Bool) {
                     out.push(item.clone());
                 }
             }
@@ -415,7 +445,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             let wanted = id != B::All;
             let mut found = None;
             for item in list.iter() {
-                if typed!(vm.call(&test, item.clone(), top)?, Bool) == wanted {
+                if typed!(vm.call(&test, Some(item.clone()), top)?, Bool) == wanted {
                     found = Some(item.clone());
                     break;
                 }
@@ -454,7 +484,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             Value::None => Value::None,
             value => {
                 let by = arg!(1, Fn);
-                vm.call(&by, value, top)?
+                vm.call(&by, Some(value), top)?
             }
         },
         B::ToOption => match vm.take(base) {

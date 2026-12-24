@@ -3,10 +3,12 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::bytecode::{Builtin, Op, Program};
 use crate::commands::{self, Host};
+use crate::tasks::{Output, Task};
 use crate::value::{Closure, Data, Failure, Value};
 
 /// Calls inside calls before giving up. Each one costs a few registers.
@@ -15,7 +17,7 @@ const MAX_CALLS: usize = 100_000;
 const MAX_NESTED: u32 = 200;
 
 /// Why a script stopped early.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Halt {
     /// Something the checker could not rule out, such as dividing by zero.
     Panic {
@@ -40,18 +42,24 @@ pub struct Vm<'p> {
     regs: Vec<Value>,
     calls: Vec<Call>,
     nested: u32,
-    out: Box<dyn Write + 'p>,
+    /// Whole lines that are not in `out` yet.
+    lines: Vec<u8>,
+    pub out: Output,
     /// Whether to show each `print` at once, for a person watching.
-    live: bool,
+    pub live: bool,
     /// Where in the script the current instruction is.
     pub pos: u32,
     /// Set from outside to stop the script, as by Ctrl+C.
-    pub interrupt: &'p AtomicBool,
+    pub interrupt: Arc<AtomicBool>,
     pub host: Option<&'p mut dyn Host>,
+    /// Whether this is not the main thread, so the keyboard is not ours.
+    pub in_task: bool,
+    /// Tasks started from here.
+    pub tasks: Vec<Arc<Task>>,
 }
 
-/// For scripts that nothing interrupts.
-static NEVER: AtomicBool = AtomicBool::new(false);
+/// Output is written once it is this long, or somebody needs it.
+const LINES: usize = 8 << 10;
 
 type Run<T> = Result<T, Halt>;
 
@@ -67,12 +75,7 @@ macro_rules! typed {
 pub(crate) use typed;
 
 impl<'p> Vm<'p> {
-    pub fn new(
-        program: &'p Program,
-        args: Vec<String>,
-        out: Box<dyn Write + 'p>,
-        live: bool,
-    ) -> Self {
+    pub fn new(program: &'p Program, args: Vec<String>, out: Output, live: bool) -> Self {
         Self {
             program,
             args,
@@ -80,11 +83,14 @@ impl<'p> Vm<'p> {
             regs: Vec::with_capacity(64),
             calls: Vec::new(),
             nested: 0,
+            lines: Vec::new(),
             out,
             live,
             pos: 0,
-            interrupt: &NEVER,
+            interrupt: Arc::default(),
             host: None,
+            in_task: false,
+            tasks: Vec::new(),
         }
     }
 
@@ -118,22 +124,31 @@ impl<'p> Vm<'p> {
     // Output
 
     pub fn print(&mut self, value: &Value) -> Run<()> {
-        let written = match value {
-            Value::Str(text) => self.out.write_all(text.as_bytes()),
+        match value {
+            Value::Str(text) => self.lines.extend_from_slice(text.as_bytes()),
             value => {
                 let mut text = String::new();
-                value.show(&self.program.shapes, &mut text);
-                self.out.write_all(text.as_bytes())
+                value.show(&self.program.code.shapes, &mut text);
+                self.lines.extend_from_slice(text.as_bytes());
             }
-        };
-        let written = written.and_then(|()| self.out.write_all(b"\n"));
-        self.written(written)?;
-        if self.live { self.flush() } else { Ok(()) }
+        }
+        self.lines.push(b'\n');
+        if self.live || self.lines.len() >= LINES {
+            self.flush()
+        } else {
+            Ok(())
+        }
     }
 
     pub fn flush(&mut self) -> Run<()> {
-        let flushed = self.out.flush();
-        self.written(flushed)
+        if self.lines.is_empty() {
+            return Ok(());
+        }
+        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        let written = out.write_all(&self.lines).and_then(|()| out.flush());
+        drop(out);
+        self.lines.clear();
+        self.written(written)
     }
 
     fn written(&self, result: std::io::Result<()>) -> Run<()> {
@@ -143,6 +158,24 @@ impl<'p> Vm<'p> {
             Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Err(Halt::Exit(141)),
             Err(e) => self.panic(format!("cannot write output: {e}")),
         }
+    }
+
+    // Tasks
+
+    /// Waits for tasks that are still going, unless there is a reason to stop.
+    /// A failure that nobody asked about becomes the result.
+    pub fn finish_tasks(&mut self, result: Run<Value>) -> Run<Value> {
+        let value = result?;
+        if !matches!(value, Value::Err(_)) {
+            for task in std::mem::take(&mut self.tasks) {
+                let seen = task.is_seen();
+                let end = task.wait(&self.interrupt);
+                if !seen && matches!(end, Ok(Value::Err(_)) | Err(_)) {
+                    return end;
+                }
+            }
+        }
+        Ok(value)
     }
 
     // Registers
@@ -162,13 +195,17 @@ impl<'p> Vm<'p> {
     }
 
     /// Calls a closure from a built-in that uses registers up to `top`.
-    pub fn call(&mut self, closure: &Rc<Closure>, arg: Value, top: usize) -> Run<Value> {
+    pub fn call(&mut self, closure: &Rc<Closure>, arg: Option<Value>, top: usize) -> Run<Value> {
         if self.nested == MAX_NESTED {
             return self.panic("closures are nested too deeply");
         }
         self.reserve(top + 2);
-        self.regs[top] = arg;
-        self.regs[top + 1] = Value::Fn(Rc::clone(closure));
+        let mut own = top;
+        if let Some(arg) = arg {
+            self.regs[top] = arg;
+            own += 1;
+        }
+        self.regs[own] = Value::Fn(Rc::clone(closure));
         self.nested += 1;
         let pos = self.pos;
         let result = self.execute(closure.func, top);
@@ -180,9 +217,10 @@ impl<'p> Vm<'p> {
     /// Runs one function to its end, including the script functions it calls.
     fn execute(&mut self, func: u16, base: usize) -> Run<Value> {
         let program = self.program;
+        let shared = &*program.code;
         let floor = self.calls.len();
         let mut func_index = func;
-        let mut func = &program.funcs[func as usize];
+        let mut func = &shared.funcs[func as usize];
         let mut code = func.code.as_slice();
         let mut base = base;
         let mut pc = 0usize;
@@ -240,7 +278,7 @@ impl<'p> Vm<'p> {
                 });
                 base += $base as usize;
                 func_index = $func;
-                func = &program.funcs[func_index as usize];
+                func = &shared.funcs[func_index as usize];
                 code = func.code.as_slice();
                 pc = 0;
                 self.reserve(base + func.regs as usize);
@@ -298,7 +336,7 @@ impl<'p> Vm<'p> {
                     let mut text = String::new();
                     for i in 0..len {
                         let part = std::mem::take(&mut reg!(from + i));
-                        part.show(&program.shapes, &mut text);
+                        part.show(&shared.shapes, &mut text);
                     }
                     reg!(dst) = Value::str(text);
                 }
@@ -434,7 +472,7 @@ impl<'p> Vm<'p> {
                     base: from,
                     shape,
                 } => {
-                    let len = program.shapes[shape as usize].len as usize;
+                    let len = shared.shapes[shape as usize].len as usize;
                     reg!(dst) = if len == 0 {
                         Value::Tag(shape)
                     } else {
@@ -510,7 +548,7 @@ impl<'p> Vm<'p> {
                     base: from,
                     func,
                 } => {
-                    let len = program.funcs[func as usize].captures as usize;
+                    let len = shared.funcs[func as usize].captures as usize;
                     let from = base + from as usize;
                     let captures = self.regs[from..from + len].iter_mut();
                     let captures = captures.map(std::mem::take).collect();
@@ -536,7 +574,7 @@ impl<'p> Vm<'p> {
                 } => {
                     let closure = Rc::clone(typed!(&reg!(callee), Fn));
                     let callee = closure.func;
-                    let params = program.funcs[callee as usize].params;
+                    let params = shared.funcs[callee as usize].params;
                     reg!(at + params) = Value::Fn(closure);
                     enter!(dst, at, callee);
                 }
@@ -552,13 +590,13 @@ impl<'p> Vm<'p> {
                 } => {
                     self.pos = func.pos[pc - 1];
                     self.flush()?;
-                    let plan = &program.commands[index as usize];
+                    let plan = &shared.commands[index as usize];
                     let from = base + at as usize;
                     let args = &self.regs[from..from + plan.args as usize];
                     let result =
                         commands::resolve(plan, args).and_then(|steps| match &mut self.host {
                             Some(host) => host.run(&steps, &self.env, plan.capture),
-                            None => commands::run(&steps, plan.capture, &self.env),
+                            None => commands::run(&steps, plan.capture, &self.env, !self.in_task),
                         });
                     let value = match result {
                         Ok(text) => Value::str(text),
@@ -587,7 +625,7 @@ impl<'p> Vm<'p> {
                         return Ok(value);
                     };
                     func_index = call.func;
-                    func = &program.funcs[func_index as usize];
+                    func = &shared.funcs[func_index as usize];
                     code = func.code.as_slice();
                     pc = call.pc as usize;
                     base = call.base as usize;

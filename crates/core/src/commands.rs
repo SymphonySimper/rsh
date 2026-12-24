@@ -43,13 +43,16 @@ pub fn resolve(plan: &CommandPlan, args: &[Value]) -> Result<Vec<Step>, Failed> 
 }
 
 /// Runs programs joined by pipes. Fails if any of them does.
+///
+/// Without `keyboard`, they find no input instead of the terminal.
 pub fn run(
     steps: &[Step],
     capture: bool,
     env: &BTreeMap<String, String>,
+    keyboard: bool,
 ) -> Result<String, Failed> {
     let mut children: Vec<(String, Child)> = Vec::with_capacity(steps.len());
-    let result = start(steps, capture, env, &mut children);
+    let result = start(steps, capture, env, keyboard, &mut children);
 
     // Wait for whatever started, even if a later program did not.
     let mut failed = None;
@@ -79,11 +82,16 @@ fn start(
     steps: &[Step],
     capture: bool,
     env: &BTreeMap<String, String>,
+    keyboard: bool,
     children: &mut Vec<(String, Child)>,
 ) -> Result<String, Failed> {
     let mut input = None;
     for (i, step) in steps.iter().enumerate() {
         let mut command = step.command(env)?;
+        let reads = |(kind, _): &(Redirect, String)| *kind == Redirect::Read;
+        if i == 0 && !keyboard && !step.redirects.iter().any(reads) {
+            command.stdin(Stdio::null());
+        }
         if let Some(output) = input.take()
             && !step
                 .redirects

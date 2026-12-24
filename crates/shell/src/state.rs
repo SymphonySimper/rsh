@@ -517,7 +517,7 @@ impl Host for State {
         let parts = parts.map(|(i, step)| self.part(step, alone, i == 0, env));
         let parts = parts.collect::<Result<Vec<_>, _>>()?;
         if capture && parts.iter().all(|part| matches!(part, Part::Program(_))) {
-            return rsh_core::run_steps(steps, true, env);
+            return rsh_core::run_steps(steps, true, env, true);
         }
         if let ([step], [Part::Program(command)]) = (steps, parts.as_slice())
             && self.use_pty

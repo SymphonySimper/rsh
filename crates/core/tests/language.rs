@@ -1,17 +1,16 @@
 //! Runs scripts and compares what they print, or the errors they give.
 
-use std::cell::RefCell;
 use std::io::{self, Write};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use rsh_core::{Outcome, check, run};
 
 #[derive(Clone, Default)]
-struct Output(Rc<RefCell<Vec<u8>>>);
+struct Output(Arc<Mutex<Vec<u8>>>);
 
 impl Write for Output {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.0.borrow_mut().extend_from_slice(data);
+        self.0.lock().expect("output").extend_from_slice(data);
         Ok(data.len())
     }
 
@@ -28,7 +27,8 @@ fn execute(src: &str) -> (String, Outcome) {
     let out = Output::default();
     let args = vec!["one".to_owned(), "two".to_owned()];
     let outcome = run(&program, args, Box::new(out.clone()), false);
-    let text = String::from_utf8(out.0.take()).expect("output is text");
+    let text = String::from_utf8(std::mem::take(&mut *out.0.lock().expect("output")))
+        .expect("output is text");
     (text, outcome)
 }
 
@@ -616,5 +616,80 @@ fn links() {
     prints(
         &src.replace("DIR", dir.to_str().expect("text")),
         "true\nreal.txt\ntrue\ntrue\ntrue\nbroken\nlink\nreal.txt\ntrue",
+    );
+}
+
+#[test]
+fn tasks() {
+    prints(
+        r#"
+        struct Page { name: str, words: List<int> }
+        let base = 10;
+        let task = spawn(|| Page { name: "a", words: [base, 2] });
+        let other = spawn(|| { sleep(0.02); Some("x") });
+        print(task.wait());
+        print(task.wait().words.len());
+        print(other.wait() == Some("x") && other.is_done());
+        // Tasks change copies.
+        let mut list = [1];
+        let grown = spawn(|| { let mut mine = list; mine.push(2); mine.len() });
+        list.push(5);
+        list.push(6);
+        print("{grown.wait()} {list.len()}");
+        // Several at once, in order.
+        print([5, 3, 1].par_map(|n| { sleep(n.to_float() / 200.0); n * base }));
+        let failed = spawn(|| $(false));
+        print(failed.wait().is_err());
+        fn twice(x: int) -> int { x * 2 }
+        print([1, 2].par_map(twice));
+        "#,
+        "Page { name: \"a\", words: [10, 2] }\n2\ntrue\n2 3\n[50, 30, 10]\ntrue\n[2, 4]",
+    );
+}
+
+#[test]
+fn tasks_that_fail() {
+    // Nobody asked, but a failure is never lost.
+    fails(
+        "fn f() -> Result<()> { Err(\"broken\") } let _t = spawn(f);",
+        "broken",
+    );
+    fails(
+        "let t = spawn(|| 1 / [0][0]); print(t.wait());",
+        "cannot divide by zero",
+    );
+    fails(
+        "print([1, 0, 2].par_map(|n| 10 / n));",
+        "cannot divide by zero",
+    );
+    fails(
+        "fn f() -> Result<()> { cd(\"/\")?; Ok(()) } spawn(f).wait()?;",
+        "a task cannot change the directory, as all share it",
+    );
+    refuses(
+        "let t = spawn(|| 1); print(\"{t}\");",
+        &["`Task<int>` cannot be shown as text"],
+    );
+}
+
+#[test]
+fn tasks_run_at_the_same_time() {
+    let start = std::time::Instant::now();
+    prints(
+        "let ts = [1, 2, 3, 4].map(|n| spawn(|| { sleep(0.2); n })); for t in ts { print(t.wait()); }",
+        "1\n2\n3\n4",
+    );
+    assert!(start.elapsed().as_millis() < 600, "{:?}", start.elapsed());
+}
+
+#[test]
+fn tasks_print_whole_lines() {
+    let src = "for _i in 0..8 { let _t = spawn(|| for n in 0..500 { print(\"line {n} end\"); }); }";
+    let (text, outcome) = execute(src);
+    assert!(matches!(outcome, Outcome::Done), "{outcome:?}");
+    assert_eq!(text.lines().count(), 4000);
+    assert!(
+        text.lines()
+            .all(|l| l.starts_with("line ") && l.ends_with(" end"))
     );
 }

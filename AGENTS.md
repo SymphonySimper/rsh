@@ -36,6 +36,9 @@ Follow the Linux kernel style:
 - `Some(x)` and `Ok(x)` are stored as plain `x`, so the checker rejects `Option<Option<T>>` and `Result<Result<T>>`. See `value.rs`.
 - Lists and text are shared until changed. Changing one in place must not leave a second copy in a register, or every `push` copies the list.
 
+- Tasks run in threads with a virtual machine each, and values go between them as copies (`tasks.rs`). Values themselves use `Rc`, so that scripts without tasks pay nothing.
+- Only the checker tells `path` and `str` apart. Built-ins that take a path take `str`, which accepts both.
+
 ## Shell
 
 - `line::is_code` decides whether a line is code or a command. A command line is parsed by `core` in its own mode, where `;`, `&&`, `||` and `*` work.

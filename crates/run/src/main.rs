@@ -1,6 +1,6 @@
 //! The minimal rsh script runner.
 
-use std::io::{self, BufWriter, IsTerminal};
+use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 
 use rsh_core::{Diag, Outcome};
@@ -75,7 +75,7 @@ fn main() -> ExitCode {
 
     let stdout = io::stdout();
     let live = stdout.is_terminal();
-    let out = Box::new(BufWriter::new(stdout.lock()));
+    let out = Box::new(stdout);
     let code = match rsh_core::run(&program, args.collect(), out, live) {
         Outcome::Done => 0,
         Outcome::Exit(code) => code,

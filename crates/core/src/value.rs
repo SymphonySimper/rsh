@@ -6,8 +6,10 @@
 
 use std::fmt::Write;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::bytecode::Shape;
+use crate::tasks::Task;
 
 /// Copying a value is cheap: text and lists are shared until changed.
 #[derive(Clone, Debug, Default)]
@@ -25,6 +27,7 @@ pub enum Value {
     Data(Rc<Data>),
     Fn(Rc<Closure>),
     Err(Rc<Failure>),
+    Task(Arc<Task>),
 }
 
 /// A struct, or an enum variant with fields.
@@ -107,6 +110,7 @@ impl Value {
                 Ok(())
             }
             Self::Fn(_) => write!(out, "fn"),
+            Self::Task(_) => write!(out, "task"),
             Self::Err(e) => write!(out, "{}", e.message),
         };
     }
@@ -124,6 +128,7 @@ impl PartialEq for Value {
             (Self::List(a), Self::List(b)) => a == b,
             (Self::Data(a), Self::Data(b)) => a.shape == b.shape && a.fields == b.fields,
             (Self::Err(a), Self::Err(b)) => a.message == b.message && a.code == b.code,
+            (Self::Task(a), Self::Task(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
