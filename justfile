@@ -1,5 +1,6 @@
 target := "x86_64-unknown-linux-gnu"
 bin := "target" / target / "release/rsh-run"
+dev := "cargo run --quiet --package rsh-dev --"
 
 default:
     @just --list
@@ -11,28 +12,27 @@ build:
 
 # Run every test and check; git also does so before a push
 test: hooks
-    scripts/check-repo.sh
     cargo fmt --check
     cargo clippy --workspace --all-targets --quiet -- -D warnings
     cargo test --workspace --quiet
 
 # Check the code for Windows, and run the tests that work in Wine
 test-windows:
-    scripts/windows.sh clippy --workspace --all-targets --quiet -- -D warnings
-    scripts/windows.sh test --quiet -p rsh-core -p rsh-shell --lib --bins
+    {{ dev }} windows clippy --workspace --all-targets --quiet -- -D warnings
+    {{ dev }} windows test --quiet -p rsh-core -p rsh-shell --lib --bins
 
 # Let git check commits
 [private]
 hooks:
-    git config core.hooksPath scripts/hooks
+    {{ dev }} hooks
 
 # Compare speed and memory with bash and dash
 bench: build
-    nix shell nixpkgs#dash nixpkgs#hyperfine nixpkgs#time -c bench/run.sh {{ bin }}
+    nix shell nixpkgs#dash nixpkgs#hyperfine nixpkgs#time -c {{ dev }} bench {{ bin }}
 
 # Build the Windows programs into dist/
 windows:
-    scripts/windows.sh build --release -p rsh-run -p rsh-shell
+    {{ dev }} windows build --release -p rsh-run -p rsh-shell
     mkdir -p dist
     cp target/windows/x86_64-pc-windows-gnu/release/{rsh,rsh-run}.exe dist/
 

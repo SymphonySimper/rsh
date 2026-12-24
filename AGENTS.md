@@ -10,13 +10,14 @@ Performance is the top priority, then memory use: measure every change.
 - `crates/run`: `rsh-run`, the minimal script runner. Nothing interactive goes in here.
 - `crates/shell`: `rsh`, the interactive shell (line editor, completion, `z`, everyday commands).
 - `crates/docs`: `rsh-docs`, which writes the reference pages for `docs/`. Not shipped.
+- `crates/dev`: `rsh-dev`, the tools for working on this: checks, git hooks, cargo for Windows, benchmarks. Not shipped.
 - `docs/`: the documentation site, built with mdBook.
 - `ROADMAP.md`: what is planned, and how it should work.
 - `bench/`: scripts compared with bash and dash.
 
 ## Checks
 
-`just test` checks what a tool can check, and git runs it for each commit before a push. Run it once in a new clone, as that also turns on the git hooks. Never go around a check: no `--no-verify`, and no weaker lint, larger limit or longer list to get something through without asking the user. Clippy's lints are in `Cargo.toml` and `clippy.toml`, and the others in `scripts/check-repo.sh` and `scripts/check-commits.sh`. Each says what to do when it fails.
+`just test` checks what a tool can check, and git runs it for each commit before a push. Run it once in a new clone, as that also turns on the git hooks. Never go around a check: no `--no-verify`, and no weaker lint, larger limit or longer list to get something through without asking the user. Clippy's lints are in `Cargo.toml` and `clippy.toml`, the other rules in `crates/dev/tests/rules.rs`, and those for commit messages in `crates/dev/src/commits.rs`. Each says what to do when it fails.
 
 A new rule belongs here only if no check can enforce it.
 
