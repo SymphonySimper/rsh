@@ -217,6 +217,14 @@ pub enum Redirect {
     Read,
     Write,
     Append,
+    /// `<<<`: the text itself, and not the file with that name.
+    Text,
+}
+
+impl Redirect {
+    pub fn is_input(self) -> bool {
+        matches!(self, Self::Read | Self::Text)
+    }
 }
 
 #[derive(Debug)]

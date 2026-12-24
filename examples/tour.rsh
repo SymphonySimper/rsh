@@ -46,7 +46,7 @@ match load("/nope") {
 }
 let name = "two words; $(rm)";
 $(printf "<%s>\n" {name} {..["x", "y z"]} 'lit*' ~/q)?;
-let up = $(echo {name} | tr a-z A-Z)?;
+let up = $(tr a-z A-Z <<< {name})?;
 print("got {up}");
 if let Some(rest) = up.strip_prefix("TWO ") { print(rest); }
 let code = match $(sh -c "exit 3") { Ok(_) => 0, Err(e) => e.code };

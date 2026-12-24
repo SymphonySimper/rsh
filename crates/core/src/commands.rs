@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 
@@ -88,22 +88,16 @@ fn start(
     let mut input = None;
     for (i, step) in steps.iter().enumerate() {
         let mut command = step.command(env)?;
-        let reads = |(kind, _): &(Redirect, String)| *kind == Redirect::Read;
+        let reads = |(kind, _): &(Redirect, String)| kind.is_input();
         if i == 0 && !keyboard && !step.redirects.iter().any(reads) {
             command.stdin(Stdio::null());
         }
         if let Some(output) = input.take()
-            && !step
-                .redirects
-                .iter()
-                .any(|(kind, _)| *kind == Redirect::Read)
+            && !step.redirects.iter().any(|(kind, _)| kind.is_input())
         {
             command.stdin(Stdio::from(output));
         }
-        let to_file = step
-            .redirects
-            .iter()
-            .any(|(kind, _)| *kind != Redirect::Read);
+        let to_file = step.redirects.iter().any(|(kind, _)| !kind.is_input());
         if (i + 1 < steps.len() || capture) && !to_file {
             command.stdout(Stdio::piped());
         }
@@ -127,7 +121,7 @@ impl Step {
         command.args(&self.args).envs(env);
         for (kind, path) in &self.redirects {
             let file = open(*kind, path)?;
-            if *kind == Redirect::Read {
+            if kind.is_input() {
                 command.stdin(file);
             } else {
                 command.stdout(file);
@@ -146,14 +140,39 @@ impl Step {
     }
 }
 
-/// Opens the file of a redirect.
+/// Opens the file of a redirect, or the text of `<<<`.
 pub fn open(kind: Redirect, path: &str) -> Result<File, Failed> {
     let opened = match kind {
+        Redirect::Text => return feed(path).map_err(|e| (format!("cannot pass text: {e}"), 1)),
         Redirect::Read => File::open(path),
         Redirect::Write => File::create(path),
         Redirect::Append => OpenOptions::new().append(true).create(true).open(path),
     };
     opened.map_err(|e| (format!("cannot open `{path}`: {}", reason(&e)), 1))
+}
+
+/// A pipe with text in it, which ends with a new line as from any program.
+fn feed(text: &str) -> std::io::Result<File> {
+    /// Fits in the pipe of every system, so nobody has to read it first.
+    const SMALL: usize = 4096;
+    let (reader, mut writer) = std::io::pipe()?;
+    let mut text = text.to_owned();
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let small = text.len() <= SMALL;
+    // A program that stops reading early is fine.
+    let mut write = move || drop(writer.write_all(text.as_bytes()));
+    if small {
+        write();
+    } else {
+        std::thread::Builder::new().spawn(write)?;
+    }
+    #[cfg(unix)]
+    let file = File::from(std::os::fd::OwnedFd::from(reader));
+    #[cfg(windows)]
+    let file = File::from(std::os::windows::io::OwnedHandle::from(reader));
+    Ok(file)
 }
 
 fn prepare(stage: &StagePlan, args: &[Value]) -> Result<Step, Failed> {

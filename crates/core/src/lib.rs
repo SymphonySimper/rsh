@@ -10,6 +10,7 @@ mod bytecode;
 mod commands;
 mod compile;
 mod diag;
+pub mod files;
 mod glob;
 mod lexer;
 mod parser;

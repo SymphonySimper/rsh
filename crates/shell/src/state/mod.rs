@@ -340,14 +340,8 @@ impl Host for State {
         let mut input: Option<PipeReader> = None;
         let pipe = || io::pipe().map_err(|e| (format!("cannot make a pipe: {e}"), 1));
         for (i, (step, part)) in steps.iter().zip(parts).enumerate() {
-            let from_file = step
-                .redirects
-                .iter()
-                .any(|(kind, _)| *kind == Redirect::Read);
-            let to_file = step
-                .redirects
-                .iter()
-                .any(|(kind, _)| *kind != Redirect::Read);
+            let from_file = step.redirects.iter().any(|(kind, _)| kind.is_input());
+            let to_file = step.redirects.iter().any(|(kind, _)| !kind.is_input());
             let from = input.take().filter(|_| !from_file);
             let mut to = None;
             if i + 1 < steps.len() {

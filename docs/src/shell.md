@@ -4,15 +4,16 @@
 
 ```text
 ~/projects
-> let name = "world";
+> let name = "new project";
 ~/projects
-> echo hello {name}
-hello world
+> mkdir {name}
 ~/projects
-> ls *.txt | search notes && echo found
+> ls *.txt | search notes
 ```
 
 A line is code if it starts like code, as in `let`, `for` or `name(...)`. Everything else is a command. In a command, `{...}` puts in the value of an expression. It is always one argument, whatever is in it.
+
+There is no `echo`: `print("hello")` works here as in a script, and `<<<` passes text to a program, as in `sort <<< {text}`.
 
 ## The prompt
 

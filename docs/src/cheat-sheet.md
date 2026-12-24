@@ -29,7 +29,7 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 | Add to it | `items+=(c)` | `set -a items c` | `items.push("c");` |
 | Take one | `${items[0]}` | `$items[1]` | `items[0]` |
 | Count | `${#items[@]}` | `count $items` | `items.len()` |
-| Pass each as an argument | `ls "${list[@]}"` | `ls $list` | `$(ls {..list})?;` |
+| Pass each as an argument | `git add "${list[@]}"` | `git add $list` | `$(git add {..list})?;` |
 | Is something in it | `[[ " ${items[*]} " == *" a "* ]]` | `contains a $items` | `items.contains("a")` |
 
 ## Conditions and loops
@@ -54,11 +54,12 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 | --- | --- | --- | --- |
 | Run one | `make all` | `make all` | `$(make all)?;` |
 | Keep its output | `out=$(date)` | `set out (date)` | `let out = $(date)?;` |
-| Pass a variable as one argument | `cat "$file"` | `cat $file` | `$(cat {file})?;` |
+| Pass a variable as one argument | `less "$file"` | `less $file` | `$(less {file})?;` |
 | Stop at the first failure | `set -euo pipefail` | no such option | always happens, with a question mark after the command |
 | Go on after a failure | `make \|\| true` | `make; or true` | `let _done = $(make).is_ok();` |
 | The exit status | `$?` | `$status` | `match $(make) { Ok(_) => 0, Err(e) => e.code }` |
-| Pipe | `ls \| wc -l` | `ls \| wc -l` | `$(ls \| wc -l)?;` |
+| Pipe | `git log \| wc -l` | `git log \| wc -l` | `$(git log \| wc -l)?;` |
+| Pass text to a program | `tr a-z A-Z <<< "$text"` | `echo $text \| tr a-z A-Z` | `$(tr a-z A-Z <<< {text})?` |
 | Write output to a file | `date > "$file"` | `date > $file` | `$(date > {file})?;` |
 | Is it installed | `command -v git` | `type -q git` | `program::has("git")` |
 | Run in the background | `make &` | `make &` | `let _t = task::spawn(\|\| $(make));` |
@@ -92,10 +93,10 @@ Here you type commands without `$(...)`, as in the others.
 | To | bash | fish | rsh |
 | --- | --- | --- | --- |
 | Run a program | `git status` | `git status` | `git status` |
-| Use a variable | `echo "$name"` | `echo $name` | `echo {name}` |
+| Use a variable | `ls "$name"` | `ls $name` | `ls {name}` |
 | Use output as an argument | `cd "$(ls \| fzf)"` | `cd (ls \| fzf)` | `cd {$(ls \| pick)?}` |
 | Only if it worked | `make && ./app` | `make && ./app` | `make && ./app` |
-| Only if it failed | `make \|\| echo no` | `make \|\| echo no` | `make \|\| echo no` |
+| Only if it failed | `make \|\| git status` | `make \|\| git status` | `make \|\| git status` |
 | Files that match | `ls *.txt` | `ls *.txt` | `ls *.txt` |
 | Go back | `cd -` | `cd -` | `cd -` |
 | Jump to a directory | with zoxide: `z api` | with zoxide: `z api` | `z api` |

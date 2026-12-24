@@ -83,12 +83,18 @@ pub const GROUPS: &[Group] = reference! {
         glob(pattern);
         /// Creates a directory, and those around it. Having it already is fine.
         mkdir(dir);
+        /// Creates an empty file, or marks one as changed now.
+        touch(file);
         /// Deletes a file or an empty directory. Deletes links, not what they lead to.
         rm(path);
         /// Deletes a file, or a directory with everything in it.
+        ///
+        /// Refuses a directory that holds your home or the current directory.
         rm_all(path);
-        /// Copies a file. If the target is a directory, the copy goes inside it.
+        /// Copies a file, but not a directory. If the target is a directory, the copy goes inside it.
         cp(from, to);
+        /// Copies a file, or a directory with everything in it.
+        cp_all(from, to);
         /// Moves or renames. If the target is a directory, the file goes inside it.
         mv(from, to);
         /// Makes a symbolic link at `link` that leads to `target`.

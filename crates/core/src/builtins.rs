@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::bytecode::Builtin as B;
 use crate::commands::{find_program, reason};
+use crate::files::{self, Full};
 use crate::value::{Data, Failure, Value};
 use crate::vm::{Halt, Vm, compare, typed};
 use crate::{glob, paths, tasks};
@@ -28,6 +29,16 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             match $result {
                 Ok(()) => Value::Unit,
                 Err(e) => vm.failure(format!("{}: {}", format!($($message)*), reason(&e)), 1),
+            }
+        };
+    }
+
+    /// Something done to files, which says itself what went wrong.
+    macro_rules! changed {
+        ($result:expr) => {
+            match $result {
+                Ok(()) => Value::Unit,
+                Err((message, code)) => vm.failure(message, code),
             }
         };
     }
@@ -153,45 +164,16 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         }
         B::Exists => Value::Bool(Path::new(arg!(0, Str).as_str()).exists()),
         B::IsDir => Value::Bool(Path::new(arg!(0, Str).as_str()).is_dir()),
-        B::Mkdir => {
-            let path = arg!(0, Str);
-            done!(fs::create_dir_all(path.as_str()), "cannot create `{path}`")
-        }
-        B::Rm => {
-            let path = arg!(0, Str);
-            let is_dir = fs::symlink_metadata(path.as_str()).is_ok_and(|m| m.is_dir());
-            if is_dir {
-                done!(fs::remove_dir(path.as_str()), "cannot remove `{path}`")
-            } else {
-                done!(fs::remove_file(path.as_str()), "cannot remove `{path}`")
-            }
-        }
-        B::RmAll => {
-            let path = arg!(0, Str);
-            let is_dir = fs::symlink_metadata(path.as_str()).is_ok_and(|m| m.is_dir());
-            if is_dir {
-                done!(fs::remove_dir_all(path.as_str()), "cannot remove `{path}`")
-            } else {
-                done!(fs::remove_file(path.as_str()), "cannot remove `{path}`")
-            }
-        }
+        B::Mkdir => changed!(files::create_dir(&arg!(0, Str))),
+        B::Touch => changed!(files::touch(&arg!(0, Str))),
+        B::Rm => changed!(files::remove(&arg!(0, Str), Full::Refuse("fs::rm_all"))),
+        B::RmAll => changed!(files::remove(&arg!(0, Str), Full::Include)),
         B::Cp => {
-            let (from, to) = (arg!(0, Str), arg!(1, Str));
-            let copied = copy(&from, &target(&from, &to));
-            done!(copied, "cannot copy `{from}` to `{to}`")
+            let full = Full::Refuse("fs::cp_all");
+            changed!(files::copy(&arg!(0, Str), &arg!(1, Str), full))
         }
-        B::Mv => {
-            let (from, to) = (arg!(0, Str), arg!(1, Str));
-            let target = target(&from, &to);
-            let moved = match fs::rename(from.as_str(), &target) {
-                // Another disk: copy the file over instead.
-                Err(e) if e.kind() == ErrorKind::CrossesDevices => {
-                    copy(&from, &target).and_then(|()| fs::remove_file(from.as_str()))
-                }
-                moved => moved,
-            };
-            done!(moved, "cannot move `{from}` to `{to}`")
-        }
+        B::CpAll => changed!(files::copy(&arg!(0, Str), &arg!(1, Str), Full::Include)),
+        B::Mv => changed!(files::rename(&arg!(0, Str), &arg!(1, Str))),
         B::Glob => {
             let pattern = arg!(0, Str);
             match glob::find(&pattern) {
@@ -573,23 +555,4 @@ fn list_dir(path: &str) -> io::Result<Vec<Value>> {
         Value::Data(Rc::new(Data { shape: 0, fields }))
     });
     Ok(entries.collect())
-}
-
-/// Copying or moving to a directory puts the file inside it.
-fn target(from: &str, to: &str) -> std::path::PathBuf {
-    let to = Path::new(to);
-    match Path::new(from).file_name() {
-        Some(name) if to.is_dir() => to.join(name),
-        _ => to.to_owned(),
-    }
-}
-
-fn copy(from: &str, to: &Path) -> io::Result<()> {
-    // Copying a file onto itself would empty it.
-    if let (Ok(a), Ok(b)) = (fs::canonicalize(from), fs::canonicalize(to))
-        && a == b
-    {
-        return Err(io::Error::other("they are the same file"));
-    }
-    fs::copy(from, to).map(|_| ())
 }

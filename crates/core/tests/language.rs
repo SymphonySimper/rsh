@@ -451,7 +451,7 @@ fn refuses_wrong_types() {
 fn refuses_unhandled_errors() {
     let message = "this `Result` is not handled: it may be an error";
     refuses("fs::rm(\"x\");", &[message]);
-    refuses("$(ls);", &[message]);
+    refuses("$(true);", &[message]);
     refuses("fn f() { fs::mkdir(\"x\"); } f();", &[message]);
     refuses(
         "print(fs::read(\"x\"));",
@@ -503,8 +503,8 @@ fn syntax_errors() {
     refuses("println!(\"a\");", &["rsh has no macros"]);
     refuses("print(1 < 2 < 3);", &["comparisons cannot be chained"]);
     refuses("if true {", &["this `{` is never closed"]);
-    refuses("$(rm *.o)?;", &["`*` does not expand inside `$(...)`"]);
-    refuses("$(echo $HOME)?;", &["`$` does not work inside `$(...)`"]);
+    refuses("$(gcc *.o)?;", &["`*` does not expand inside `$(...)`"]);
+    refuses("$(printf $HOME)?;", &["`$` does not work inside `$(...)`"]);
     refuses(
         "$(make 2> log)?;",
         &["numbered redirects are not supported"],
@@ -543,6 +543,28 @@ fn commands() {
     );
     let program = check("$(rsh-no-such-program)?; $(sh)?;").expect("valid");
     assert_eq!(rsh_core::missing_programs(&program).len(), 1);
+}
+
+#[test]
+fn text_for_programs() {
+    prints("let t = \"b a\"; print($(tr ab xy <<< {t})?);", "y x");
+    let large = "let t = \"0123456789\".repeat(50000); print($(wc -c <<< {t})?.trim());";
+    prints(large, "500001");
+    // One that does not read it all.
+    prints("$(true <<< {\"x\".repeat(500000)})?;", "");
+}
+
+#[test]
+fn keeps_shell_commands_out() {
+    refuses(
+        "$(cp a b)?; $(git log | cat)?;",
+        &[
+            "`cp` is a command of the shell, not for scripts",
+            "`cat` is a command of the shell, not for scripts",
+        ],
+    );
+    // By a name in braces, it is the program.
+    refuses("$({\"cp\"} a b)?;", &[]);
 }
 
 #[test]
@@ -653,7 +675,7 @@ fn links() {
         let broken = dir / "broken";
         print(broken.is_symlink() && !broken.exists() && broken.resolve().is_err());
         for entry in fs::ls(dir)? { print(entry.path.relative_to(dir)?); }
-        print($(ls {dir / "real.txt"})? == (dir / "real.txt").to_str());
+        print($(printf %s {dir / "real.txt"})? == (dir / "real.txt").to_str());
         fs::rm_all(dir)?;
     "#;
     prints(

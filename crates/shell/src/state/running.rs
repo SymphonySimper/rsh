@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
-use rsh_core::{Failed, Redirect, Step, find_program};
+use rsh_core::{Failed, Step, find_program};
 
 use crate::commands::COMMANDS;
 use crate::files::{Args, Io};
@@ -25,10 +25,7 @@ impl State {
         env: &BTreeMap<String, String>,
     ) -> Result<Part, Failed> {
         let name = step.program.as_str();
-        let from_file = step
-            .redirects
-            .iter()
-            .any(|(kind, _)| *kind == Redirect::Read);
+        let from_file = step.redirects.iter().any(|(kind, _)| kind.is_input());
         let has_input = !first || from_file;
         if let Some(text) = self.text(name, &step.args, env) {
             return text.map(Part::Text);
@@ -212,5 +209,12 @@ pub(super) fn finish(helpers: Vec<Helper>) -> Result<(), Failed> {
 
 pub(super) fn resolve(name: &str, env: &BTreeMap<String, String>) -> Result<PathBuf, Failed> {
     let path = env.get("PATH").map(String::as_str);
-    find_program(name, path).ok_or_else(|| (format!("program `{name}` not found"), 127))
+    find_program(name, path).ok_or_else(|| {
+        // Many expect it, but only some systems have a program for it.
+        let hint = match name {
+            "echo" => ": use `print(...)`, or `program <<< {text}`",
+            _ => "",
+        };
+        (format!("program `{name}` not found{hint}"), 127)
+    })
 }

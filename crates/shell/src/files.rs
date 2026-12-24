@@ -5,11 +5,13 @@
 //! program of the same name instead, if there is one.
 
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
+pub use rsh_core::files::fail;
+use rsh_core::files::{self, Full};
 use rsh_core::{Failed, reason};
 use unicode_width::UnicodeWidthStr;
 
@@ -49,16 +51,12 @@ pub fn parse<'a>(name: &str, args: &'a [String]) -> Option<Result<Args<'a>, Stri
             Some(letters) if !letters.is_empty() && !only_rest => {
                 if letters.chars().all(|c| known.contains(c)) {
                     flags.extend(letters.chars());
-                } else if name == "echo" {
-                    rest.push(arg.as_str());
                 } else {
                     return Some(Err(format!("`{name}` does not know the option `{arg}`")));
                 }
             }
-            _ => rest.push(arg),
+            _ => rest.push(arg.as_str()),
         }
-        // After its first word, `echo` shows everything as it is.
-        only_rest |= name == "echo" && !rest.is_empty();
     }
     Some(Ok(Args { flags, rest }))
 }
@@ -74,18 +72,12 @@ pub fn run(name: &str, args: &Args, io: &mut Io) -> Result<(), Failed> {
     let result = match name {
         "ls" => ls(args, io),
         "cat" => cat(args, io),
-        "echo" => {
-            let end = if args.has('n') { "" } else { "\n" };
-            write!(io.out, "{}{end}", args.rest.join(" ")).map_err(output)
-        }
         "pwd" => match std::env::current_dir() {
             Ok(dir) => writeln!(io.out, "{}", dir.display()).map_err(output),
             Err(e) => Err(fail("find", ".", &e)),
         },
-        "mkdir" => each(args, |path| {
-            fs::create_dir_all(path).map_err(|e| fail("create", path, &e))
-        }),
-        "touch" => each(args, touch),
+        "mkdir" => each(args, files::create_dir),
+        "touch" => each(args, files::touch),
         "rm" => each(args, |path| remove(path, args)),
         "cp" => transfer(args, false),
         "mv" => transfer(args, true),
@@ -109,11 +101,6 @@ pub fn output(e: io::Error) -> Failed {
         return (PIPE_CLOSED.to_owned(), 1);
     }
     (format!("cannot write: {}", reason(&e)), 1)
-}
-
-pub fn fail(what: &str, path: impl AsRef<Path>, e: &io::Error) -> Failed {
-    let path = path.as_ref().display();
-    (format!("cannot {what} `{path}`: {}", reason(e)), 1)
 }
 
 pub fn check_interrupt(io: &Io) -> Result<(), Failed> {
@@ -165,44 +152,20 @@ fn cat(args: &Args, io: &mut Io) -> Result<(), Failed> {
     })
 }
 
-fn touch(path: &str) -> Result<(), Failed> {
-    let file = fs::OpenOptions::new().create(true).append(true).open(path);
-    let file = file.map_err(|e| fail("create", path, &e))?;
-    let changed = file.set_modified(SystemTime::now());
-    changed.map_err(|e| fail("change", path, &e))
+/// Options that include whole directories.
+fn full(args: &Args, instead: &'static str) -> Full {
+    if args.has('r') || args.has('R') {
+        Full::Include
+    } else {
+        Full::Refuse(instead)
+    }
 }
 
 fn remove(path: &str, args: &Args) -> Result<(), Failed> {
-    let info = match fs::symlink_metadata(path) {
-        Ok(info) => info,
-        Err(e) if e.kind() == io::ErrorKind::NotFound && args.has('f') => return Ok(()),
-        Err(e) => return Err(fail("delete", path, &e)),
-    };
-    if !info.is_dir() {
-        let gone = fs::remove_file(path);
-        // On Windows, a link to a directory counts as one.
-        let gone = gone.or_else(|e| {
-            if info.is_symlink() {
-                fs::remove_dir(path)
-            } else {
-                Err(e)
-            }
-        });
-        return gone.map_err(|e| fail("delete", path, &e));
+    if args.has('f') && fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
+        return Ok(());
     }
-    if !args.has('r') && !args.has('R') {
-        return Err((format!("`{path}` is a directory: use `rm -r`"), 1));
-    }
-    let full = fs::canonicalize(path).map_err(|e| fail("delete", path, &e))?;
-    let holds = |dir: Option<PathBuf>| {
-        let dir = dir.and_then(|dir| dir.canonicalize().ok());
-        dir.is_some_and(|dir| dir.starts_with(&full))
-    };
-    if holds(std::env::home_dir()) || holds(std::env::current_dir().ok()) {
-        let message = format!("`{path}` holds your home or current directory, so it stays");
-        return Err((message, 1));
-    }
-    fs::remove_dir_all(path).map_err(|e| fail("delete", path, &e))
+    files::remove(path, full(args, "rm -r"))
 }
 
 /// Copies or moves to a new name, or into a directory.
@@ -211,108 +174,17 @@ fn transfer(args: &Args, take: bool) -> Result<(), Failed> {
     let Some((target, sources)) = args.rest.split_last().filter(|(_, s)| !s.is_empty()) else {
         return Err((format!("say what to {what}, then where to"), 2));
     };
-    let into = Path::new(target).is_dir();
-    if sources.len() > 1 && !into {
+    if sources.len() > 1 && !Path::new(target).is_dir() {
         return Err((format!("`{target}` is not a directory"), 1));
     }
     let sources = Args {
         flags: Vec::new(),
         rest: sources.to_vec(),
     };
-    each(&sources, |source| {
-        let from = Path::new(source);
-        let mut to = PathBuf::from(target);
-        if into {
-            let full = fs::canonicalize(from).map_err(|e| fail(what, source, &e))?;
-            let name = from.file_name().or(full.file_name());
-            to.push(name.unwrap_or_default());
-        }
-        let info = fs::symlink_metadata(from).map_err(|e| fail(what, source, &e))?;
-        // Copying a file onto itself would empty it.
-        let same = |a: &Path, b: &Path| {
-            let same = fs::canonicalize(a).ok().zip(fs::canonicalize(b).ok());
-            same.is_some_and(|(a, b)| a == b)
-        };
-        // `mv readme README`, where the system sees one name for both.
-        let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
-        let renames_case = take && from.file_name() != to.file_name() && lower(from) == lower(&to);
-        if same(from, &to) && !renames_case {
-            return Err((format!("`{source}` and `{}` are the same", to.display()), 1));
-        }
-        if info.is_dir() && inside(&to, from) {
-            return Err((format!("cannot {what} `{source}` into itself"), 1));
-        }
-        if take {
-            match fs::rename(from, &to) {
-                Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
-                other => return other.map_err(|e| fail(what, source, &e)),
-            }
-        } else if info.is_dir() && !args.has('r') && !args.has('R') {
-            return Err((format!("`{source}` is a directory: use `cp -r`"), 1));
-        }
-        copy(from, &to, take)?;
-        if take {
-            let gone = if info.is_dir() {
-                fs::remove_dir_all(from)
-            } else {
-                fs::remove_file(from)
-            };
-            gone.map_err(|e| fail("delete", source, &e))?;
-        }
-        Ok(())
+    each(&sources, |source| match take {
+        true => files::rename(source, target),
+        false => files::copy(source, target, full(args, "cp -r")),
     })
-}
-
-/// Whether a path, which may not exist yet, is in a directory.
-fn inside(path: &Path, dir: &Path) -> bool {
-    let Ok(dir) = fs::canonicalize(dir) else {
-        return false;
-    };
-    let path = std::path::absolute(path).unwrap_or_default();
-    let exists = path.ancestors().find_map(|p| fs::canonicalize(p).ok());
-    exists.is_some_and(|path| path.starts_with(dir))
-}
-
-/// `links`: copy links themselves, and not what they lead to.
-fn copy(from: &Path, to: &Path, links: bool) -> Result<(), Failed> {
-    let info = if links {
-        fs::symlink_metadata(from)
-    } else {
-        fs::metadata(from)
-    };
-    let info = info.map_err(|e| fail("copy", from, &e))?;
-    if info.is_symlink() {
-        return link(from, to).map_err(|e| fail("copy", from, &e));
-    }
-    if !info.is_dir() {
-        return fs::copy(from, to)
-            .map(drop)
-            .map_err(|e| fail("copy", from, &e));
-    }
-    if !to.is_dir() {
-        fs::create_dir(to).map_err(|e| fail("create", to, &e))?;
-    }
-    for entry in fs::read_dir(from).map_err(|e| fail("read", from, &e))? {
-        let entry = entry.map_err(|e| fail("read", from, &e))?;
-        // Links inside a directory could lead anywhere, even back to it.
-        copy(&entry.path(), &to.join(entry.file_name()), true)?;
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn link(from: &Path, to: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(fs::read_link(from)?, to)
-}
-
-#[cfg(windows)]
-fn link(from: &Path, to: &Path) -> io::Result<()> {
-    let target = fs::read_link(from)?;
-    if from.is_dir() {
-        std::os::windows::fs::symlink_dir(target, to)
-    } else {
-        std::os::windows::fs::symlink_file(target, to)
-    }
 }
 
 struct Entry {
@@ -532,7 +404,7 @@ mod tests {
         bad("cp", &["@a", "@c"], "use `cp -r`");
         bad("cp", &["-r", "@a", "@a/b/c"], "into itself");
         bad("mv", &["@a", "@a/b"], "into itself");
-        bad("rm", &["@a"], "use `rm -r`");
+        bad("rm", &["@a"], "is not empty: use `rm -r`");
         bad("rm", &["@none"], "cannot delete");
         bad("rm", &["-z", "@a"], "does not know the option `-z`");
         assert_eq!(run("cat", &["@a/x"]), Ok("text".to_owned()));

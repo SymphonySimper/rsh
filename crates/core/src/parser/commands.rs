@@ -72,6 +72,9 @@ impl<'s> Parser<'s> {
                     let kind = if rest.starts_with(">>") {
                         self.lexer.pos += 1;
                         Redirect::Append
+                    } else if rest.starts_with("<<<") {
+                        self.lexer.pos += 2;
+                        Redirect::Text
                     } else if c == '>' {
                         Redirect::Write
                     } else {
@@ -83,7 +86,7 @@ impl<'s> Parser<'s> {
                     }
                     let word = self.word()?;
                     if word.parts.is_empty() {
-                        return Err(Diag::new(here, "expected a file name after this"));
+                        return Err(Diag::new(here, "expected a file or text after this"));
                     }
                     stage.redirects.push((kind, word));
                 }

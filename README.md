@@ -54,12 +54,11 @@ rsh-run -c 'print(1 + 1);'
 
 ```
 ~
-> let name = "world";
+> let name = "new project";
 ~
-> echo hello {name}
-hello world
+> mkdir {name}
 ~
-> ls *.txt | search notes && echo found
+> ls *.txt | search notes
 ```
 
 - **Completion**: Tab completes programs, files, options with descriptions from man pages, `git` branches, variables and methods. Without man pages, as on Windows, `learn cargo build` reads the options from `cargo build --help`.

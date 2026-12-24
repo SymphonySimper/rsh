@@ -1,8 +1,9 @@
 //! `$(...)`.
 
-use crate::ast::{Command, Redirect, Word, WordPart};
+use crate::ast::{Command, Word, WordPart};
 use crate::bytecode::{CommandPlan, Op, PlanPart, PlanWord, Reg, StagePlan};
 use crate::diag::{Diag, Span};
+use crate::signatures;
 use crate::types::Type;
 
 use super::Compiler;
@@ -21,6 +22,7 @@ impl<'s> Compiler<'s> {
             for stage in &command.stages {
                 let program = &stage.words[0];
                 if let [WordPart::Text(name)] = program.parts.as_slice() {
+                    c.check_program(name, program.span);
                     c.needs.push((name.clone(), program.span));
                 }
                 let words = stage.words.iter().map(|w| c.word(w, base)).collect();
@@ -33,7 +35,7 @@ impl<'s> Compiler<'s> {
             // Output sent to a file is not available to the script.
             let to_file = command.stages.last().is_some_and(|stage| {
                 let mut redirects = stage.redirects.iter();
-                redirects.any(|(kind, _)| *kind != Redirect::Read)
+                redirects.any(|(kind, _)| !kind.is_input())
             });
             let index = c.commands.len() as u16;
             let args = c.frame().next - base;
@@ -45,6 +47,25 @@ impl<'s> Compiler<'s> {
             c.emit(Op::Command { dst, base, index }, span);
             Type::result(if capture { Type::Str } else { Type::Unit })
         })
+    }
+
+    /// Commands of the shell are only short for functions, which a script calls
+    /// itself. The programs with these names are slow to start, and missing on
+    /// Windows.
+    fn check_program(&mut self, name: &str, span: Span) {
+        let known = signatures::COMMANDS.iter().find(|(own, _)| *own == name);
+        let Some((_, function)) = known.filter(|_| self.given.is_none()) else {
+            return;
+        };
+        let mut help = format!("use `{function}(...)`");
+        if name == "echo" {
+            help += ", or `program <<< {text}` to pass text to a program";
+        }
+        let diag = Diag::new(
+            span,
+            format!("`{name}` is a command of the shell, not for scripts"),
+        );
+        self.diags.push(diag.help(help));
     }
 
     fn word(&mut self, word: &Word<'s>, base: Reg) -> PlanWord {

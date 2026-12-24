@@ -44,10 +44,9 @@ pub const COMMANDS: [(&str, &str, &str); 10] = [
 ];
 
 /// Name, options and description of commands that work with files.
-pub const FILES: [(&str, &str, &str); 12] = [
+pub const FILES: [(&str, &str, &str); 11] = [
     ("ls", "alh1", "List files. -a: hidden too, -l: details"),
     ("cat", "", "Show files"),
-    ("echo", "n", "Show text. -n: without a new line"),
     ("pwd", "", "Show the current directory"),
     ("mkdir", "p", "Create directories, with their parents"),
     ("touch", "", "Create files, or mark them as changed now"),

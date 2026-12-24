@@ -27,14 +27,29 @@ pub const MODULES: &[(&str, &[&str])] = &[
     (
         "fs",
         &[
-            "read", "write", "append", "ls", "glob", "mkdir", "rm", "rm_all", "cp", "mv",
-            "symlink", "cwd", "cd",
+            "read", "write", "append", "ls", "glob", "mkdir", "touch", "rm", "rm_all", "cp",
+            "cp_all", "mv", "symlink", "cwd", "cd",
         ],
     ),
     ("io", &["input"]),
     ("program", &["has"]),
     ("task", &["spawn"]),
     ("time", &["sleep"]),
+];
+
+/// The commands of the shell that are short for a function. Scripts call the
+/// function.
+pub const COMMANDS: &[(&str, &str)] = &[
+    ("cat", "fs::read"),
+    ("cd", "fs::cd"),
+    ("cp", "fs::cp"),
+    ("echo", "print"),
+    ("ls", "fs::ls"),
+    ("mkdir", "fs::mkdir"),
+    ("mv", "fs::mv"),
+    ("pwd", "fs::cwd"),
+    ("rm", "fs::rm"),
+    ("touch", "fs::touch"),
 ];
 
 /// What is in a module, or what needs no module if there is no name.
@@ -155,9 +170,11 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
         ("fs", "ls") => (vec![Str], Type::result(Type::list(ENTRY)), B::Ls),
         ("fs", "glob") => (vec![Str], Type::result(Type::list(Path)), B::Glob),
         ("fs", "mkdir") => (vec![Str], done(), B::Mkdir),
+        ("fs", "touch") => (vec![Str], done(), B::Touch),
         ("fs", "rm") => (vec![Str], done(), B::Rm),
         ("fs", "rm_all") => (vec![Str], done(), B::RmAll),
         ("fs", "cp") => (vec![Str, Str], done(), B::Cp),
+        ("fs", "cp_all") => (vec![Str, Str], done(), B::CpAll),
         ("fs", "mv") => (vec![Str, Str], done(), B::Mv),
         ("fs", "symlink") => (vec![Str, Str], done(), B::Symlink),
         ("fs", "cwd") => (vec![], Type::result(Path), B::Cwd),
