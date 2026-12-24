@@ -11,6 +11,7 @@ mod history;
 mod later;
 mod line;
 mod man;
+mod project;
 mod prompt;
 mod search;
 mod state;
@@ -25,7 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
-use rsh_core::{Diag, Failed, Link, Outcome, Rejected, Session};
+use rsh_core::{Diag, Failed, Link, NOT_VALID, Outcome, Rejected, Session};
 
 use complete::{Completer, Completions};
 use editor::Read;
@@ -38,9 +39,6 @@ Usage: rsh [--version]
 
 The interactive shell. To run a script, use `rsh-run <script>`.
 ";
-
-/// The status of a line that did not pass its checks.
-const NOT_VALID: i32 = 2;
 
 struct Shell {
     session: Session,
@@ -62,6 +60,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some(tasks::FLAG) => return run_task(),
+        Some(project::FLAG) => return run_project(),
         Some(_) => {
             eprint!("{USAGE}");
             return ExitCode::from(2);
@@ -75,6 +74,22 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Runs a command of a project, for a shell that needs its output elsewhere.
+#[expect(clippy::disallowed_methods, reason = "the end of this process")]
+fn run_project() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let status = match project::run(&args, &BTreeMap::new(), None) {
+        Ok(()) => 0,
+        Err((message, status)) => {
+            if !message.is_empty() {
+                eprintln!("error: {message}");
+            }
+            status
+        }
+    };
+    std::process::exit(status)
 }
 
 /// Runs a line in the background, for a shell that has sent it.

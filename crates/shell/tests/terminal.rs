@@ -290,6 +290,41 @@ fn runs_the_program_after_a_caret() {
 }
 
 #[test]
+fn runs_the_commands_of_a_project() {
+    let t = Terminal::new("run");
+    let file = t.dir.join("home/run.rsh");
+    let text = r#"use std::fs;
+enum Os { Linux, Windows }
+/// Build it
+pub fn build(os: Os, fast: bool) { print("built {os} {fast} {path("notes.txt").exists()}"); }
+pub fn fail() -> Result<()> { $(sh -c "exit 3")?; Ok(()) }
+pub fn wait() { let _r = $(sleep 60); print("went on"); }
+"#;
+    assert!(t.run("run").contains("there is no `run.rsh` here"));
+    fs::write(&file, text).expect("a file");
+    fs::create_dir_all(t.dir.join("home/sub")).expect("a directory");
+    t.run("cd sub");
+    assert!(t.run("run").contains("build <os> [--fast]  Build it"));
+    assert_eq!(t.run("run build linux --fast"), "built Linux true true");
+    assert!(t.run("pwd").ends_with("sub"));
+    assert_eq!(t.run("run build linux | cat"), "built Linux false true");
+    assert_eq!(t.run("print($(run build linux)?.len())"), "22");
+    assert!(t.run("run build --fats").contains("did you mean `--fast`?"));
+    assert!(t.run("run fail").contains("`sh` failed with status 3"));
+    assert_eq!(t.run("shell::status()"), "3");
+    t.send("\x15\x0crun wait\r");
+    std::thread::sleep(Duration::from_millis(300));
+    t.send("\x03");
+    t.until("prompt", |screen| screen.ends_with("\n>"));
+    assert!(!t.text().contains("went on"));
+    assert_eq!(t.run("shell::status()"), "130");
+    t.send("\x15\x0crun bu\t");
+    t.wait("run build");
+    t.send("w\t--f\t");
+    t.wait("run build windows --fast");
+}
+
+#[test]
 fn opens_things() {
     let t = Terminal::new("open");
     let bin = t.dir.join("bin");

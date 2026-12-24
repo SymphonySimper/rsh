@@ -48,6 +48,20 @@ Arguments are checked before anything runs, and so are the programs that this co
 - `dry_run` is typed as `--dry-run`, and `Target::MacOs` as `mac-os`.
 - Such a script runs in the directory that it is in. A `path` still starts where the user is.
 
+## The commands of a project
+
+Put the commands that you need for a project in `run.rsh`, at the top of it. The shell's `run` finds it from any directory below:
+
+```text
+~/projects/api/src> run
+  build [target] [jobs] [--release]  Build everything
+  test [names...]                    Run the tests, after a build
+~/projects/api/src> run build windows
+building for Windows
+```
+
+Tab completes commands, options and the values of an enum. Where there is no rsh, as in CI, `rsh-run run.rsh build` does the same.
+
 ## One command only
 
 A script that does one thing takes its arguments in `main` in the same way:

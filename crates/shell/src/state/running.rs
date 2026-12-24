@@ -93,7 +93,11 @@ impl State {
         if status == 130 {
             println!();
         }
-        Err((format!("status {status}"), status))
+        let message = match programs.as_slice() {
+            [only] => format!("`{only}` failed with status {status}"),
+            _ => format!("the pipe failed with status {status}"),
+        };
+        Err((message, status))
     }
 }
 

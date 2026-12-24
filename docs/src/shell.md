@@ -90,6 +90,10 @@ Directories are kept in `dirs.txt`, and earlier lines in `history.txt`. Several 
 
 Each of the shell's own commands explains itself with `--help`, and `help` lists them all.
 
+## The commands of a project
+
+`run build` runs the function `build` in the project's file `run.rsh`, and `run` lists what is there. See [A script's own commands](arguments.md).
+
 ## Longer lines
 
 Enter starts a new row while a block is still open, and Alt+Enter always does. Alt+E opens the line in `$VISUAL` or `$EDITOR`. When you close the editor, the text is back on the line, and does not run until you press Enter.

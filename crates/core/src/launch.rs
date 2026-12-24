@@ -50,7 +50,7 @@ impl Source<'_> {
         let program = self.compile();
         let all = |program: &Program| (0..program.code.funcs.len() as u16).collect();
         match program {
-            Some(program) if self.is_ready(&program, all(&program)) => 0,
+            Some(program) if self.is_ready(&program, all(&program), None) => 0,
             _ => NOT_VALID,
         }
     }
@@ -61,8 +61,8 @@ impl Source<'_> {
     }
 
     /// Whether the programs that these functions run are installed.
-    fn is_ready(&self, program: &Program, funcs: Vec<u16>) -> bool {
-        let missing = missing_programs(program, funcs);
+    fn is_ready(&self, program: &Program, funcs: Vec<u16>, path: Option<&str>) -> bool {
+        let missing = missing_programs(program, funcs, path);
         missing.iter().for_each(|diag| self.report(diag));
         missing.is_empty()
     }
@@ -91,7 +91,8 @@ impl Source<'_> {
                 return NOT_VALID;
             }
         };
-        if !self.is_ready(&program, vec![func]) {
+        let path = launch.env.get("PATH").map(String::as_str);
+        if !self.is_ready(&program, vec![func], path) {
             return NOT_VALID;
         }
         if commands {
@@ -205,7 +206,7 @@ impl Program {
 /// are not installed.
 ///
 /// Paths are left out, as the script may create them itself.
-fn missing_programs(program: &Program, mut funcs: Vec<u16>) -> Vec<Diag> {
+fn missing_programs(program: &Program, mut funcs: Vec<u16>, path: Option<&str>) -> Vec<Diag> {
     let mut used = Vec::new();
     let mut at = 0;
     while let Some(func) = funcs.get(at) {
@@ -228,7 +229,7 @@ fn missing_programs(program: &Program, mut funcs: Vec<u16>) -> Vec<Diag> {
             continue;
         }
         seen.push(name);
-        if find_program(name, None).is_none() {
+        if find_program(name, path).is_none() {
             missing.push(
                 Diag::new(*span, format!("program `{name}` is not installed")).help(format!(
                     "if it is optional, test `program::has(\"{name}\")` and run it as `$({{\"{name}\"}} ...)`"

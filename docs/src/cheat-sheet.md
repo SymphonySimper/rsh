@@ -105,6 +105,7 @@ Here you type commands without `$(...)`, as in the others.
 | Jump to a directory | with zoxide: `z api` | with zoxide: `z api` | `z api` |
 | Search in files | `grep -rn text .` | `grep -rn text .` | `search text .` |
 | Run in the background | `make &` | `make &` | `make &` |
+| Run a task of the project | `just build` | `just build` | `run build` |
 | See what runs there | `jobs` | `jobs` | `tasks` |
 | See its output | goes to the screen | goes to the screen | `tasks 1` |
 | Stop it | `kill %1` | `kill %1` | `tasks -k 1` |

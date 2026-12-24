@@ -17,6 +17,7 @@ use crate::files;
 use crate::later::Later;
 use crate::line::{self, Partial};
 use crate::man::{self, Flag};
+use crate::project;
 use crate::prompt::git_dir;
 use crate::state::{State, page_name};
 
@@ -32,7 +33,7 @@ pub struct Item {
 }
 
 impl Item {
-    fn new(text: &str, help: &str) -> Self {
+    pub fn new(text: &str, help: &str) -> Self {
         Self {
             text: text.to_owned(),
             label: text.to_owned(),
@@ -223,6 +224,10 @@ impl Lookup {
                 self.first_word(word)
             };
         };
+        if program == "run" && !now.external {
+            let found = project::complete(args, word);
+            return found.map_or_else(|| paths(word, false), |items| select(items, word));
+        }
         if word.starts_with('-') {
             return select(self.flags(now), word);
         }

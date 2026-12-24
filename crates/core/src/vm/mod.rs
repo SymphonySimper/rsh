@@ -546,6 +546,7 @@ impl<'p> Vm<'p> {
                         Err((message, code)) => self.failure(message, code),
                     };
                     reg!(dst) = value;
+                    check_interrupt!();
                 }
 
                 Op::TryOk { src } if !matches!(reg!(src), Value::Err(_)) => {}

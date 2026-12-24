@@ -2,30 +2,4 @@
 
 What is planned, in order. The examples show the idea, not a final form.
 
-## `run`: a project's own commands, instead of `just`
-
-A project has a file `run.rsh`. Each public function in it is a command, its parameters are the arguments, and its comment is the help:
-
-```text
-/// Build everything
-pub fn build(target: str = "linux", release: bool = false) { ... }
-
-/// Run the tests, after a build
-pub fn test(names: List<str>) {
-    build();
-    ...
-}
-```
-
-```text
-~/projects/api
-> run build windows --release
-> run test parser lexer
-```
-
-- `run` alone lists the commands. Tab completes them, their options, and the values of an enum.
-- Arguments are checked against the types before anything starts: `run build --relase` says what was meant.
-- A `bool` becomes `--release`, a parameter with a default can be left out, and a `List` takes the rest.
-- One command needs another by calling it. There is no second language for dependencies.
-- It is found from any directory below, and runs in the directory of the file.
-- `rsh-run` can do it as well, so it works in CI without the shell.
+Nothing right now.

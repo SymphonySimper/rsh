@@ -232,7 +232,7 @@ fn run(
 }
 
 /// On Linux by a name that still works when a new version was installed.
-fn this_program() -> io::Result<PathBuf> {
+pub fn this_program() -> io::Result<PathBuf> {
     if cfg!(target_os = "linux") {
         return Ok("/proc/self/exe".into());
     }

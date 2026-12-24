@@ -21,6 +21,7 @@ use crate::finder;
 use crate::history;
 use crate::later::Later;
 use crate::man;
+use crate::project;
 use crate::tasks::Tasks;
 use help::{about_command, help, help_about};
 use running::{Part, help_with, resolve, run_plain};
@@ -163,6 +164,7 @@ impl State {
                 }
                 _ => bad("usage: tasks [[-k] number]".to_owned()),
             },
+            "run" => project::run(args, env, Some(self)),
             "learn" => self.learn(args, env),
             "exit" => {
                 let status = match first.map(str::parse) {
@@ -326,6 +328,13 @@ impl Host for State {
                 return self.own(&step.program, &step.args, env).map(done);
             }
         }
+        let mut steps = steps.to_vec();
+        for step in &mut steps {
+            if step.program == "run" && !step.external && !wants_help(&step.args) {
+                project::as_program(step)?;
+            }
+        }
+        let steps = steps.as_slice();
         // Find every program before starting any.
         let alone = steps.len() == 1;
         let parts = steps.iter().enumerate();
