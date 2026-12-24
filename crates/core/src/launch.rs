@@ -8,13 +8,15 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use crate::bytecode::{Op, Program};
+use crate::choose::{Choice, choose};
 use crate::commands::Host;
-use crate::compile::{closest, list};
+use crate::compile::{Form, compile};
 use crate::diag::Diag;
-use crate::entry::{Asked, Entry, suggest, table, wants_help};
-use crate::value::Value;
+use crate::entry::Asked;
+use crate::parser::parse;
+use crate::sources::{Sources, has_files};
 use crate::vm::Vm;
-use crate::{Outcome, check, check_loose, find_program, outcome};
+use crate::{Outcome, check_as, find_program, outcome};
 
 /// The status of a script or arguments that did not pass the checks.
 pub const NOT_VALID: i32 = 2;
@@ -46,71 +48,102 @@ pub struct Launch<'a> {
 }
 
 impl Source<'_> {
-    fn report(&self, diag: &Diag) {
-        eprintln!("{}", diag.render(self.file, self.text));
-    }
-
     /// Checks everything without running it.
     pub fn check(&self) -> i32 {
-        let program = self.compile();
         let all = |program: &Program| (0..program.code.funcs.len() as u16).collect();
-        match program {
-            Some(program) if self.is_ready(&program, all(&program), None) => 0,
-            _ => NOT_VALID,
+        match self.compile() {
+            Ok((program, sources)) if is_ready(&program, &sources, all(&program), None) => 0,
+            Ok(_) => NOT_VALID,
+            Err(messages) => {
+                eprint!("{messages}");
+                NOT_VALID
+            }
         }
     }
 
-    fn compile(&self) -> Option<Program> {
-        let report = |diags: Vec<Diag>| diags.iter().for_each(|diag| self.report(diag));
-        let check = if self.loose { check_loose } else { check };
-        check(self.text).map_err(report).ok()
+    /// The checked script, if nothing is wrong with it.
+    pub fn program(&self) -> Option<Program> {
+        self.compile().ok().map(|(program, _)| program)
     }
 
-    /// Whether the programs that these functions run are installed.
-    fn is_ready(&self, program: &Program, funcs: Vec<u16>, path: Option<&str>) -> bool {
-        let missing = missing_programs(program, funcs, path);
-        missing.iter().for_each(|diag| self.report(diag));
-        missing.is_empty()
+    /// Fails with all that is wrong.
+    fn compile(&self) -> Result<(Program, Sources<'_>), String> {
+        let form = if self.loose { Form::Loose } else { Form::File };
+        let single = Sources::single(self.file, self.text);
+        let (found, sources) = match parse(self.text) {
+            Ok(script) if !self.loose && has_files(&script) => {
+                let sources = Sources::read(self.file, self.text)?;
+                (check_as(sources.text(), form), sources)
+            }
+            Ok(script) => (compile(&script, form), single),
+            Err(diag) => (Err(vec![diag]), single),
+        };
+        let messages = |diags: Vec<Diag>| {
+            let messages = diags.iter().map(|diag| sources.render(diag) + "\n");
+            messages.collect::<String>()
+        };
+        let program = found.map_err(messages)?;
+        Ok((program, sources))
     }
 
     /// Runs the script and returns its status.
     pub fn launch(&self, launch: Launch) -> i32 {
-        let Some(program) = self.compile() else {
-            return NOT_VALID;
+        let refuse = |message: String| {
+            eprintln!("error: {message}");
+            NOT_VALID
         };
-        if !self.loose && program.main.is_none() && program.entries.is_empty() {
+        let (program, sources) = match self.compile() {
+            Ok(compiled) => compiled,
+            Err(messages) => {
+                eprint!("{messages}");
+                return NOT_VALID;
+            }
+        };
+        let nothing = program.entries.is_empty() && program.elsewhere.is_empty();
+        if !self.loose && program.main.is_none() && nothing {
             let file = self.file;
-            eprintln!(
-                "error: there is nothing to run in `{file}`: it has no `fn main` and no `pub fn`"
-            );
-            return NOT_VALID;
+            return refuse(format!(
+                "there is nothing to run in `{file}`: it has no `fn main` and no `pub fn`"
+            ));
         }
-        let file = Path::new(self.file);
-        let dir = file
-            .parent()
-            .filter(|dir| file.ends_with(PROJECT) && !dir.as_os_str().is_empty());
-        let before = dir.and_then(|_| std::env::current_dir().ok());
         let mut args = launch.args;
-        let (func, values) = match choose(&program, launch.typed, &args, before.as_deref()) {
-            Ok(Choice::Run(func, values)) => (func, values),
-            Ok(Choice::Help(text)) => {
+        let choice = match choose(&program, launch.typed, &args) {
+            Ok(choice) => choice,
+            Err(message) => return refuse(message),
+        };
+        // The commands of a project run in the directory of their `run.rsh`.
+        let mut dir = None;
+        let asked = match choice {
+            Choice::Help(text) => Ok(Asked::Help(text)),
+            Choice::Loose => Ok(Asked::Run(0, Vec::new())),
+            Choice::Run(entry, called, used) => {
+                args.drain(..used);
+                let file = sources.file_at(entry.at);
+                let parent = file.parent().filter(|_| file.ends_with(PROJECT));
+                dir = parent.filter(|dir| !dir.as_os_str().is_empty());
+                let from = dir.and_then(|_| std::env::current_dir().ok());
+                match entry.params.is_empty() && program.entries.is_empty() {
+                    // It reads them itself, if it wants any.
+                    true => Ok(Asked::Run(entry.func, Vec::new())),
+                    false => entry.ask(&called, &args, from.as_deref()),
+                }
+            }
+        };
+        let (func, values) = match asked {
+            Ok(Asked::Run(func, values)) => (func, values),
+            Ok(Asked::Help(text)) => {
                 let mut out = launch.out;
                 // Whoever stops reading has seen enough.
                 let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
                 return 0;
             }
-            Err(message) => {
-                eprintln!("error: {message}");
-                return NOT_VALID;
-            }
+            Err(message) => return refuse(message),
         };
         let path = launch.env.get("PATH").map(String::as_str);
-        if !self.is_ready(&program, vec![func], path) {
+        if !is_ready(&program, &sources, vec![func], path) {
             return NOT_VALID;
         }
-        if !args.is_empty() && !program.entries.is_empty() {
-            args.remove(0);
-        }
+        let before = dir.and_then(|_| std::env::current_dir().ok());
         if let Some(dir) = dir
             && let Err(message) = go(dir)
         {
@@ -141,7 +174,7 @@ impl Source<'_> {
             Outcome::Done => 0,
             Outcome::Exit(code) => code,
             Outcome::Failed(diag, code) => {
-                self.report(&diag);
+                eprintln!("{}", sources.render(&diag));
                 code
             }
         }
@@ -157,70 +190,13 @@ fn go(dir: &Path) -> Result<(), String> {
     result.map_err(|e| format!("cannot go to `{}`: {}", dir.display(), crate::reason(&e)))
 }
 
-enum Choice {
-    /// A function and its arguments.
-    Run(u16, Vec<Value>),
-    Help(String),
-}
-
-/// Finds what the arguments ask for.
-fn choose(
-    program: &Program,
-    typed: &str,
-    args: &[String],
-    from: Option<&Path>,
-) -> Result<Choice, String> {
-    let commands = &program.entries;
-    let (entry, called, args) = match (args.split_first(), &program.main) {
-        // It reads them itself, if it wants any.
-        (_, Some(main)) if commands.is_empty() && main.params.is_empty() => {
-            return Ok(Choice::Run(main.func, Vec::new()));
-        }
-        (_, Some(main)) if commands.is_empty() => (main, typed.to_owned(), args),
-        (None, Some(main)) => return Ok(Choice::Run(main.func, Vec::new())),
-        // Loose code.
-        _ if commands.is_empty() => return Ok(Choice::Run(0, Vec::new())),
-        (Some((name, rest)), _) if !wants_help(name) => {
-            let Some(entry) = commands.iter().find(|e| e.name == *name) else {
-                let elsewhere = |(other, _): &&(String, _)| other == name;
-                if let Some((_, systems)) = program.elsewhere.iter().find(elsewhere) {
-                    return Err(format!("`{name}` is only for {}", list(&systems.names())));
-                }
-                let mut message = format!("unknown command `{name}`");
-                let names = commands.iter().map(|e| e.name.as_str());
-                suggest(&mut message, "", closest(name, names));
-                return Err(message);
-            };
-            (entry, format!("{typed} {name}"), rest)
-        }
-        _ => return Ok(Choice::Help(program.overview())),
-    };
-    Ok(match entry.ask(&called, args, from)? {
-        Asked::Run(values) => Choice::Run(entry.func, values),
-        Asked::Help(text) => Choice::Help(text),
-    })
-}
-
-impl Program {
-    /// The commands in it: each `pub fn`.
-    pub fn commands(&self) -> &[Entry] {
-        &self.entries
+/// Whether the programs that these functions run are installed.
+fn is_ready(program: &Program, sources: &Sources, funcs: Vec<u16>, path: Option<&str>) -> bool {
+    let missing = missing_programs(program, funcs, path);
+    for diag in &missing {
+        eprintln!("{}", sources.render(diag));
     }
-
-    /// The commands, and what happens without one.
-    fn overview(&self) -> String {
-        let rows: Vec<_> = self.entries.iter().map(|e| (e.usage(), e)).collect();
-        let rows = rows.iter().map(|(usage, e)| (&**usage, e.summary()));
-        let mut out = table(rows);
-        if let Some(main) = &self.main {
-            let about = match main.summary() {
-                "" => "it runs `main`",
-                about => about,
-            };
-            out += &format!("\nWithout a command: {about}\n");
-        }
-        out
-    }
+    missing.is_empty()
 }
 
 /// Reports programs that these functions, or those they call, run and that

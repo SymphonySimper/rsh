@@ -11,24 +11,64 @@ impl<'s> Compiler<'s> {
     /// Fills in `main` and `entries`. Returns whether the script starts with
     /// one of its functions, and not with loose code.
     pub(super) fn entries(&mut self, script: &Script<'s>) -> bool {
+        let functions = self.commands_in(script, "");
+        if let Some(span) = script.body.first()
+            && (functions || self.form != Form::Loose)
+        {
+            let main = script.functions.iter().any(|def| def.name.text == "main");
+            let diag = Diag::new(span, "code belongs in a function");
+            self.diags.push(diag.help(match main {
+                true => "move this into `main`, or into another function",
+                false => "put it in `fn main() { ... }`, which runs when the script starts",
+            }));
+        }
+        functions || self.form != Form::Loose
+    }
+
+    /// Finds the commands of a module, which have `prefix` before their name.
+    /// Returns whether there is something to start.
+    pub(super) fn commands_in(&mut self, script: &Script<'s>, prefix: &str) -> bool {
+        let module = self.module;
+        let mut commands = false;
+        let mut main = None;
         for def in &script.functions {
-            let main = def.name.text == "main";
-            if !main && !def.public {
+            let is_main = def.name.text == "main";
+            let runs_main = !prefix.is_empty() || self.given.is_none();
+            if is_main && runs_main {
+                main = Some(def);
+            } else if is_main || !def.command {
                 continue;
             }
+            commands |= !is_main;
             self.check_result(def);
-            let entry = self.entry(def);
+            let mut entry = self.entry(def);
+            entry.name = match is_main {
+                true => prefix.trim_end().to_owned(),
+                false => format!("{prefix}{}", entry.name),
+            };
             if !def.systems.is_here() {
                 self.elsewhere.push((entry.name, def.systems));
-            } else if main {
+            } else if entry.name.is_empty() {
                 self.main = Some(entry);
             } else {
                 self.entries.push(entry);
             }
         }
-        let is_command = |def: &Function| def.public && def.name.text != "main";
-        let commands = script.functions.iter().any(is_command);
-        let main = script.functions.iter().find(|def| def.name.text == "main");
+        for def in script.mods.iter().filter(|def| def.command) {
+            let (Some(inner), Some(child)) = (&def.script, self.child(module, def.name.text))
+            else {
+                continue;
+            };
+            let name = typed(def.name.text);
+            let mut own = script.functions.iter().filter(|f| f.command);
+            if own.any(|f| typed(f.name.text) == name) {
+                let message = format!("`{name}` is both a command and a module with commands");
+                self.error(def.name.span, message);
+            }
+            self.module = child;
+            commands |= self.commands_in(inner, &format!("{prefix}{name} "));
+            self.module = module;
+        }
         let param = main.and_then(|main| main.params.first());
         if let (Some(param), true) = (param, commands) {
             let message = "`main` takes nothing in a script with commands";
@@ -36,28 +76,7 @@ impl<'s> Compiler<'s> {
             self.diags
                 .push(diag.help("it runs when no command is given, so there are no arguments"));
         }
-        let functions = main.is_some() || commands;
-        if let Some(span) = script.body.first()
-            && (functions || self.form != Form::Loose)
-        {
-            let diag = Diag::new(span, "code belongs in a function");
-            self.diags.push(diag.help(match main {
-                Some(_) => "move this into `main`, or into another function",
-                None => "put it in `fn main() { ... }`, which runs when the script starts",
-            }));
-        }
-        functions || self.form != Form::Loose
-    }
-
-    /// At the prompt, each `pub fn` is a command.
-    pub(super) fn public_entries(&mut self, script: &Script<'s>) {
-        for def in script.functions.iter().filter(|def| def.public) {
-            self.check_result(def);
-            let entry = self.entry(def);
-            if def.systems.is_here() {
-                self.entries.push(entry);
-            }
-        }
+        commands || main.is_some()
     }
 
     fn check_result(&mut self, def: &Function<'s>) {
@@ -71,7 +90,7 @@ impl<'s> Compiler<'s> {
         if !fits {
             let diag = Diag::new(def.name.span, format!("`{name}` has the wrong type"));
             self.diags.push(diag.help(format!(
-                "write `fn {name}(...)` or `fn {name}(...) -> Result<()>`, as nothing can use its result"
+                "nothing can use the result of a command: write `-> Result<()>` or none, or `pub(crate) fn {name}` if it is for other modules"
             )));
         }
     }
@@ -100,6 +119,7 @@ impl<'s> Compiler<'s> {
             params.push(input);
         }
         Entry {
+            at: def.name.span.start,
             name: typed(def.name.text),
             about: def.about.clone(),
             func: signature.index,

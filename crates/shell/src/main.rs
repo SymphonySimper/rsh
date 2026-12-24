@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
-use rsh_core::{Diag, Failed, Link, NOT_VALID, Outcome, Rejected, Session};
+use rsh_core::{Diag, Failed, Link, NOT_VALID, Outcome, Rejected, Session, Sources};
 
 use complete::{Completer, Completions};
 use editor::Read;
@@ -298,7 +298,7 @@ impl Shell {
             return NOT_VALID;
         }
         if let Err(rejected) = self.session.check(line) {
-            return reject(&rejected, "input", line);
+            return reject(&rejected, &Sources::single("input", line));
         }
         let source = match self.session.source(line) {
             Ok(source) => self.state.disabling() + &source,
@@ -329,20 +329,30 @@ impl Shell {
         let out = Box::new(io::stdout());
         let interrupt = Arc::clone(&self.state.interrupt);
         let result = self.session.code(code, out, &mut self.state, &interrupt);
-        self.report(result, code, file);
+        self.report(result, &Sources::single(file, code));
     }
 
     fn run_config(&mut self, text: &str, file: &str) {
+        let sources = match Sources::read(file, text) {
+            Ok(sources) => sources,
+            Err(message) => {
+                eprint!("{message}");
+                self.status = NOT_VALID;
+                return;
+            }
+        };
         let out = Box::new(io::stdout());
         let interrupt = Arc::clone(&self.state.interrupt);
-        let result = self.session.config(text, out, &mut self.state, &interrupt);
-        self.report(result, text, file);
+        let result = self
+            .session
+            .config(sources.text(), out, &mut self.state, &interrupt);
+        self.report(result, &sources);
     }
 
-    fn report(&mut self, result: Result<Outcome, Rejected>, code: &str, file: &str) {
+    fn report(&mut self, result: Result<Outcome, Rejected>, sources: &Sources) {
         self.status = match result {
-            Ok(outcome) => self.finish(outcome, |diag| diag.render(file, code)),
-            Err(rejected) => reject(&rejected, file, code),
+            Ok(outcome) => self.finish(outcome, |diag| sources.render(diag)),
+            Err(rejected) => reject(&rejected, sources),
         };
     }
 
@@ -350,7 +360,7 @@ impl Shell {
         let commands = match Session::split(line) {
             Ok(commands) => commands,
             Err(rejected) => {
-                self.status = reject(&rejected, "input", line);
+                self.status = reject(&rejected, &Sources::single("input", line));
                 return;
             }
         };
@@ -371,7 +381,7 @@ impl Shell {
             self.status = match result {
                 // The line is right above, so the message is enough.
                 Ok((outcome, _)) => self.finish(outcome, |diag| format!("error: {}", diag.message)),
-                Err(rejected) => reject(&rejected, "input", line),
+                Err(rejected) => reject(&rejected, &Sources::single("input", line)),
             };
             if self.state.interrupted() || self.state.exit.is_some() {
                 break;
@@ -411,9 +421,9 @@ impl Shell {
     }
 }
 
-fn reject(rejected: &Rejected, file: &str, text: &str) -> i32 {
+fn reject(rejected: &Rejected, sources: &Sources) -> i32 {
     for diag in &rejected.diags {
-        eprint!("{}", diag.render(file, text));
+        eprint!("{}", sources.render(diag));
     }
     NOT_VALID
 }

@@ -44,8 +44,14 @@ impl<'s> Parser<'s> {
         let systems = self.cfg()?;
         let has_cfg = self.token.span != start;
         let public = self.eat("pub")?;
+        let only_inside = public && self.eat("(")?;
+        if only_inside {
+            self.expect("crate")?;
+            self.expect(")")?;
+        }
         if self.at("fn") {
-            let function = self.function(start, systems, public)?;
+            let mut function = self.function(start, systems, public)?;
+            function.command = public && !only_inside;
             script.functions.push(function);
         } else if has_cfg {
             return Err(self.unexpected("a function after `#[cfg(...)]`"));
@@ -56,7 +62,9 @@ impl<'s> Parser<'s> {
         } else if self.at("enum") {
             script.enums.push(self.enum_def(start, public)?);
         } else if self.at("mod") {
-            script.mods.push(self.mod_def(start, public)?);
+            let mut def = self.mod_def(start, public)?;
+            def.command = public && !only_inside;
+            script.mods.push(def);
         } else if self.at("const") {
             let diag = Diag::new(self.token.span, "rsh has no `const`");
             return Err(diag.help("use `static`, which is computed when it is first used"));
@@ -86,6 +94,7 @@ impl<'s> Parser<'s> {
         Ok(Mod {
             span: self.since(start),
             public,
+            command: public,
             name,
             script,
         })
@@ -146,6 +155,7 @@ impl<'s> Parser<'s> {
             span: self.since(start),
             systems,
             public,
+            command: public,
             about,
             name,
             params,

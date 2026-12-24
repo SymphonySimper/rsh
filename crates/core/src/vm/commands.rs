@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 
 use crate::ast::Redirect;
 use crate::bytecode::CommandPlan;
+use crate::choose::{Choice, choose};
 use crate::commands::{self, Step};
 use crate::entry::Asked;
 use crate::exit::Exit;
@@ -27,11 +28,15 @@ impl<'p> Vm<'p> {
         };
         self.flush()?;
         // Each `pub fn` is a command.
-        if let Some(at) = steps.iter().find_map(|step| self.own(step)) {
+        let own = |step: &&Step| {
+            let mut entries = self.program.entries.iter();
+            !step.external && entries.any(|e| e.words().next() == Some(&step.program))
+        };
+        if let Some(step) = steps.iter().find(own) {
             return match steps.as_slice() {
-                [step] if step.redirects.is_empty() => self.call_own(at, &step.args, top),
+                [step] if step.redirects.is_empty() => self.call_own(step, top),
                 _ => {
-                    let name = &self.program.entries[at].name;
+                    let name = &step.program;
                     let message = format!("`{name}` is a function, which has no output for others");
                     Ok(self.failure(message, 2))
                 }
@@ -180,22 +185,21 @@ impl<'p> Vm<'p> {
         Ok(Value::Data(Rc::new(Data { shape, fields })))
     }
 
-    /// The function that this runs, if any.
-    fn own(&self, step: &Step) -> Option<usize> {
-        let mut entries = self.program.entries.iter();
-        entries.position(|entry| !step.external && entry.name == step.program)
-    }
-
-    fn call_own(&mut self, at: usize, args: &[String], top: usize) -> Run<Value> {
+    fn call_own(&mut self, step: &Step, top: usize) -> Run<Value> {
         let program = self.program;
-        let entry = &program.entries[at];
-        match entry.ask(&entry.name, args, None) {
-            Ok(Asked::Run(values)) => {
+        let words = [std::slice::from_ref(&step.program), &step.args].concat();
+        let asked = choose(program, "", &words).and_then(|choice| match choice {
+            Choice::Run(entry, called, used) => entry.ask(&called, &words[used..], None),
+            Choice::Loose => Ok(Asked::Run(0, Vec::new())),
+            Choice::Help(text) => Ok(Asked::Help(text)),
+        });
+        match asked {
+            Ok(Asked::Run(func, values)) => {
                 self.reserve(top + values.len());
                 for (i, value) in values.into_iter().enumerate() {
                     self.regs[top + i] = value;
                 }
-                self.execute_nested(entry.func, top)
+                self.execute_nested(func, top)
             }
             Ok(Asked::Help(text)) => {
                 self.print(&Value::str(text.trim_end()))?;

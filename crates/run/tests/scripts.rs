@@ -44,6 +44,13 @@ impl Dir {
         (output.status.code().expect("a status"), text)
     }
 
+    /// Adds another file.
+    fn file(&self, name: &str, text: &str) {
+        let file = self.0.join(name);
+        fs::create_dir_all(file.parent().expect("a parent")).expect("a directory");
+        fs::write(file, text).expect("a file");
+    }
+
     #[track_caller]
     fn prints(&self, args: &str, expected: &str) {
         assert_eq!(self.run(args), (0, format!("{expected}\n")), "{args}");
@@ -223,6 +230,86 @@ fn other_scripts_run_where_the_user_is() {
     let src = "use std::{env, fs};
 pub fn here() -> Result<()> { print(\"{fs::cwd()? == env::caller_dir()?} {fs::cwd()?.name().unwrap()}\"); Ok(()) }";
     Dir::tool("tool", src).prints("here", "true sub");
+}
+
+const WITH_FILES: &str = "use std::fs;
+pub mod web;
+mod helper;
+/// Build it
+pub fn build() {
+    print(\"{helper::name()} on {web::port()}\");
+}
+pub fn deploy() -> Result<()> { web::dev(None) }";
+
+const WEB: &str = "#!/usr/bin/env rsh-run
+use std::fs;
+mod assets;
+/// Open the site
+fn main() -> Result<()> {
+    print(\"main in {fs::cwd()?.name().unwrap()}\");
+    Ok(())
+}
+/// Serve the site
+pub fn dev(file: Option<path>) -> Result<()> {
+    let file = file.unwrap_or(path(\"none\"));
+    print(\"{assets::count()?} in {fs::cwd()?.name().unwrap()}, {file.name().unwrap()} {file.exists()}\");
+    Ok(())
+}
+pub(crate) fn port() -> int { 80 }
+pub fn fail() -> Result<()> { fs::rm(\"nothing\") }";
+
+/// A project in several files.
+#[test]
+fn modules_have_files() {
+    let dir = Dir::new("files", WITH_FILES);
+    dir.file("web/run.rsh", WEB);
+    dir.file(
+        "web/assets.rsh",
+        "use std::fs;\npub fn count() -> Result<int> { Ok(fs::glob(\"*.rsh\")?.len()) } // here",
+    );
+    dir.file("helper.rsh", "pub fn name() -> str { \"app\" }");
+    dir.file("sub/page.html", "");
+    dir.prints("build", "app on 80");
+    dir.prints(
+        "--help",
+        "  build           Build it
+  deploy
+  web             Open the site
+  web dev [file]  Serve the site
+  web fail",
+    );
+    // It runs in the directory of its own `run.rsh`.
+    dir.prints("web", "main in web");
+    dir.prints("web dev page.html", "2 in web, page.html true");
+    // But not if something else calls it.
+    let (_, text) = dir.run("deploy");
+    assert!(text.starts_with("2 in rsh-run-files-"), "{text}");
+    dir.prints(
+        "web --help",
+        "  web dev [file]  Serve the site\n  web fail\n\nWithout a command: Open the site",
+    );
+    dir.prints(
+        "web dev --help",
+        "Usage: rsh-run ../run.rsh web dev [file]\n\nServe the site\n\n  --file  a path\n\nThe name of an option can be left out, if they are in this order.",
+    );
+    dir.refuses("web deb", "unknown command `web deb`: did you mean `dev`?");
+    dir.refuses("we", "unknown command `we`: did you mean `web`?");
+    // Messages tell the file.
+    let (code, text) = dir.run("web fail");
+    assert_eq!(code, 1);
+    assert!(text.contains("--> ../web/run.rsh:16:"), "{text}");
+    dir.file("web/assets.rsh", "\npub fn count() -> Result<int> { 1 }");
+    let (_, text) = dir.run("build");
+    assert!(text.contains("--> ../web/assets.rsh:2:33"), "{text}");
+    assert!(text.contains("| pub fn count()"), "{text}");
+    dir.file("web/assets.rsh", "pub fn {");
+    let (_, text) = dir.run("build");
+    assert!(text.contains("--> ../web/assets.rsh:1:8"), "{text}");
+    dir.file("web.rsh", "");
+    let message = "`web` is in two files: `../web.rsh` and `../web/run.rsh`";
+    dir.refuses("build", message);
+    let dir = Dir::new("no-file", "mod web;");
+    dir.refuses("", "there is no file for the module `web`");
 }
 
 /// Other systems' commands are checked, but neither listed nor started, and

@@ -40,6 +40,8 @@ pub struct Path<'s> {
 pub struct Mod<'s> {
     pub span: Span,
     pub public: bool,
+    /// `pub mod`: its commands are also commands of what it is in.
+    pub command: bool,
     pub name: Name<'s>,
     pub script: Option<Script<'s>>,
 }
@@ -49,8 +51,10 @@ pub struct Function<'s> {
     pub span: Span,
     /// Where it exists, from `#[cfg(...)]`.
     pub systems: Systems,
-    /// `pub fn`: for other modules, or a command to start from outside.
+    /// Other modules can use it: `pub` or `pub(crate)`.
     pub public: bool,
+    /// `pub fn`: a command to start from outside.
+    pub command: bool,
     /// The `///` comment before it, if it can be started from outside.
     pub about: String,
     pub name: Name<'s>,

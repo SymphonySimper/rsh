@@ -5,7 +5,7 @@ use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rsh_core::{Entry, Exit, Failed, Host, Launch, PROJECT, Source, Step};
+use rsh_core::{Entry, Exit, Failed, Host, Launch, PROJECT, Source, Step, find, next_words};
 
 use crate::complete::Item;
 use crate::state::State;
@@ -105,18 +105,25 @@ impl Host for Programs<'_> {
 /// What can follow `run` and these arguments. `None` if that is a file, or not
 /// known.
 pub fn complete(args: &[String], word: &str) -> Option<Vec<Item>> {
-    let (_, text) = read().ok()?;
-    let program = rsh_core::check(&text).ok()?;
+    let (file, text) = read().ok()?;
+    let source = Source {
+        file: &file,
+        text: &text,
+        loose: false,
+    };
+    let program = source.program()?;
     arguments(program.commands(), args, word)
 }
 
 /// The same for commands that are known.
 pub fn arguments(commands: &[Entry], args: &[String], word: &str) -> Option<Vec<Item>> {
-    let Some((name, args)) = args.split_first() else {
-        let items = commands.iter().map(|c| Item::new(&c.name, c.summary()));
+    let next = next_words(commands, args);
+    if !next.is_empty() && !word.starts_with('-') {
+        let items = next.into_iter().map(|(name, about)| Item::new(name, about));
         return Some(items.collect());
-    };
-    let command = commands.iter().find(|command| command.name == *name)?;
+    }
+    let (command, used) = find(commands, args)?;
+    let args = &args[used..];
     if let Some((option, _)) = word.split_once('=').filter(|_| word.starts_with('-')) {
         let args = [args, &[option.to_owned()]].concat();
         let choices = command.choices(&args)?.into_iter();

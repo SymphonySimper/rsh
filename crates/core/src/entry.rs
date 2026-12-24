@@ -11,11 +11,14 @@ use crate::value::Value;
 /// A function that can be started from outside.
 #[derive(Debug)]
 pub struct Entry {
-    /// As it is typed: `build-all` for `build_all`.
+    /// As it is typed: `build-all` for `build_all`, and `web build` for one in
+    /// the module `web`.
     pub name: String,
     /// The comment before it.
     pub about: String,
     pub(crate) func: u16,
+    /// Where it is in the script.
+    pub(crate) at: u32,
     pub(crate) params: Vec<Input>,
 }
 
@@ -165,6 +168,11 @@ impl Entry {
         out
     }
 
+    /// The words of its name: those of a module have several.
+    pub(crate) fn words(&self) -> impl Iterator<Item = &str> {
+        self.name.split(' ')
+    }
+
     /// The first line of its comment.
     pub fn summary(&self) -> &str {
         self.about.lines().next().unwrap_or_default()
@@ -243,7 +251,7 @@ impl Entry {
         }
         let values = self.read(args, from);
         let values = values.map_err(|e| format!("{e}\nusage: {}", self.usage_as(called)))?;
-        Ok(Asked::Run(values))
+        Ok(Asked::Run(self.func, values))
     }
 
     /// Turns arguments into values for the function, or says what is wrong.
@@ -312,7 +320,7 @@ impl Entry {
 /// What the arguments ask for.
 pub(crate) enum Asked {
     /// The function, with these values.
-    Run(Vec<Value>),
+    Run(u16, Vec<Value>),
     Help(String),
 }
 

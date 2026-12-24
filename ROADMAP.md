@@ -33,13 +33,7 @@ pub fn push() -> Result<()> {
 }
 ```
 
-## 1. `mod`
-
-- `mod web;` reads `web.rsh`, or `web/run.rsh`. Its `pub` functions are called as `web::dev()`.
-- The commands of a script are the `pub fn`s of the file that is started. With `pub mod web;`, those of `web` are there as `run web dev`. A plain `mod` adds none, so helpers stay hidden.
-- The directory is set once, for the command that was typed: `run web dev` starts in `web/`, but calling `web::dev()` changes nothing.
-
-## 2. Names from Rust
+## 1. Names from Rust
 
 | Now | Then |
 | --- | --- |
@@ -53,12 +47,12 @@ pub fn push() -> Result<()> {
 
 `ls`, `cp`, `cd` and the others stay as commands at the prompt. What Rust does not have, or does differently, keeps its own name: `fs::glob` and `fs::append`, but also `fs::ls`, which gives a list, and `env::home`, which is never missing.
 
-## 3. The system, and questions
+## 2. The system, and questions
 
 - `os::name()`, `os::distro()` (an `Option`), `os::version()`, `os::hostname()`, `os::user()`, `env::config_dir()` and `env::rsh_version()`. They read files or ask the system, and start no program.
 - `io::confirm(question)`, `io::input(question)` and `io::choose(question, list)`. Without a keyboard they fail, and never guess an answer.
 
-## 4. Tab for scripts
+## 3. Tab for scripts
 
 Tab completes the commands and options of every rsh script on `PATH`, not only those of `run.rsh`.
 

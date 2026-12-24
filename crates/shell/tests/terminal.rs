@@ -36,6 +36,11 @@ impl Terminal {
 
     /// The same, with more code in its configuration.
     fn with_config(name: &str, more: &str) -> Self {
+        Self::with_modules(name, more, &[])
+    }
+
+    /// The same, with other files next to the configuration.
+    fn with_modules(name: &str, more: &str, modules: &[(&str, &str)]) -> Self {
         let id = std::process::id();
         let dir = std::env::temp_dir().join(format!("rsh-{name}-{id}"));
         let _ = fs::remove_dir_all(&dir);
@@ -49,6 +54,9 @@ impl Terminal {
             config.to_owned() + more,
         )
         .expect("file");
+        for (file, text) in modules {
+            fs::write(dir.join("home/.config/rsh").join(file), text).expect("file");
+        }
 
         let size = PtySize {
             rows: 24,
@@ -346,6 +354,17 @@ pub fn wait() { let _r = cmd!("sleep 60").status(); print("went on"); }
     t.until("the command", |screen| screen.ends_with("\n> run build"));
     t.send("w\t--f\t");
     t.wait("run build windows --fast");
+    // Commands of a module have two words.
+    let module = "/// Serve it\npub fn serve() { print(\"served\"); }";
+    fs::write(t.dir.join("home/web.rsh"), module).expect("a file");
+    fs::write(&file, text.to_owned() + "pub mod web;").expect("a file");
+    t.send("\x15\x0crun we\t");
+    t.until("the module", |screen| screen.ends_with("\n> run web"));
+    t.send("s\t");
+    t.until("its command", |screen| {
+        screen.ends_with("\n> run web serve")
+    });
+    assert_eq!(t.run("run web serve"), "served");
     assert_eq!(t.run("run build linux --fast"), "built Linux true true");
     assert!(t.run("pwd").ends_with("sub"));
     assert_eq!(t.run("run build linux | cat"), "built Linux false true");
@@ -433,7 +452,7 @@ fn commands_can_be_turned_off() {
     );
     assert!(t.run("z alpha").contains("program `z` not found"));
     assert_eq!(t.run("help | search remembers"), "");
-    // As in the documentation.
+    // As in the documentation, and in a module.
     let page = include_str!("../../../docs/src/shell.md");
     let at = page.find("use std::{fs, shell};").expect("the example");
     let code = page[at..].split("```").next().unwrap_or_default();
@@ -553,6 +572,23 @@ fn never_leaves_a_paused_program_behind() {
     t.until("an answer", |s| s.matches("still here").count() >= 2);
     t.send("\x04");
     t.until("the prompt", |s| s.ends_with("\n>"));
+}
+
+#[test]
+fn configuration_in_several_files() {
+    let module = "use std::env;
+        /// Show the pods
+        pub fn pods(name: Option<str>) { print(\"pods {name.unwrap_or(\"all\")}\"); }
+        pub(crate) fn set() { env::set(\"K8S\", \"on\"); }";
+    let main = "pub mod k8s; fn main() { k8s::set(); }";
+    let t = Terminal::with_modules("modules", main, &[("k8s.rsh", module)]);
+    t.send("\x15\x0ck8s \t");
+    t.until("its command", |screen| screen.ends_with("\n> k8s pods"));
+    assert_eq!(t.run("env::get(\"K8S\").unwrap()"), "on");
+    assert_eq!(t.run("k8s pods web"), "pods web");
+    assert_eq!(t.run("k8s::pods(None)"), "pods all");
+    assert_eq!(t.run("k8s"), "  k8s pods [name]  Show the pods");
+    assert!(t.run("k8s pod").contains("did you mean `pods`?"));
 }
 
 #[test]

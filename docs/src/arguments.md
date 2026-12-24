@@ -64,6 +64,22 @@ They run in the directory of `run.rsh`, wherever you are. An argument that is a 
 
 Tab completes commands, options and the values of an enum. Where there is no rsh, as in CI, `rsh-run run.rsh build` does the same.
 
+## In several files
+
+A project with several parts can give each its own file. With `pub mod`, the commands of a [module](modules.md#in-other-files) are there after its name:
+
+```text
+run.rsh             pub mod web;
+web/run.rsh         pub fn dev(), pub fn build(), fn main()
+```
+```text
+~/projects/shop> run web dev
+```
+
+They run in `web/`, as if you had started them there: `run dev` in `web/` is the same. `run web` runs its `main`, or lists its commands if it has none. Only the command that you type changes the directory: a function that calls `web::dev()` stays where it is.
+
+`pub(crate) fn` is for other modules of the script only, and not a command. Without `pub`, a `mod` adds no commands.
+
 ## One command only
 
 A script that does one thing takes its arguments in `main` in the same way:

@@ -259,7 +259,8 @@ impl<'s> Compiler<'s> {
         }
         let dst = self.alloc(body.span);
         if self.given.is_some() {
-            self.public_entries(script);
+            // At the prompt, each `pub fn` is a command.
+            self.commands_in(script, "");
             self.prompt_line(body, dst);
         } else if self.entries(script) {
             // The others are started with their arguments.

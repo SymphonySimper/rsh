@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use rsh_core::{Session, reference};
+use rsh_core::{Session, next_words, reference};
 
 use crate::commands::{COMMANDS, FILES};
 use crate::dirs::{Dirs, matching};
@@ -146,7 +146,8 @@ impl Completer {
         if let Some(name) = first {
             // These are in memory.
             let commands = session.commands();
-            if commands.iter().any(|c| c.name == *name)
+            let own = next_words(&commands, &[]);
+            if own.iter().any(|(own, _)| own == name)
                 && let Some(items) = project::arguments(&commands, &now.words, &now.word)
             {
                 let found = Completions {
@@ -565,8 +566,8 @@ fn functions(session: &Session) -> Vec<Item> {
 
 fn commands(session: &Session) -> Vec<Item> {
     let commands = session.commands();
-    let commands = commands.iter();
-    commands.map(|c| Item::new(&c.name, c.summary())).collect()
+    let words = next_words(&commands, &[]).into_iter();
+    words.map(|(name, about)| Item::new(name, about)).collect()
 }
 
 fn variables(session: &Session) -> Vec<Item> {

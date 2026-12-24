@@ -8,6 +8,7 @@
 mod ast;
 mod builtins;
 mod bytecode;
+mod choose;
 mod commands;
 mod compile;
 mod diag;
@@ -25,6 +26,7 @@ pub mod prompt;
 pub mod reference;
 mod session;
 mod signatures;
+mod sources;
 mod systems;
 mod tasks;
 mod types;
@@ -36,6 +38,7 @@ use std::sync::{Arc, Mutex};
 
 pub use ast::Redirect;
 pub use bytecode::Program;
+pub use choose::{find, next_words};
 pub use commands::{Failed, Host, Step, find_program, open, open_target, reason};
 pub use diag::{Diag, Span};
 pub use entry::Entry;
@@ -43,6 +46,7 @@ pub use exit::{End, Exit};
 pub use launch::{Launch, NOT_VALID, PROJECT, Source};
 pub use parser::Link;
 pub use session::{Rejected, Session};
+pub use sources::Sources;
 
 use compile::Form;
 use value::Value;
