@@ -611,12 +611,18 @@ pub fn to_gif() {}";
     t.until("the commands", |s| {
         s.contains("shrink") && s.contains("Make it smaller")
     });
-    t.send("sh\tnotes.txt --s\t");
-    t.wait("vidconv shrink notes.txt --size");
-    t.send("l\t--fo\t");
-    t.wait("vidconv shrink notes.txt --size large --force");
-    t.send("\x15\x0crsh-run on\t--l\t");
-    t.wait("> rsh-run one.rsh --lang");
+    // What is typed before Tab has answered makes it give up.
+    for (keys, line) in [
+        ("sh\t", "> vidconv shrink"),
+        ("notes.txt --s\t", "> vidconv shrink notes.txt --size"),
+        ("l\t", "> vidconv shrink notes.txt --size large"),
+        ("--fo\t", "> vidconv shrink notes.txt --size large --force"),
+        ("\x15\x0crsh-run on\t", "> rsh-run one.rsh"),
+        ("--l\t", "> rsh-run one.rsh --lang"),
+    ] {
+        t.send(keys);
+        t.wait(line);
+    }
 }
 
 #[test]
