@@ -47,8 +47,8 @@ Linux kernel style, such as `shell: complete options from man pages`. A hook che
 - Lists and text are shared until changed. Changing one in place must not leave a second copy in a register, or every `push` copies the list.
 - Tasks run in threads with a virtual machine each, and values go between them as copies (`tasks.rs`). Values themselves use `Rc`, so that scripts without tasks pay nothing.
 - Only the checker tells `path` and `str` apart. Built-ins that take a path take `str`, which accepts both.
-- A command of the shell that also makes sense in a script is short for a function, and both run the same code (`core/src/files.rs`). Scripts can only call the function: see `COMMANDS` in `signatures.rs`.
-- Built-in functions are in modules of `std` (`signatures.rs`), and scripts say which they `use`. Only a few basics need none, so that names stay free for the user. The prompt and `config.rsh` have all modules.
+- A command of the shell that also makes sense in a script is short for a function, and both run the same code (`core/src/files.rs`). Scripts can only call the function: see `COMMANDS` in `signatures/mod.rs`.
+- Built-in functions are in modules of `std` (`signatures/mod.rs`), and scripts say which they `use`. Only a few basics need none, so that names stay free for the user. The prompt and `config.rsh` have all modules.
 
 ## Documentation
 

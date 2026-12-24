@@ -97,7 +97,7 @@ mod tests {
     use super::*;
 
     /// Commands that make no sense in a script. Any other is short for a
-    /// function, which `signatures.rs` in `core` names.
+    /// function, which `signatures/mod.rs` in `core` names.
     const ONLY_HERE: [&str; 12] = [
         "z", "run", "tasks", "learn", "pick", "which", "history", "help", "exit", "search",
         "replace", "clear",
