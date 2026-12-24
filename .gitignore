@@ -1,4 +1,6 @@
 /target/
 /result
 /dist/
-/docs/src/reference/
+/docs/src/commands.md
+/docs/src/functions.md
+/docs/src/methods.md

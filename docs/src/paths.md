@@ -51,4 +51,4 @@ docs/guide.html
 
 `to_unix()` is for things that always use `/`, such as URLs and configuration files. `check_portable()` finds names that another system would refuse.
 
-See [every method of a path](reference/methods.md#paths).
+See [every method of a path](methods.md#paths).

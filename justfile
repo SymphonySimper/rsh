@@ -25,6 +25,14 @@ windows:
     cp target/windows/x86_64-pc-windows-gnu/release/{rsh,rsh-run}.exe dist/
 
 # Build the documentation into target/book/
-docs:
-    cargo run --quiet -p rsh-docs -- docs/src/reference
+docs: reference
     nix run nixpkgs#mdbook -- build docs
+
+# Show the documentation in the browser, and reload it when a page changes
+docs-open: reference
+    nix run nixpkgs#mdbook -- serve docs --open
+
+# Write the reference pages from the comments in the code
+[private]
+reference:
+    cargo run --quiet -p rsh-docs -- docs/src

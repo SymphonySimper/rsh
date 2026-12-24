@@ -22,7 +22,7 @@ fn main() -> Result<()> {
 }
 ```
 
-See [examples/tour.rsh](examples/tour.rsh) for more of the language, or build the documentation with `just docs`. Coming from bash or fish? Start with [the cheat sheet](docs/src/cheat-sheet.md).
+See [examples/tour.rsh](examples/tour.rsh) for more of the language, or read the documentation with `just docs-open`. Coming from bash or fish? Start with [the cheat sheet](docs/src/cheat-sheet.md).
 
 ## How it differs from Rust
 

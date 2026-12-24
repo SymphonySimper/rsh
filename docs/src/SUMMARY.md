@@ -5,7 +5,7 @@
 # The shell
 
 - [Using the shell](shell.md)
-- [Commands and keys](reference/commands.md)
+- [Commands and keys](commands.md)
 
 # The language
 
@@ -20,5 +20,5 @@
 # Reference
 
 - [bash, fish and rsh](cheat-sheet.md)
-- [Functions](reference/functions.md)
-- [Methods](reference/methods.md)
+- [Functions](functions.md)
+- [Methods](methods.md)

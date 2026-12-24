@@ -25,7 +25,12 @@ impl Write for Output {
 fn pages() -> Vec<(String, String)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/src");
     let files = fs::read_dir(dir).expect("the pages").flatten();
-    let files = files.filter(|file| file.path().extension().is_some_and(|e| e == "md"));
+    // Written from the comments, which are checked themselves.
+    let generated = ["commands.md", "functions.md", "methods.md"];
+    let files = files.filter(|file| {
+        let name = file.file_name().to_string_lossy().into_owned();
+        name.ends_with(".md") && !generated.contains(&name.as_str())
+    });
     files
         .map(|file| {
             let text = fs::read_to_string(file.path()).expect("a page");

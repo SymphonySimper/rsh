@@ -57,7 +57,7 @@ Follow the Linux kernel style:
 
 ## Commands
 
-`just test`, `just build`, `just docs` (builds into `target/book/`), `just bench`, `just windows` (builds into `dist/`).
+`just test`, `just build`, `just docs` (builds into `target/book/`), `just docs-open` (shows it), `just bench`, `just windows` (builds into `dist/`).
 
 Wine cannot run programs from `rsh.exe` as it is: its console does not know `--inheritcursor`, which `portable-pty` always asks for.
 
