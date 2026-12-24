@@ -22,7 +22,9 @@ impl<'s> Compiler<'s> {
             for stage in &command.stages {
                 let program = &stage.words[0];
                 if let [WordPart::Text(name)] = program.parts.as_slice() {
-                    c.check_program(name, program.span);
+                    if !stage.external {
+                        c.check_program(name, program.span);
+                    }
                     c.needs.push((name.clone(), program.span));
                 }
                 let words = stage.words.iter().map(|w| c.word(w, base)).collect();
@@ -30,7 +32,11 @@ impl<'s> Compiler<'s> {
                 let redirects = redirects
                     .map(|(kind, w)| (*kind, c.word(w, base)))
                     .collect();
-                stages.push(StagePlan { words, redirects });
+                stages.push(StagePlan {
+                    external: stage.external,
+                    words,
+                    redirects,
+                });
             }
             // Output sent to a file is not available to the script.
             let to_file = command.stages.last().is_some_and(|stage| {
@@ -57,10 +63,11 @@ impl<'s> Compiler<'s> {
         let Some((_, function)) = known.filter(|_| self.given.is_none()) else {
             return;
         };
-        let mut help = format!("use `{function}(...)`");
-        if name == "echo" {
-            help += ", or `program <<< {text}` to pass text to a program";
-        }
+        let other = match name {
+            "echo" => "`program <<< {text}` to pass text to a program".to_owned(),
+            _ => format!("`^{name}` for the program with this name"),
+        };
+        let help = format!("use `{function}(...)`, or {other}");
         let diag = Diag::new(
             span,
             format!("`{name}` is a command of the shell, not for scripts"),

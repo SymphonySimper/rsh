@@ -208,6 +208,8 @@ pub struct Command<'s> {
 
 #[derive(Debug, Default)]
 pub struct Stage<'s> {
+    /// `^ls`: the program, even if the shell has a command with this name.
+    pub external: bool,
     pub words: Vec<Word<'s>>,
     pub redirects: Vec<(Redirect, Word<'s>)>,
 }

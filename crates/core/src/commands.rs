@@ -22,6 +22,8 @@ pub type Failed = (String, i32);
 /// One program of a command, ready to start.
 #[derive(Clone, Debug)]
 pub struct Step {
+    /// Not a command of the shell, even if it has one with this name.
+    pub external: bool,
     pub program: String,
     pub args: Vec<String>,
     pub redirects: Vec<(Redirect, String)>,
@@ -207,6 +209,7 @@ fn prepare(stage: &StagePlan, args: &[Value]) -> Result<Step, Failed> {
     let redirects = stage.redirects.iter();
     let redirects = redirects.map(|(kind, word)| Ok((*kind, build(word, args)?)));
     Ok(Step {
+        external: stage.external,
         program,
         args: words.collect(),
         redirects: redirects.collect::<Result<_, Failed>>()?,

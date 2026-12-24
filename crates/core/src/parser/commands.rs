@@ -90,6 +90,14 @@ impl<'s> Parser<'s> {
                     }
                     stage.redirects.push((kind, word));
                 }
+                '^' if stage.words.is_empty() && !stage.external => {
+                    self.lexer.pos += 1;
+                    let next = self.lexer.peek();
+                    if next.is_none_or(|c| c.is_whitespace() || ")|<>;&".contains(c)) {
+                        return Err(Diag::new(here, "expected a program right after `^`"));
+                    }
+                    stage.external = true;
+                }
                 _ => {
                     let word = self.word()?;
                     stage.words.push(word);

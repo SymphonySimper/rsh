@@ -104,7 +104,7 @@ impl Completer {
             return;
         }
         let page = page_name(&now.words);
-        let built_in = files::parse(&page, &[]).is_some();
+        let built_in = !now.external && files::parse(&page, &[]).is_some();
         if !built_in && self.asked.insert(page.clone()) {
             let (cache, dir) = (Arc::clone(&self.cache), state.options_dir());
             std::thread::spawn(move || {
@@ -217,12 +217,17 @@ impl Lookup {
             if word.contains(std::path::is_separator) || word.starts_with('~') {
                 return paths(word, false);
             }
-            return self.first_word(word);
+            return if now.external {
+                select(self.programs().collect(), word)
+            } else {
+                self.first_word(word)
+            };
         };
         if word.starts_with('-') {
-            return select(self.flags(&now.words), word);
+            return select(self.flags(now), word);
         }
         match program.as_str() {
+            _ if now.external => {}
             "cd" => return paths(word, true),
             "z" => {
                 let terms: Vec<String> = args
@@ -247,15 +252,11 @@ impl Lookup {
                 return select(tasks.collect(), word);
             }
             "which" | "learn" | "man" if args.is_empty() => {
-                let programs = lock(&self.cache)
-                    .programs()
-                    .into_iter()
-                    .map(|name| Item::new(&name, ""));
-                return select(programs.collect(), word);
+                return select(self.programs().collect(), word);
             }
             _ => {}
         }
-        if files::parse(program, &[]).is_some() {
+        if !now.external && files::parse(program, &[]).is_some() {
             return paths(word, false);
         }
         let mut items = Vec::new();
@@ -282,15 +283,19 @@ impl Lookup {
         items
     }
 
+    fn programs(&self) -> impl Iterator<Item = Item> + use<> {
+        let names = lock(&self.cache).programs();
+        names.into_iter().map(|name| Item::new(&name, ""))
+    }
+
     fn first_word(&self, word: &str) -> Vec<Item> {
         let own = COMMANDS.iter().chain(&FILES);
         let own: Vec<Item> = own.map(|(name, _, about)| Item::new(name, about)).collect();
         let names: BTreeSet<&str> = own.iter().map(|item| item.text.as_str()).collect();
-        let programs = lock(&self.cache).programs();
-        let programs = programs
-            .iter()
-            .filter(|name| !names.contains(name.as_str()));
-        let programs: Vec<Item> = programs.map(|name| Item::new(name, "")).collect();
+        let programs = self.programs();
+        let programs: Vec<Item> = programs
+            .filter(|item| !names.contains(item.text.as_str()))
+            .collect();
         let mut items = own.clone();
         items.extend(self.variables.iter().cloned());
         items.extend(programs);
@@ -306,30 +311,10 @@ impl Lookup {
         items
     }
 
-    fn flags(&self, words: &[String]) -> Vec<Item> {
-        if COMMANDS.iter().any(|(name, ..)| *name == words[0]) {
-            let mut items = vec![Item::new("--help", "Show how to use it")];
-            if words[0] == "z" {
-                items.push(Item::new("--list", "List the directories, shortest first"));
-                items.push(Item::new("--delete", "Choose a directory to forget"));
-            }
-            if words[0] == "tasks" {
-                items.push(Item::new("--kill", "Stop one"));
-            }
-            if words[0] == "history" {
-                items.push(Item::new("--list", "Show every run, with when and where"));
-            }
-            return items;
-        }
-        if let Some((_, known, about)) = FILES.iter().find(|(name, ..)| *name == words[0]) {
-            let letters = known.chars().map(|c| {
-                // The description explains each, as in "-a: hidden too".
-                let help = about
-                    .split_once(&format!("-{c}: "))
-                    .map_or("", |(_, help)| help);
-                Item::new(&format!("-{c}"), help.split(", -").next().unwrap_or(help))
-            });
-            return letters.collect();
+    fn flags(&self, now: &Partial) -> Vec<Item> {
+        let words = &now.words;
+        if let Some(own) = own_flags(&words[0]).filter(|_| !now.external) {
+            return own;
         }
         let commands: Vec<String> = words
             .iter()
@@ -350,6 +335,33 @@ impl Lookup {
         }
         Vec::new()
     }
+}
+
+/// The options of a command of the shell.
+fn own_flags(command: &str) -> Option<Vec<Item>> {
+    if COMMANDS.iter().any(|(name, ..)| *name == command) {
+        let mut items = vec![Item::new("--help", "Show how to use it")];
+        if command == "z" {
+            items.push(Item::new("--list", "List the directories, shortest first"));
+            items.push(Item::new("--delete", "Choose a directory to forget"));
+        }
+        if command == "tasks" {
+            items.push(Item::new("--kill", "Stop one"));
+        }
+        if command == "history" {
+            items.push(Item::new("--list", "Show every run, with when and where"));
+        }
+        return Some(items);
+    }
+    let (_, known, about) = FILES.iter().find(|(name, ..)| *name == command)?;
+    let letters = known.chars().map(|c| {
+        // The description explains each, as in "-a: hidden too".
+        let help = about
+            .split_once(&format!("-{c}: "))
+            .map_or("", |(_, help)| help);
+        Item::new(&format!("-{c}"), help.split(", -").next().unwrap_or(help))
+    });
+    Some(letters.collect())
 }
 
 impl Cache {

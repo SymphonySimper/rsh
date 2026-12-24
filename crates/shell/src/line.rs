@@ -58,6 +58,8 @@ pub struct Partial {
     /// Where that word starts in the line.
     pub start: usize,
     pub quote: Option<char>,
+    /// `^` before the program: not a command of the shell. It is in no word.
+    pub external: bool,
     /// The word names a file to read or write.
     pub redirect: bool,
     /// The cursor is in `{...}`, which starts here.
@@ -90,6 +92,11 @@ pub fn partial(line: &str) -> Partial {
                 '\\' if quote == '"' => now.word.extend(chars.next().map(|(_, c)| c)),
                 _ => now.word.push(c),
             }
+            continue;
+        }
+        if c == '^' && !any && now.words.is_empty() && !now.external {
+            now.external = true;
+            now.start = at + 1;
             continue;
         }
         let ends = c.is_whitespace() || "|<>;".contains(c) || line[at..].starts_with("&&");
@@ -239,6 +246,10 @@ mod tests {
         check("a > out b", &["a"], "b", 8);
         check("echo {x} é", &["echo", "{x}"], "é", 9);
         check(r"dir C:\new", &["dir"], r"C:\new", 4);
+        check("a | ^ls -", &["ls"], "-", 8);
+        check("^gi", &[], "gi", 1);
+        check("git show HEAD^", &["git", "show"], "HEAD^", 9);
+        assert!(partial("a | ^ls -").external && !partial("^a | ls").external);
         assert!(partial("a > o").redirect);
         assert_eq!(partial("echo a{x.le").code, Some(7));
     }

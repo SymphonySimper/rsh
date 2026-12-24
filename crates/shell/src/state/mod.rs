@@ -321,7 +321,8 @@ impl Host for State {
             && step.redirects.is_empty()
         {
             let own = COMMANDS.iter().any(|(name, ..)| *name == step.program);
-            if own && step.program != "pick" && !shows(&step.program, &step.args) {
+            if own && !step.external && step.program != "pick" && !shows(&step.program, &step.args)
+            {
                 return self.own(&step.program, &step.args, env).map(done);
             }
         }

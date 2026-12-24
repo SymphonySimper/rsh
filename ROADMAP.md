@@ -2,12 +2,6 @@
 
 What is planned, in order. The examples show the idea, not a final form.
 
-## `^`: run the program, not the command of the shell
-
-`^ls -la` runs the program called `ls`, even though the shell has an `ls`. Completion then offers that program's own options.
-
-At the prompt, `^` is short for a function that scripts can call too. It is only needed when names clash, so it is never required for programs such as `git`.
-
 ## `run`: a project's own commands, instead of `just`
 
 A project has a file `run.rsh`. Each public function in it is a command, its parameters are the arguments, and its comment is the help:

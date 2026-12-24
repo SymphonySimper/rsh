@@ -45,7 +45,7 @@ use std::fs;
 fs::cp("notes.txt", "backup")?;
 ```
 
-So `$(cp notes.txt backup)` is refused, and the message names the function. If you need the program of that name after all, put its name in braces: `$({"cp"} -a notes backup)`.
+So `$(cp notes.txt backup)` is refused, and the message names the function. If you need the program of that name after all, write `^` before it: `$(^cp -a notes backup)`. This works at the prompt too, where `^ls` runs the program and `ls` the command of the shell. Other programs need no `^`.
 
 ## Failure
 

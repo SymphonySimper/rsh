@@ -533,6 +533,7 @@ pub struct CommandPlan {
 
 #[derive(Debug)]
 pub struct StagePlan {
+    pub external: bool,
     pub words: Vec<PlanWord>,
     pub redirects: Vec<(Redirect, PlanWord)>,
 }

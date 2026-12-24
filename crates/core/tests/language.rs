@@ -571,8 +571,10 @@ fn keeps_shell_commands_out() {
             "`cat` is a command of the shell, not for scripts",
         ],
     );
-    // By a name in braces, it is the program.
-    refuses("$({\"cp\"} a b)?;", &[]);
+    // With `^` it is the program.
+    refuses("$(^cp a b)?; $(git log | ^cat)?;", &[]);
+    prints("print($(^cat <<< {\"text\"})?);", "text");
+    refuses("$(^ cp);", &["expected a program right after `^`"]);
 }
 
 #[test]

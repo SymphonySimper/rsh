@@ -95,6 +95,7 @@ Here you type commands without `$(...)`, as in the others.
 | To | bash | fish | rsh |
 | --- | --- | --- | --- |
 | Run a program | `git status` | `git status` | `git status` |
+| Run a program, not a built-in | `command ls -Z` | `command ls -Z` | `^ls -Z` |
 | Use a variable | `ls "$name"` | `ls $name` | `ls {name}` |
 | Use output as an argument | `cd "$(ls \| fzf)"` | `cd (ls \| fzf)` | `cd {$(ls \| pick)?}` |
 | Only if it worked | `make && ./app` | `make && ./app` | `make && ./app` |

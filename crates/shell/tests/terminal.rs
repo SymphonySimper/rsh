@@ -277,6 +277,19 @@ fn enter_alone_gives_a_prompt() {
 }
 
 #[test]
+fn runs_the_program_after_a_caret() {
+    let t = Terminal::new("caret");
+    assert!(t.run("ls --version").contains("GNU") || cfg!(target_os = "macos"));
+    assert_eq!(t.run("which ls"), "ls: built in");
+    assert_eq!(t.run("^pwd | ^cat"), t.run("pwd"));
+    assert!(t.run("^z").contains("program `z` not found"));
+    // The shell's own commands are not offered.
+    t.send("\x15\x0c^hist\t");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!t.text().contains("^history"), "{}", t.text());
+}
+
+#[test]
 fn opens_things() {
     let t = Terminal::new("open");
     let bin = t.dir.join("bin");
