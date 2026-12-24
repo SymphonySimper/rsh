@@ -158,7 +158,7 @@ impl Source<'_> {
         );
         vm.env = launch.env;
         vm.interrupt = launch.interrupt;
-        vm.caller_dir = before.clone();
+        vm.caller_dir = before;
         // Not as it is, as that would have to last as long as what it came from.
         if let Some(host) = launch.host {
             vm.host = Some(host);
@@ -166,9 +166,10 @@ impl Source<'_> {
         vm.load(values);
         let result = vm.start(func);
         let outcome = outcome(vm.finish_tasks(result));
-        if let Some(before) = before {
+        // The script may also have left it by itself.
+        if let Some(before) = &vm.caller_dir {
             // If it is gone, there is nowhere to go back to.
-            let _ = go(&before);
+            let _ = go(before);
         }
         match outcome {
             Outcome::Done => 0,

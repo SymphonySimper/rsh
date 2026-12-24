@@ -338,18 +338,24 @@ fn runs_the_program_after_a_caret() {
 fn runs_the_commands_of_a_project() {
     let t = Terminal::new("run");
     let file = t.dir.join("home/run.rsh");
-    let text = r#"use std::fs;
+    let text = r#"use std::{env, fs};
 enum Os { Linux, Windows }
 /// Build it
 pub fn build(os: Os, fast: bool) { print("built {os} {fast} {path("notes.txt").exists()}"); }
 pub fn fail() -> Result<()> { cmd!("sh -c 'exit 3'").status()?.exit_ok()?; Ok(()) }
 pub fn wait() { let _r = cmd!("sleep 60").status(); print("went on"); }
+pub fn away() -> Result<()> { env::set_current_dir("/") }
 "#;
     assert!(t.run("run").contains("there is no `run.rsh` here"));
     fs::write(&file, text).expect("a file");
     fs::create_dir_all(t.dir.join("home/sub")).expect("a directory");
     t.run("cd sub");
     assert!(t.run("run").contains("build <os> [--fast]  Build it"));
+    // The shell stays where it is, also if the file is right there.
+    t.run("cd ..");
+    t.run("run away");
+    assert!(t.run("pwd").ends_with("home"));
+    t.run("cd sub");
     t.send("\x15\x0crun bu\t");
     t.until("the command", |screen| screen.ends_with("\n> run build"));
     t.send("w\t--f\t");
