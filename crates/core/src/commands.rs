@@ -235,6 +235,63 @@ fn text(value: &Value) -> String {
     out
 }
 
+/// Opens a file, a directory or an address with the program that the system has
+/// for it. Does not wait, as that program may stay open.
+pub fn open_target(target: &str) -> Result<(), Failed> {
+    let program = if cfg!(windows) {
+        // `start` is a part of `cmd`, which gives `&` and `%` a meaning.
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let failed = |e| (format!("cannot open `{target}`: {}", reason(&e)), 1);
+    let target = if is_address(target) {
+        target.into()
+    } else {
+        // Those programs often say nothing about a file that is missing.
+        std::fs::metadata(target).map_err(failed)?;
+        // It also cannot be taken for an option then.
+        std::path::absolute(target)
+            .map_err(failed)?
+            .into_os_string()
+    };
+    let mut command = Command::new(program);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        command.arg(target);
+        // Ctrl+C is not meant for it.
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
+    #[cfg(windows)]
+    {
+        // Without quotes, Explorer ends the target at a comma.
+        let target = target.to_string_lossy().replace('"', "%22");
+        std::os::windows::process::CommandExt::raw_arg(&mut command, format!("\"{target}\""));
+    }
+    let mut child = command.spawn().map_err(|e| match e.kind() {
+        ErrorKind::NotFound => (format!("program `{program}` not found"), 127),
+        _ => (format!("cannot run `{program}`: {}", reason(&e)), 126),
+    })?;
+    // Someone has to take note of its end, or the system keeps it in its list.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// Whether this is something like `https://example.com`, and not a file.
+fn is_address(target: &str) -> bool {
+    let scheme = |c: char| c.is_ascii_alphanumeric() || "+-.".contains(c);
+    target.starts_with("mailto:")
+        || target
+            .split_once("://")
+            .is_some_and(|(name, _)| !name.is_empty() && name.chars().all(scheme))
+}
+
 /// An I/O error without the `(os error 2)` at the end.
 pub fn reason(error: &std::io::Error) -> String {
     let text = error.to_string();

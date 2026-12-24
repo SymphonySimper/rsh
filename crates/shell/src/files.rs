@@ -86,6 +86,7 @@ pub fn run(name: &str, args: &Args, io: &mut Io) -> Result<(), Failed> {
         "rm" => each(args, |path| remove(path, args)),
         "cp" => transfer(args, false),
         "mv" => transfer(args, true),
+        "open" => each(args, rsh_core::open_target),
         "search" => search::search(args, io),
         "replace" => search::replace(args, io),
         "clear" => write!(io.out, "\x1b[H\x1b[2J\x1b[3J").map_err(output),

@@ -84,6 +84,7 @@ The same things in three shells. In rsh, `$(...)` gives a `Result`, so most of t
 | Write a file | `printf %s "$text" > "$file"` | `printf %s $text > $file` | `fs::write(file, text)?;` |
 | Files that match | `*.txt` | `*.txt` | `fs::glob("*.txt")?` |
 | In all directories | `shopt -s globstar; **/*.txt` | `**.txt` | `fs::glob("**/*.txt")?` |
+| Open with its usual program | `xdg-open "$file"` | `open $file` | `os::open(file)?;` |
 | Create a directory | `mkdir -p "$dir"` | `mkdir -p $dir` | `fs::mkdir(dir)?;` |
 | Delete with everything in it | `rm -rf "$dir"` | `rm -rf $dir` | `fs::rm_all(dir)?;` |
 

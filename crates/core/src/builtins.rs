@@ -14,7 +14,7 @@ use std::sync::{LazyLock, atomic};
 use std::time::{Duration, Instant};
 
 use crate::bytecode::Builtin as B;
-use crate::commands::{find_program, reason};
+use crate::commands::{find_program, open_target, reason};
 use crate::files::{self, Full};
 use crate::prompt::{self, Painter, Part};
 use crate::value::{Failure, Value};
@@ -113,6 +113,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             }
         }
         B::Exit => return Err(Halt::Exit(arg!(0, Int) as i32)),
+        B::Open => changed!(open_target(&arg!(0, Str))),
         B::Has => {
             let path = vm.env.get("PATH").map(String::as_str);
             Value::Bool(find_program(typed!(vm.reg(base), Str), path).is_some())

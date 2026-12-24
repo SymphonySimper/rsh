@@ -53,6 +53,9 @@ impl Terminal {
         command.env("RSH_DATA", dir.join("data"));
         command.env("MANPATH", dir.join("man"));
         command.env("TERM", "xterm-256color");
+        // Programs that a test puts there stand in for real ones.
+        let path = std::env::var("PATH").unwrap_or_default();
+        command.env("PATH", format!("{}:{path}", dir.join("bin").display()));
         // Stands in for an editor: it changes the file and ends.
         command.env("EDITOR", "sed -i s/draft/final/");
         command.env_remove("VISUAL");
@@ -274,6 +277,42 @@ fn enter_alone_gives_a_prompt() {
 }
 
 #[test]
+fn opens_things() {
+    let t = Terminal::new("open");
+    let bin = t.dir.join("bin");
+    fs::create_dir_all(&bin).expect("a directory");
+    let log = t.dir.join("log");
+    let text = format!("#!/bin/sh\necho \"$@\" >> {}\nsleep 3\n", log.display());
+    for name in ["xdg-open", "open"] {
+        let file = bin.join(name);
+        fs::write(&file, &text).expect("a program");
+        let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        fs::set_permissions(&file, runs).expect("permissions");
+    }
+    // It never ends, but the prompt is back.
+    assert_eq!(t.run("open notes.txt"), "");
+    assert_eq!(t.run("os::open(\"https://a.example/?b&c\")"), "");
+    assert!(
+        t.run("open nope")
+            .contains("cannot open `nope`: no such file")
+    );
+    let file = t.dir.join("home/notes.txt");
+    let start = Instant::now();
+    loop {
+        let found = fs::read_to_string(&log).unwrap_or_default();
+        let found: Vec<&str> = found.lines().collect();
+        if found.len() == 2 {
+            // They were started at the same time.
+            assert!(found.contains(&&*file.to_string_lossy()), "{found:?}");
+            assert!(found.contains(&"https://a.example/?b&c"), "{found:?}");
+            break;
+        }
+        assert!(start.elapsed() < TIMEOUT, "{found:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn runs_lines_in_the_background() {
     let t = Terminal::new("tasks");
     t.run("let name = \"a b\";");
@@ -374,7 +413,7 @@ fn draws_the_prompt_with_a_function() {
 #[test]
 fn ctrl_c_stops_programs_and_loops() {
     let t = Terminal::new("stop");
-    for line in ["sleep 60", "loop {}", "cat"] {
+    for line in ["sleep 3", "loop {}", "cat"] {
         t.send("\x15\x0c");
         t.send(line);
         t.send("\r");

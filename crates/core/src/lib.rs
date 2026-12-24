@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 
 pub use ast::Redirect;
 pub use bytecode::Program;
-pub use commands::{Failed, Host, Step, find_program, open, reason, run as run_steps};
+pub use commands::{Failed, Host, Step, find_program, open, open_target, reason, run as run_steps};
 pub use diag::{Diag, Span};
 pub use parser::Link;
 pub use session::{Rejected, Session};

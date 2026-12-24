@@ -112,6 +112,12 @@ pub const GROUPS: &[Group] = reference! {
         /// Reads one line that the user types, or `None` at the end of the input.
         input();
     }
+    "os" "`os`: the desktop" {
+        /// Opens a file, a directory or an address such as `https://example.com`, as a double click would.
+        ///
+        /// It does not wait for the program that shows it, and does not know whether that worked. A missing file is an error.
+        open(target);
+    }
     "program" "`program`: other programs" {
         /// Whether a program is installed.
         ///

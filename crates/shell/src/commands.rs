@@ -43,7 +43,7 @@ pub const COMMANDS: [(&str, &str, &str); 9] = [
 ];
 
 /// Name, options and description of commands that work with files.
-pub const FILES: [(&str, &str, &str); 11] = [
+pub const FILES: [(&str, &str, &str); 12] = [
     ("ls", "alh1", "List files. -a: hidden too, -l: details"),
     ("cat", "", "Show files"),
     ("pwd", "", "Show the current directory"),
@@ -56,6 +56,11 @@ pub const FILES: [(&str, &str, &str); 11] = [
     ),
     ("cp", "rR", "Copy files. -r: directories too"),
     ("mv", "", "Move or rename files"),
+    (
+        "open",
+        "",
+        "Open files, directories and addresses, as a double click would",
+    ),
     (
         "search",
         "iFl",

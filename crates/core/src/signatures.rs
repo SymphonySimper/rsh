@@ -35,6 +35,7 @@ pub const MODULES: &[(&str, &[&str])] = &[
         ],
     ),
     ("io", &["input"]),
+    ("os", &["open"]),
     ("program", &["has"]),
     (SHELL, &["status", "path", "branch", "set_prompt"]),
     (
@@ -57,6 +58,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("ls", "fs::ls"),
     ("mkdir", "fs::mkdir"),
     ("mv", "fs::mv"),
+    ("open", "os::open"),
     ("pwd", "fs::cwd"),
     ("rm", "fs::rm"),
     ("touch", "fs::touch"),
@@ -191,6 +193,7 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
         ("fs", "cwd") => (vec![], Type::result(Path), B::Cwd),
         ("fs", "cd") => (vec![Str], done(), B::Cd),
         ("io", "input") => (vec![], Type::option(Str), B::Input),
+        ("os", "open") => (vec![Str], done(), B::Open),
         ("program", "has") => (vec![Str], Bool, B::Has),
         (SHELL, "status") => (vec![], Int, B::ShellStatus),
         (SHELL, "path") => (vec![], Str, B::ShellPath),

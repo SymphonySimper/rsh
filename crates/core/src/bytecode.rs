@@ -369,6 +369,7 @@ pub enum Builtin {
     Input,
     Exit,
     Has,
+    Open,
     Red,
     Green,
     Yellow,

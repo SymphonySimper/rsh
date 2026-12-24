@@ -2,16 +2,6 @@
 
 What is planned, in order. The examples show the idea, not a final form.
 
-## `open`: open things as a double click would
-
-`open report.pdf`, `open .` and `open https://example.com` start the right program and return at once. In a script it is `os::open(target)?`.
-
-- Linux: `xdg-open`.
-- macOS: `open`.
-- Windows: `start`, which is not a program but part of `cmd`. The same can be done without `cmd` and its quoting rules, by asking Explorer.
-
-A missing file is an error from rsh itself, as these programs often fail without saying anything.
-
 ## `^`: run the program, not the command of the shell
 
 `^ls -la` runs the program called `ls`, even though the shell has an `ls`. Completion then offers that program's own options.
