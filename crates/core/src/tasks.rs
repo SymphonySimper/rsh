@@ -196,6 +196,7 @@ impl Seed {
             code: Arc::clone(&self.code),
             consts: self.consts.iter().map(Value::from).collect(),
             needs: Vec::new(),
+            entries: Vec::new(),
             variables: Vec::new(),
         }
     }

@@ -8,10 +8,12 @@ mod commands;
 mod data;
 mod defaults;
 mod emit;
+mod entries;
 mod expr;
 mod flow;
 mod matching;
 mod names;
+pub(crate) use names::closest;
 mod operators;
 mod places;
 mod types;
@@ -19,9 +21,10 @@ mod types;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::ast::{Block, Expr, Name, Script, Stmt};
+use crate::ast::{Block, Script};
 use crate::bytecode::{Builtin, Code, CommandPlan, Func, Op, Program, Reg, Shape, Variable};
 use crate::diag::{Diag, Span};
+use crate::entry::Entry;
 use crate::signatures;
 use crate::types::{Type, Unifier};
 use crate::value::Value;
@@ -146,7 +149,8 @@ struct Compiler<'s> {
     consts: Vec<Value>,
     shapes: Vec<Shape>,
     commands: Vec<CommandPlan>,
-    needs: Vec<(String, Span)>,
+    needs: Vec<(String, Span, u16)>,
+    entries: Vec<Entry>,
 
     /// The variables of earlier lines, at the prompt.
     given: Option<&'s [Variable]>,
@@ -282,43 +286,16 @@ impl<'s> Compiler<'s> {
         let dst = self.alloc(body.span);
         if self.given.is_some() {
             self.prompt_line(body, dst);
-        } else if let Some(main) = script.functions.iter().find(|f| f.name.text == "main") {
-            let signature = self.functions["main"].clone();
-            if let Some(Stmt::Expr {
-                expr: Expr { span, .. },
-                ..
-            })
-            | Some(Stmt::Let {
-                name: Name { span, .. },
-                ..
-            }) = body.stmts.first()
-            {
-                self.diags.push(
-                    Diag::new(
-                        *span,
-                        "a script with `fn main` cannot have code outside functions",
-                    )
-                    .help("move this into `main`"),
-                );
+        } else if self.entries(script) {
+            // The others are started with their arguments.
+            if let Some(main) = self.functions.get("main").filter(|f| f.params.is_empty()) {
+                let call = Op::Call {
+                    dst,
+                    base: dst + 1,
+                    func: main.index,
+                };
+                self.emit(call, body.span);
             }
-            let ret = self.types.resolve(&signature.ret);
-            let fits = match &ret {
-                Type::Unit | Type::Never => true,
-                Type::Result(inner) => self.types.unify(inner, &Type::Unit),
-                _ => false,
-            };
-            if !fits || !signature.params.is_empty() {
-                self.diags.push(
-                    Diag::new(main.name.span, "`main` has the wrong type")
-                        .help("write `fn main()` or `fn main() -> Result<()>`, and use `args()`"),
-                );
-            }
-            let call = Op::Call {
-                dst,
-                base: dst + 1,
-                func: signature.index,
-            };
-            self.emit(call, main.name.span);
         } else {
             let ty = self.block(body, Some(&Type::result(Type::Unit)), dst);
             if let Some(tail) = &body.tail {
@@ -429,6 +406,7 @@ impl<'s> Compiler<'s> {
             }),
             consts: self.consts,
             needs: self.needs,
+            entries: self.entries,
             variables: self.variables,
         })
     }

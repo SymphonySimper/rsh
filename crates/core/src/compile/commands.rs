@@ -19,13 +19,14 @@ impl<'s> Compiler<'s> {
         self.scoped(|c| {
             let base = c.frame().next;
             let mut stages = Vec::with_capacity(command.stages.len());
+            let mut needs = Vec::new();
             for stage in &command.stages {
                 let program = &stage.words[0];
                 if let [WordPart::Text(name)] = program.parts.as_slice() {
                     if !stage.external {
                         c.check_program(name, program.span);
                     }
-                    c.needs.push((name.clone(), program.span));
+                    needs.push((name.clone(), program.span));
                 }
                 let words = stage.words.iter().map(|w| c.word(w, base)).collect();
                 let redirects = stage.redirects.iter();
@@ -44,6 +45,8 @@ impl<'s> Compiler<'s> {
                 redirects.any(|(kind, _)| !kind.is_input())
             });
             let index = c.commands.len() as u16;
+            let needs = needs.into_iter().map(|(name, span)| (name, span, index));
+            c.needs.extend(needs);
             let args = c.frame().next - base;
             c.commands.push(CommandPlan {
                 stages,

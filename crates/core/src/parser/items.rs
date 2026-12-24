@@ -26,6 +26,7 @@ impl<'s> Parser<'s> {
             match self.text() {
                 "use" if self.at("use") => self.use_std(&mut uses)?,
                 "fn" if self.at("fn") => functions.push(self.function()?),
+                "pub" if self.at("pub") => functions.push(self.function()?),
                 "struct" if self.at("struct") => structs.push(self.struct_def()?),
                 "enum" if self.at("enum") => enums.push(self.enum_def()?),
                 _ => self.stmt(&mut stmts, &mut tail)?,
@@ -70,8 +71,16 @@ impl<'s> Parser<'s> {
 
     fn function(&mut self) -> PResult<Function<'s>> {
         let start = self.token.span;
+        let public = self.eat("pub")?;
+        if !self.at("fn") {
+            return Err(Diag::new(self.token.span, "only a function can be `pub`"));
+        }
         self.advance()?;
         let name = self.name("a function name")?;
+        let about = match public || name.text == "main" {
+            true => comment(&self.lexer.src[..start.start as usize]),
+            false => String::new(),
+        };
         self.expect("(")?;
         let params = self.list(")", |p| {
             let mutable = p.eat("mut")?;
@@ -94,6 +103,8 @@ impl<'s> Parser<'s> {
         let body = self.block()?;
         Ok(Function {
             span: self.since(start),
+            public,
+            about,
             name,
             params,
             ret,
@@ -169,4 +180,16 @@ impl<'s> Parser<'s> {
             })
         })
     }
+}
+
+/// The `///` comment at the end of what comes before a function.
+fn comment(before: &str) -> String {
+    let before = before.trim_end_matches([' ', '\t']);
+    let lines = before.lines().rev();
+    let mut lines: Vec<&str> = lines
+        .map_while(|line| line.trim_start().strip_prefix("///"))
+        .map(|line| line.strip_prefix(' ').unwrap_or(line).trim_end())
+        .collect();
+    lines.reverse();
+    lines.join("\n").trim().to_owned()
 }

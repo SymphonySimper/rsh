@@ -15,6 +15,7 @@
 - [Structs, enums and match](types.md)
 - [When things fail](errors.md)
 - [Running programs](programs.md)
+- [A script's own commands](arguments.md)
 - [Paths](paths.md)
 - [Async and background work](async.md)
 

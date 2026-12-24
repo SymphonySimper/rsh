@@ -29,5 +29,3 @@ pub fn test(names: List<str>) {
 - One command needs another by calling it. There is no second language for dependencies.
 - It is found from any directory below, and runs in the directory of the file.
 - `rsh-run` can do it as well, so it works in CI without the shell.
-
-This needs `pub` and default values for parameters in the language. A script could describe its own arguments the same way, with `fn main(input: path, verbose: bool = false)`, so there is only one way to learn.

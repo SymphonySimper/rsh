@@ -28,6 +28,10 @@ pub struct Name<'s> {
 #[derive(Debug)]
 pub struct Function<'s> {
     pub span: Span,
+    /// `pub fn`: a command that can be started from outside.
+    pub public: bool,
+    /// The `///` comment before it, if it can be started from outside.
+    pub about: String,
     pub name: Name<'s>,
     pub params: Vec<Param<'s>>,
     pub ret: Option<TypeExpr<'s>>,
@@ -77,6 +81,17 @@ pub struct Block<'s> {
     pub stmts: Vec<Stmt<'s>>,
     /// The value of the block: a last expression without `;`.
     pub tail: Option<Box<Expr<'s>>>,
+}
+
+impl Block<'_> {
+    /// Where its code starts, if it has any.
+    pub fn first(&self) -> Option<Span> {
+        match self.stmts.first() {
+            Some(Stmt::Expr { expr, .. }) => Some(expr.span),
+            Some(Stmt::Let { name, .. }) => Some(name.span),
+            None => self.tail.as_ref().map(|expr| expr.span),
+        }
+    }
 }
 
 #[derive(Debug)]

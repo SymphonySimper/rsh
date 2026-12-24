@@ -71,4 +71,4 @@ Hi, Linus!
 Hi, Linus!
 ```
 
-A script is either plain statements, or has `fn main()`, or `fn main() -> Result<()>` if it uses `?`.
+A script is either plain statements, or has `fn main()`, or `fn main() -> Result<()>` if it uses `?`. `main` can also [take arguments](arguments.md).

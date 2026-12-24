@@ -1,0 +1,187 @@
+//! Runs scripts with `rsh-run`, as a user would.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+struct Dir(PathBuf);
+
+#[expect(clippy::disallowed_methods, reason = "this is what is tested")]
+fn rsh_run() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_rsh-run"))
+}
+
+impl Dir {
+    fn new(name: &str, script: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("rsh-run-{name}-{}", std::process::id()));
+        fs::create_dir_all(dir.join("sub")).expect("a directory");
+        fs::write(dir.join("run.rsh"), script).expect("a script");
+        fs::write(dir.join("sub/a.txt"), "text").expect("a file");
+        Self(dir)
+    }
+
+    /// Runs it in `sub`. Returns the status and all that it wrote.
+    fn run(&self, args: &str) -> (i32, String) {
+        let output = rsh_run()
+            .arg("../run.rsh")
+            .args(args.split_whitespace())
+            .current_dir(self.0.join("sub"))
+            .output()
+            .expect("rsh-run");
+        let text = [output.stdout, output.stderr].concat();
+        let text = String::from_utf8(text).expect("text");
+        (output.status.code().expect("a status"), text)
+    }
+
+    #[track_caller]
+    fn prints(&self, args: &str, expected: &str) {
+        assert_eq!(self.run(args), (0, format!("{expected}\n")), "{args}");
+    }
+
+    /// It stops before anything runs, and says this first.
+    #[track_caller]
+    fn refuses(&self, args: &str, expected: &str) {
+        let (status, text) = self.run(args);
+        assert_eq!(status, 2, "{args}: {text}");
+        let first = text.lines().next();
+        assert_eq!(first, Some(&*format!("error: {expected}")), "{args}");
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const PROJECT: &str = r#"use std::{env, fs};
+
+enum Os { Linux, MacOs }
+
+/// Build everything
+///
+/// Takes a while.
+pub fn build_all(target: Os = Os::Linux, jobs: int = 4, release: bool = false) {
+    print("{target} {jobs} {release}");
+}
+
+/// Run the tests
+pub fn test(names: List<str>, scale: float = 1.5) {
+    print("{names} {scale} {env::args()}");
+}
+
+pub fn fmt(file: path, to: Option<path>, color: bool = true) -> Result<()> {
+    print("{fs::read(file)?} {path("run.rsh").exists()} {to.is_some()} {color}");
+    Ok(())
+}
+
+pub fn deploy() -> Result<()> { $(rsh-no-such-program)?; Ok(()) }
+
+pub fn stop() { helper(); }
+
+fn helper() { exit(7); }
+"#;
+
+#[test]
+fn commands_take_arguments() {
+    let dir = Dir::new("commands", PROJECT);
+    dir.prints("build-all", "Linux 4 false");
+    dir.prints("build-all mac-os 2 --release", "MacOs 2 true");
+    dir.prints("build-all --jobs=2 --release linux", "Linux 2 true");
+    dir.prints("build-all --jobs -2", "Linux -2 false");
+    dir.prints("test", "[] 1.5 []");
+    dir.prints(
+        "test a b --scale 2 -- --c",
+        r#"["a", "b", "--c"] 2.0 ["a", "b", "--scale", "2", "--", "--c"]"#,
+    );
+    // It runs in its own directory, but the path is from where the user is.
+    dir.prints("fmt ../sub/a.txt", "text true false true");
+    dir.prints("fmt a.txt b --color=false", "text true true false");
+    assert_eq!(dir.run("stop").0, 7);
+}
+
+#[test]
+fn wrong_arguments_stop_it() {
+    let dir = Dir::new("wrong", PROJECT);
+    dir.refuses(
+        "biuld-all",
+        "unknown command `biuld-all`: did you mean `build-all`?",
+    );
+    dir.refuses(
+        "build-all --relase",
+        "unknown option `--relase`: did you mean `--release`?",
+    );
+    dir.refuses("build-all -r", "unknown option `-r`");
+    dir.refuses(
+        "build-all linx",
+        "`target` must be one of linux, mac-os, not `linx`: did you mean `linux`?",
+    );
+    dir.refuses(
+        "build-all linux x",
+        "`jobs` must be a whole number, not `x`",
+    );
+    dir.refuses("build-all linux 1 x", "nothing takes the argument `x`");
+    dir.refuses("build-all --jobs", "`--jobs` needs a value");
+    dir.refuses("build-all --jobs 1 --jobs 2", "`jobs` is given twice");
+    dir.refuses("fmt", "`file` is missing");
+    // Only the command that needs a program looks for it.
+    dir.refuses("deploy", "program `rsh-no-such-program` is not installed");
+}
+
+#[test]
+fn comments_are_the_help() {
+    let dir = Dir::new("help", PROJECT);
+    let list = "  build-all [target] [jobs] [--release]  Build everything
+  test [names...] [scale]                Run the tests
+  fmt <file> [to] [--color]
+  deploy
+  stop";
+    dir.prints("", list);
+    dir.prints("--help", list);
+    dir.prints(
+        "build-all --help",
+        "Usage: rsh-run ../run.rsh build-all [target] [jobs] [--release]
+
+Build everything
+
+Takes a while.
+
+  --target   linux, mac-os [without it: linux]
+  --jobs     a whole number [without it: 4]
+  --release
+
+The name of an option can be left out, if they are in this order.",
+    );
+}
+
+#[test]
+fn main_takes_arguments() {
+    let dir = Dir::new(
+        "main",
+        "/// Count\nfn main(file: path, all: bool) { print(\"{file} {all}\"); }",
+    );
+    // Not in the directory of the script, as it belongs to no project.
+    dir.prints("a/../b --all", "a/../b true");
+    dir.refuses("", "`file` is missing");
+    assert!(
+        dir.run("--help")
+            .1
+            .starts_with("Usage: rsh-run ../run.rsh <file> [--all]\n\nCount\n")
+    );
+
+    let dir = Dir::new("plain", "use std::env; fn main() { print(env::args()); }");
+    dir.prints("--help x", "[\"--help\", \"x\"]");
+}
+
+#[test]
+fn check_looks_for_all_programs() {
+    let dir = Dir::new("check", PROJECT);
+    let output = rsh_run()
+        .args(["--check", "run.rsh"])
+        .current_dir(&dir.0)
+        .output()
+        .expect("rsh-run");
+    assert_eq!(output.status.code(), Some(2));
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("program `rsh-no-such-program` is not installed"));
+}

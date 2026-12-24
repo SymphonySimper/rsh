@@ -106,7 +106,12 @@ impl<'p> Vm<'p> {
 
     /// Runs the script's body and returns its result.
     pub fn run(&mut self) -> Run<Value> {
-        let result = self.execute(0, 0);
+        self.start(0)
+    }
+
+    /// Runs a function, with its arguments in the first registers.
+    pub fn start(&mut self, func: u16) -> Run<Value> {
+        let result = self.execute(func, 0);
         self.flush()?;
         result
     }

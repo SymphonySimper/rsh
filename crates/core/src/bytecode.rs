@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::ast::Redirect;
 use crate::diag::Span;
+use crate::entry::Entry;
 use crate::types::Type;
 use crate::value::Value;
 
@@ -569,8 +570,11 @@ pub struct Program {
     pub code: Arc<Code>,
     /// Apart from the code, as each thread needs its own.
     pub consts: Vec<Value>,
-    /// Programs named in `$(...)`, to look for before running.
-    pub needs: Vec<(String, Span)>,
+    /// Programs named in `$(...)`, to look for before running, and which
+    /// command it is.
+    pub needs: Vec<(String, Span, u16)>,
+    /// What can be started from outside.
+    pub entries: Vec<Entry>,
     /// Top-level variables, for a session to keep.
     pub variables: Vec<Variable>,
 }

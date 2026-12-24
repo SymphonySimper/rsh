@@ -415,6 +415,28 @@ fn main_function() {
     ));
     fails("fn main() -> Result<()> { Err(\"no\") }", "no");
     refuses("fn main() -> int { 1 }", &["`main` has the wrong type"]);
+    refuses("pub fn f() -> int { 1 }", &["`f` has the wrong type"]);
+    refuses(
+        "pub fn f() {} print(1);",
+        &["a script with commands cannot have code outside functions"],
+    );
+    refuses(
+        "pub fn f() {} fn main() {}",
+        &["a script has either `main` or commands with `pub`"],
+    );
+    refuses("pub struct P { x: int }", &["only a function can be `pub`"]);
+    refuses(
+        "enum E { A(int) } pub fn f(a: E, b: List<bool>, help: bool) {}",
+        &[
+            "an argument cannot be `E`",
+            "an argument cannot be `List<bool>`",
+            "`--help` already shows the help: choose another name",
+        ],
+    );
+    refuses(
+        "pub fn f(a: List<str>, b: int) {}",
+        &["nothing is left for `b`"],
+    );
     refuses(
         "fn main() {} print(1);",
         &["a script with `fn main` cannot have code outside functions"],
@@ -571,8 +593,6 @@ fn commands() {
         "$(rsh-no-such-program)?;",
         "program `rsh-no-such-program` not found",
     );
-    let program = check("$(rsh-no-such-program)?; $(sh)?;").expect("valid");
-    assert_eq!(rsh_core::missing_programs(&program).len(), 1);
 }
 
 #[test]

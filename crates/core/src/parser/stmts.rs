@@ -21,7 +21,10 @@ impl<'s> Parser<'s> {
                     if p.token.tok == Tok::Eof {
                         return Err(Diag::new(start, "this `{` is never closed").incomplete());
                     }
-                    if ["fn", "struct", "enum"].iter().any(|item| p.at(item)) {
+                    if ["pub", "fn", "struct", "enum"]
+                        .iter()
+                        .any(|item| p.at(item))
+                    {
                         return Err(Diag::new(
                             p.token.span,
                             format!("`{}` is only allowed at the top level", p.text()),

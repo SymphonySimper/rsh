@@ -1,8 +1,9 @@
 //! The rsh language: parsing, checking and running scripts.
 //!
-//! A script goes through three steps. [`check`] parses it, checks every type
-//! and produces a [`Program`]. [`missing_programs`] looks for the programs it
-//! runs. Only then does [`run`] start it.
+//! [`check`] parses a script, checks every type and produces a [`Program`],
+//! which [`run`] runs. [`Source`] does all that is needed to start a script
+//! from outside: it also looks for the programs that the script runs, and
+//! turns arguments into values.
 
 mod ast;
 mod builtins;
@@ -10,8 +11,10 @@ mod bytecode;
 mod commands;
 mod compile;
 mod diag;
+mod entry;
 pub mod files;
 mod glob;
+mod launch;
 mod lexer;
 mod parser;
 mod paths;
@@ -32,6 +35,8 @@ pub use ast::Redirect;
 pub use bytecode::Program;
 pub use commands::{Failed, Host, Step, find_program, open, open_target, reason, run as run_steps};
 pub use diag::{Diag, Span};
+pub use entry::Entry;
+pub use launch::{Launch, NOT_VALID, Source};
 pub use parser::Link;
 pub use session::{Rejected, Session};
 
@@ -55,28 +60,6 @@ pub fn check(src: &str) -> Result<Program, Vec<Diag>> {
     }
     let script = parser::parse(src).map_err(|diag| vec![diag])?;
     compile::compile(&script)
-}
-
-/// Reports programs the script runs that are not installed.
-///
-/// Paths are left out, as the script may create them itself.
-pub fn missing_programs(program: &Program) -> Vec<Diag> {
-    let mut seen: Vec<&str> = Vec::new();
-    let mut missing = Vec::new();
-    for (name, span) in &program.needs {
-        if seen.contains(&name.as_str()) || name.contains(std::path::is_separator) {
-            continue;
-        }
-        seen.push(name);
-        if commands::find_program(name, None).is_none() {
-            missing.push(
-                Diag::new(*span, format!("program `{name}` is not installed")).help(format!(
-                    "if it is optional, test `program::has(\"{name}\")` and run it as `$({{\"{name}\"}} ...)`"
-                )),
-            );
-        }
-    }
-    missing
 }
 
 /// Runs a checked script. `live` shows each line of output at once.

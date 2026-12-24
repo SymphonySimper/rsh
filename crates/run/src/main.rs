@@ -1,9 +1,11 @@
 //! The minimal rsh script runner.
 
+use std::collections::BTreeMap;
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
+use std::sync::Arc;
 
-use rsh_core::{Diag, Outcome};
+use rsh_core::{Launch, NOT_VALID, Source};
 
 const USAGE: &str = "\
 Usage: rsh-run [--check] <script> [args...]
@@ -16,9 +18,6 @@ Checks a whole script, then runs it.
   --help     show this
   --version  show the version
 ";
-
-/// Exit status for a script that did not pass its checks.
-const NOT_VALID: u8 = 2;
 
 #[expect(
     clippy::disallowed_methods,
@@ -54,45 +53,34 @@ fn main() -> ExitCode {
                 Ok(src) => break (path.to_owned(), src),
                 Err(e) => {
                     eprintln!("error: cannot read `{path}`: {e}");
-                    return ExitCode::from(NOT_VALID);
+                    return ExitCode::from(NOT_VALID as u8);
                 }
             },
         }
     };
 
-    let report = |diag: &Diag| eprintln!("{}", diag.render(&file, &src));
-    let program = match rsh_core::check(&src) {
-        Ok(program) => program,
-        Err(diags) => {
-            diags.iter().for_each(report);
-            return ExitCode::from(NOT_VALID);
-        }
+    let source = Source {
+        file: &file,
+        text: &src,
     };
-    let missing = rsh_core::missing_programs(&program);
-    if !missing.is_empty() {
-        missing.iter().for_each(report);
-        return ExitCode::from(NOT_VALID);
-    }
     if check_only {
-        return ExitCode::SUCCESS;
+        return ExitCode::from(source.check() as u8);
     }
-
     let stdout = io::stdout();
-    let live = stdout.is_terminal();
-    let out = Box::new(stdout);
-    let code = match rsh_core::run(&program, args.collect(), out, live) {
-        Outcome::Done => 0,
-        Outcome::Exit(code) => code,
-        Outcome::Failed(diag, code) => {
-            report(&diag);
-            code
-        }
-    };
+    let code = source.launch(Launch {
+        typed: &format!("rsh-run {file}"),
+        args: args.collect(),
+        live: stdout.is_terminal(),
+        out: Box::new(stdout),
+        env: BTreeMap::new(),
+        interrupt: Arc::default(),
+        host: None,
+    });
     // Skip freeing everything one by one: the system does it at once.
     std::process::exit(code)
 }
 
 fn usage() -> ExitCode {
     eprint!("{USAGE}");
-    ExitCode::from(NOT_VALID)
+    ExitCode::from(NOT_VALID as u8)
 }

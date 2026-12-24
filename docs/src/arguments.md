@@ -1,0 +1,66 @@
+# A script's own commands
+
+Each `pub fn` in a script is a command that can be started from outside. Its parameters are the arguments, and the `///` comment before it is the help:
+
+```rsh
+use std::fs;
+
+enum Target { Linux, Windows }
+
+/// Build everything
+pub fn build(target: Target = Target::Linux, jobs: int = 4, release: bool = false) {
+    print("building for {target}");
+}
+
+/// Run the tests, after a build
+pub fn test(names: List<str>) {
+    build();
+    print("testing {names}");
+}
+```
+
+One command needs another by calling it, as `test` does. Started with `rsh-run`:
+
+```text
+> rsh-run project.rsh
+  build [target] [jobs] [--release]  Build everything
+  test [names...]                    Run the tests, after a build
+> rsh-run project.rsh build windows --release
+building for Windows
+> rsh-run project.rsh build --relase
+error: unknown option `--relase`: did you mean `--release`?
+usage: rsh-run project.rsh build [target] [jobs] [--release]
+```
+
+Arguments are checked before anything runs, and so are the programs that this command needs. `--help` after a command describes it.
+
+| Parameter | On the command line |
+| --- | --- |
+| `target: str` | must be there |
+| `jobs: int = 4` | can be left out |
+| `out: Option<path>` | can be left out, and is `None` then |
+| `release: bool` | `--release`, or `--release=false` if the default is `true` |
+| `names: List<str>` | takes the rest, which may be nothing |
+
+- An argument can be a `bool`, `str`, `path`, `int`, `float`, or an enum without fields.
+- Each can also be given by name, as in `--jobs 2` or `--jobs=2`. This is the way to skip one that comes before it.
+- After `--`, nothing is an option.
+- `dry_run` is typed as `--dry-run`, and `Target::MacOs` as `mac-os`.
+- Such a script runs in the directory that it is in. A `path` still starts where the user is.
+
+## One command only
+
+A script that does one thing takes its arguments in `main` in the same way:
+
+```rsh
+use std::fs;
+
+/// Count the lines of a file
+fn main(file: path, empty: bool) -> Result<()> {
+    let lines = fs::read(file)?.lines();
+    print(lines.filter(|line| empty || line != "").len());
+    Ok(())
+}
+```
+
+It runs where the user is. A script whose `main` has no parameters gets all arguments as text from `env::args()`.
