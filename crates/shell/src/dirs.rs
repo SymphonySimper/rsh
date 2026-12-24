@@ -1,24 +1,13 @@
 //! Directories the shell remembers, for `z`.
 //!
-//! `cd` and `z` record every directory they enter. The file has a line for
-//! each: visits, the time of the last one, and the path.
+//! `cd` and `z` add every directory they enter. The file has one path on each
+//! line. How often or when a directory was used is not kept, on purpose: the
+//! same words must lead to the same place next week.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-const HOUR: u64 = 3600;
-const DAY: u64 = 24 * HOUR;
-/// Beyond this, the least used are forgotten.
-const LIMIT: usize = 1000;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Dir {
-    visits: u32,
-    last: u64,
-    pub path: String,
-}
+use crate::store;
 
 #[derive(Clone)]
 pub struct Dirs {
@@ -51,171 +40,93 @@ impl Dirs {
     }
 
     /// Reads the file each time, as another shell may have changed it.
-    pub fn load(&self) -> Vec<Dir> {
-        let text = fs::read_to_string(&self.file).unwrap_or_default();
-        text.lines().filter_map(parse).collect()
-    }
-
-    fn save(&self, dirs: &mut Vec<Dir>) -> io::Result<()> {
-        if dirs.len() > LIMIT {
-            let now = now();
-            dirs.sort_by_key(|d| std::cmp::Reverse(score(d, now)));
-            dirs.truncate(LIMIT);
-        }
-        let mut text = String::new();
-        for dir in dirs {
-            text += &format!("{}\t{}\t{}\n", dir.visits, dir.last, dir.path);
-        }
-        if let Some(parent) = self.file.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        // Write beside it and rename, so that nobody reads half a file.
-        let new = self
-            .file
-            .with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&new, text)?;
-        fs::rename(&new, &self.file)
-    }
-
-    fn update(&self, path: &Path, change: impl FnOnce(&mut Dir)) -> io::Result<()> {
-        let path = path.to_str().filter(|p| !p.contains(['\n', '\t']));
-        let path = path.ok_or_else(|| io::Error::other("this path cannot be remembered"))?;
-        let mut dirs = self.load();
-        let at = dirs.iter().position(|d| d.path == path).unwrap_or_else(|| {
-            dirs.push(Dir {
-                visits: 0,
-                last: 0,
-                path: path.to_owned(),
-            });
-            dirs.len() - 1
-        });
-        change(&mut dirs[at]);
-        self.save(&mut dirs)
-    }
-
-    pub fn visit(&self, path: &Path) -> io::Result<()> {
-        self.update(path, |dir| {
-            dir.visits = dir.visits.saturating_add(1);
-            dir.last = now();
-        })
+    pub fn load(&self) -> io::Result<Vec<String>> {
+        Ok(parse(&store::read(&self.file)?))
     }
 
     /// Remembers a directory, unless it is known already.
     pub fn add(&self, path: &Path) -> io::Result<()> {
-        if self.load().iter().any(|dir| Path::new(&dir.path) == path) {
+        let path = path.to_str().filter(|p| !p.contains(['\n', '\t']));
+        let path = path.ok_or_else(|| io::Error::other("this path cannot be remembered"))?;
+        if self.load()?.iter().any(|dir| dir == path) {
             return Ok(());
         }
-        self.visit(path)
+        store::change(&self.file, |text| {
+            let mut dirs = parse(text);
+            // Another shell may have been faster.
+            dirs.retain(|dir| dir != path);
+            dirs.push(path.to_owned());
+            Some(dirs.join("\n") + "\n")
+        })
     }
 
     pub fn remove(&self, path: &str) -> io::Result<()> {
-        let mut dirs = self.load();
-        dirs.retain(|dir| dir.path != path);
-        self.save(&mut dirs)
-    }
-
-    /// Finds the best directory for some terms, forgetting any that are gone.
-    pub fn find(&self, terms: &[String], here: &Path) -> io::Result<Option<String>> {
-        let mut dirs = self.load();
-        let before = dirs.len();
-        let found = loop {
-            let Some(best) = matching(&dirs, terms, here).first().map(|d| d.path.clone()) else {
-                break None;
-            };
-            if Path::new(&best).is_dir() {
-                break Some(best);
-            }
-            dirs.retain(|d| d.path != best);
-        };
-        if dirs.len() < before {
-            self.save(&mut dirs)?;
-        }
-        Ok(found)
-    }
-}
-
-/// Directories that contain all terms in order, ignoring case, best first.
-pub fn matching<'a>(dirs: &'a [Dir], terms: &[String], here: &Path) -> Vec<&'a Dir> {
-    let terms: Vec<String> = terms.iter().map(|t| t.to_lowercase()).collect();
-    let now = now();
-    let mut found: Vec<_> = dirs
-        .iter()
-        .filter_map(|dir| {
-            let path = dir.path.to_lowercase();
-            let mut from = 0;
-            for term in &terms {
-                from += path[from..].find(term.as_str())? + term.len();
-            }
-            // `z src` means a directory called that, not one somewhere in it.
-            let last = path.rsplit(['/', '\\']).next().unwrap_or_default();
-            let ends = terms
-                .last()
-                .is_some_and(|term| last.contains(term.as_str()));
-            // Going where you already are is never what you want.
-            let elsewhere = Path::new(&dir.path) != here;
-            Some(((elsewhere, ends, score(dir, now)), dir))
+        store::change(&self.file, |text| {
+            let mut dirs = parse(text);
+            dirs.retain(|dir| dir != path);
+            Some(dirs.iter().map(|dir| format!("{dir}\n")).collect())
         })
-        .collect();
-    found.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
-    found.into_iter().map(|(_, dir)| dir).collect()
+    }
 }
 
-/// Often and recently visited directories score higher.
-fn score(dir: &Dir, now: u64) -> u64 {
-    let weight = match now.saturating_sub(dir.last) {
-        age if age < HOUR => 16,
-        age if age < DAY => 8,
-        age if age < 7 * DAY => 2,
-        _ => 1,
-    };
-    u64::from(dir.visits) * weight
+/// Directories that contain all terms in order, ignoring case: the shortest
+/// path first, and by the alphabet where they are equally long.
+pub fn matching(dirs: Vec<String>, terms: &[String]) -> Vec<String> {
+    let terms: Vec<String> = terms.iter().map(|t| t.to_lowercase()).collect();
+    let mut found = dirs;
+    found.retain(|dir| {
+        let path = dir.to_lowercase();
+        let mut rest = path.as_str();
+        terms.iter().all(|term| {
+            let at = rest.find(term.as_str());
+            rest = at.map_or("", |at| &rest[at + term.len()..]);
+            at.is_some()
+        })
+    });
+    found.sort_by_cached_key(|dir| (dir.chars().count(), dir.to_lowercase(), dir.clone()));
+    found
 }
 
-fn parse(line: &str) -> Option<Dir> {
-    // Files from before had a name in front of the path.
-    let (numbers, path) = line.rsplit_once('\t')?;
-    let mut numbers = numbers.split('\t');
-    Some(Dir {
-        visits: numbers.next()?.parse().ok()?,
-        last: numbers.next()?.parse().ok()?,
-        path: path.to_owned(),
-    })
-}
-
-fn now() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |since| since.as_secs())
+fn parse(text: &str) -> Vec<String> {
+    // Files from before had numbers in front of the path.
+    let paths = text.lines().filter_map(|line| line.rsplit('\t').next());
+    let paths = paths.filter(|path| !path.is_empty());
+    paths.map(str::to_owned).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn dir(visits: u32, path: &str) -> Dir {
-        parse(&format!("{visits}\t0\t{path}")).expect("valid")
-    }
-
     #[test]
-    fn ranks_matches() {
-        let dirs = [
-            dir(9, "/home/me/src/old"),
-            dir(2, "/home/me/src"),
-            dir(5, "/home/me/Work/api"),
-        ];
+    fn puts_the_shortest_first() {
         let find = |terms: &str| {
-            let terms: Vec<String> = terms.split(' ').map(str::to_owned).collect();
-            let found = matching(&dirs, &terms, Path::new("/x"));
-            found.first().map(|d| d.path.as_str())
+            let dirs = [
+                "/w/shop-new",
+                "/w/Shop-api",
+                "/w/shop",
+                "/w/shop/api",
+                "/w/é/shop",
+            ];
+            let terms: Vec<String> = terms.split_whitespace().map(str::to_owned).collect();
+            matching(dirs.map(str::to_owned).to_vec(), &terms)
         };
-        assert_eq!(find("src"), Some("/home/me/src"));
-        assert_eq!(find("old"), Some("/home/me/src/old"));
-        assert_eq!(find("work api"), Some("/home/me/Work/api"));
-        assert_eq!(find("api work"), None);
+        let all = [
+            "/w/shop",
+            "/w/é/shop",
+            "/w/Shop-api",
+            "/w/shop-new",
+            "/w/shop/api",
+        ];
+        assert_eq!(find("shop"), all);
+        assert_eq!(find(""), all);
+        assert_eq!(find("shop api"), ["/w/Shop-api", "/w/shop/api"]);
+        assert!(find("api shop").is_empty());
     }
 
     #[test]
     fn reads_older_files() {
-        let old = parse("2\t7\twork\t/srv/a b").expect("valid");
-        assert_eq!(Some(old), parse("2\t7\t/srv/a b"));
+        let text = "2\t7\twork\t/srv/a b\n2\t7\t/srv/c\n/srv/d\n";
+        assert_eq!(parse(text), ["/srv/a b", "/srv/c", "/srv/d"]);
     }
 }

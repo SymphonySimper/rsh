@@ -45,11 +45,13 @@ Several words must all match. `'word` matches exactly, `^word` at the start, `wo
 
 `cd` remembers where you have been, and `z` goes back by parts of the name: `z proj api`. `z` with the path of a directory goes there and remembers it too, and `z .` remembers the one you are in.
 
-`z --list` shows the directories it knows, best first. `z -d` opens the finder to choose one to forget, and `z -d old` starts with those that match `old`.
+The shortest path that matches wins, and the alphabet decides between equally long ones. How often you go somewhere does not matter, so the same words lead to the same place until you add or forget a directory.
+
+`z --list` shows the directories it knows, in the order that `z` tries them. `z -d` opens the finder to choose one to forget, and `z -d old` starts with those that match `old`.
 
 `history` shows earlier lines, and `history -l` shows each time one was run, with when and where: `history -l | search cargo`.
 
-They are kept in `dirs.txt`, and earlier lines in `history.txt`. Both are plain text, in `~/.local/share/rsh`, or in `%LOCALAPPDATA%\rsh` on Windows.
+Directories are kept in `dirs.txt`, and earlier lines in `history.txt`. Several shells can use them at once. Both are plain text, in `~/.local/share/rsh`, or in `%LOCALAPPDATA%\rsh` on Windows.
 
 Each of the shell's own commands explains itself with `--help`, and `help` lists them all.
 

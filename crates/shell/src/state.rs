@@ -16,7 +16,7 @@ use rsh_jobs::{Left, pty};
 use rsh_core::{Failed, Host, Redirect, Step, find_program, reference};
 
 use crate::commands::{COMMANDS, FILES, KEYS};
-use crate::dirs::{Dir, Dirs, matching};
+use crate::dirs::{Dirs, matching};
 use crate::files::{self, Args, Io};
 use crate::finder;
 use crate::history;
@@ -129,7 +129,7 @@ impl State {
     }
 
     /// The directories so far, with those still being saved.
-    pub fn known_dirs(&self) -> Vec<Dir> {
+    pub fn known_dirs(&self) -> io::Result<Vec<String>> {
         self.later.finish();
         self.dirs.load()
     }
@@ -141,7 +141,7 @@ impl State {
             let (dirs, now) = (self.dirs.clone(), now.clone());
             self.later.run(move || {
                 // Not worth a message each time if the file cannot be written.
-                let _ = dirs.visit(&now);
+                let _ = dirs.add(&now);
                 Ok(())
             });
             self.previous = before;
@@ -197,14 +197,17 @@ impl State {
                         "`z` does not know the option `{option}`: `z --help` shows those it has"
                     ));
                 }
-                let here = std::env::current_dir().unwrap_or_default();
-                match self.dirs.find(args, &here) {
-                    Ok(Some(dir)) => {
+                let found = matching(self.dirs.load().map_err(dirs_failed)?, args);
+                // Those on a drive that is not there now may come back.
+                match found
+                    .into_iter()
+                    .find(|dir| std::path::Path::new(dir).is_dir())
+                {
+                    Some(dir) => {
                         println!("{dir}");
                         go(dir.into())
                     }
-                    Ok(None) => Err((format!("no directory matches `{}`", args.join(" ")), 1)),
-                    Err(e) => Err(dirs_failed(e)),
+                    None => Err((format!("no directory matches `{}`", args.join(" ")), 1)),
                 }
             }
             "fg" | "bg" => {
@@ -250,18 +253,15 @@ impl State {
     /// Takes a directory off the list of `z`, asking which one unless it is
     /// written out.
     fn forget(&self, words: &[String]) -> Result<(), Failed> {
-        let dirs = self.dirs.load();
-        let known = |path: &String| dirs.iter().any(|dir| dir.path == *path);
+        let dirs = self.dirs.load().map_err(dirs_failed)?;
         let path = match words {
-            [path] if known(path) => path.clone(),
+            [path] if dirs.contains(path) => path.clone(),
             _ => {
                 if dirs.is_empty() {
                     return Err(("`z` does not know any directories yet".to_owned(), 1));
                 }
-                // All of them, wherever the shell is, and those that are gone.
-                let sorted = matching(&dirs, &[], std::path::Path::new(""));
-                let items = sorted.into_iter().map(|dir| dir.path.clone()).collect();
-                let items = finder::from_list(items);
+                // With those that are gone, which `z --list` leaves out.
+                let items = finder::from_list(matching(dirs, &[]));
                 choose("Forget a directory", items, &words.join(" "))?
                     .ok_or((String::new(), 130))?
             }
@@ -326,12 +326,14 @@ impl State {
         }
         match name {
             "z" if matches!(args.first().map(String::as_str), Some("-l" | "--list")) => {
-                let here = std::env::current_dir().unwrap_or_default();
-                let dirs = self.known_dirs();
-                for dir in matching(&dirs, &args[1..], &here) {
+                let dirs = match self.known_dirs() {
+                    Ok(dirs) => dirs,
+                    Err(e) => return Some(Err(dirs_failed(e))),
+                };
+                for dir in matching(dirs, &args[1..]) {
                     // Only paths, so that `z -l | pick` works.
-                    if std::path::Path::new(&dir.path).is_dir() {
-                        out += &format!("{}\n", dir.path);
+                    if std::path::Path::new(&dir).is_dir() {
+                        out += &format!("{dir}\n");
                     }
                 }
                 if out.is_empty() {
@@ -784,7 +786,7 @@ fn safe_for_pty(command: &Command, args: &[String]) -> bool {
 }
 
 fn dirs_failed(e: io::Error) -> Failed {
-    files::fail("update", "the list of directories", &e)
+    files::fail("open", "the list of directories", &e)
 }
 
 fn choose(

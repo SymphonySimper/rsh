@@ -176,10 +176,8 @@ impl Completer {
                     .cloned()
                     .chain([word.to_owned()])
                     .collect();
-                let here = std::env::current_dir().unwrap_or_default();
-                let dirs = state.known_dirs();
-                let known = matching(&dirs, &terms, &here).into_iter().take(20);
-                let known = known.map(|dir| Item::new(&dir.path, ""));
+                let known = matching(state.known_dirs().unwrap_or_default(), &terms);
+                let known = known.iter().take(20).map(|dir| Item::new(dir, ""));
                 let mut items = if args.is_empty() {
                     paths(word, true)
                 } else {
@@ -263,7 +261,7 @@ impl Completer {
         if COMMANDS.iter().any(|(name, ..)| *name == words[0]) {
             let mut items = vec![Item::new("--help", "Show how to use it")];
             if words[0] == "z" {
-                items.push(Item::new("--list", "List the directories, best first"));
+                items.push(Item::new("--list", "List the directories, shortest first"));
                 items.push(Item::new("--delete", "Choose a directory to forget"));
             }
             if words[0] == "history" {

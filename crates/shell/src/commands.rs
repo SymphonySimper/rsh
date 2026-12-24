@@ -11,7 +11,7 @@ pub const COMMANDS: [(&str, &str, &str); 11] = [
     (
         "z",
         "[-l | -d] <dir or words>",
-        "Go to a directory and remember it, or to one it remembers, by parts of its name. -l: list them, best first, -d: choose one to forget",
+        "Go to a directory and remember it, or to one it remembers, by parts of its path: the shortest path wins. -l: list them, -d: choose one to forget",
     ),
     ("jobs", "", "Show programs left with Ctrl+Z"),
     ("fg", "[number]", "Bring a program back"),
