@@ -19,6 +19,7 @@ use crate::commands::{COMMANDS, FILES, KEYS};
 use crate::dirs::{Dir, Dirs, matching};
 use crate::files::{self, Args, Io};
 use crate::finder;
+use crate::history;
 use crate::later::Later;
 use crate::man;
 
@@ -52,7 +53,6 @@ pub struct State {
     pub exit: Option<i32>,
     /// The last failure has been shown, or needs no message.
     pub quiet: bool,
-    pub history: String,
     previous: Option<PathBuf>,
     jobs: Vec<Job>,
     warned: bool,
@@ -79,7 +79,6 @@ impl State {
             interrupt,
             exit: None,
             quiet: false,
-            history: String::new(),
             previous: None,
             jobs: Vec::new(),
             warned: false,
@@ -346,7 +345,16 @@ impl State {
                     out += &format!("[{}] {state} {}\n", job.id, job.name);
                 }
             }
-            "history" => out.clone_from(&self.history),
+            "history" => {
+                let details = match args {
+                    [] => false,
+                    [only] if matches!(only.as_str(), "-l" | "--list") => true,
+                    _ => return Some(Err(("usage: history [-l]".to_owned(), 2))),
+                };
+                self.later.finish();
+                let shown = history::show(&self.data, details);
+                return Some(shown.map_err(|e| files::fail("read", "the history", &e)));
+            }
             "which" => {
                 for arg in args {
                     let own = COMMANDS

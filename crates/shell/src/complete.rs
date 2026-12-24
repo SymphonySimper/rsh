@@ -266,6 +266,9 @@ impl Completer {
                 items.push(Item::new("--list", "List the directories, best first"));
                 items.push(Item::new("--delete", "Choose a directory to forget"));
             }
+            if words[0] == "history" {
+                items.push(Item::new("--list", "Show every run, with when and where"));
+            }
             return items;
         }
         if let Some((_, known, about)) = FILES.iter().find(|(name, ..)| *name == words[0]) {

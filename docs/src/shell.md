@@ -47,6 +47,8 @@ Several words must all match. `'word` matches exactly, `^word` at the start, `wo
 
 `z --list` shows the directories it knows, best first. `z -d` opens the finder to choose one to forget, and `z -d old` starts with those that match `old`.
 
+`history` shows earlier lines, and `history -l` shows each time one was run, with when and where: `history -l | search cargo`.
+
 They are kept in `dirs.txt`, and earlier lines in `history.txt`. Both are plain text, in `~/.local/share/rsh`, or in `%LOCALAPPDATA%\rsh` on Windows.
 
 Each of the shell's own commands explains itself with `--help`, and `help` lists them all.

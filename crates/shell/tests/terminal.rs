@@ -202,6 +202,9 @@ fn edits_lines() {
         t.run("history | search dropped"),
         "history | search dropped"
     );
+    let runs = t.run("history -l | search 'echo one'");
+    assert!(runs.contains("s ago  ~  echo one"), "{runs}");
+    assert!(t.run("history -x").contains("usage: history [-l]"));
 }
 
 #[test]

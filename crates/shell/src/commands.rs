@@ -31,7 +31,11 @@ pub const COMMANDS: [(&str, &str, &str); 11] = [
         "Fuzzy finder: choose a line of a pipe, or a file. Ctrl+R opens it for earlier lines, Ctrl+T for files, Alt+C for directories",
     ),
     ("which", "<name>", "Show what a command runs"),
-    ("history", "", "Show earlier lines"),
+    (
+        "history",
+        "[-l]",
+        "Show earlier lines. -l: every time one was run, with when and where",
+    ),
     (
         "help",
         "[name]",

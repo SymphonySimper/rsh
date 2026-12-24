@@ -474,7 +474,7 @@ fn size(bytes: u64) -> String {
     format!("{size:.1}T")
 }
 
-fn age(now: SystemTime, time: SystemTime) -> String {
+pub fn age(now: SystemTime, time: SystemTime) -> String {
     let Ok(age) = now.duration_since(time) else {
         return "future".to_owned();
     };

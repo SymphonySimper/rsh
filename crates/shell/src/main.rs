@@ -13,6 +13,7 @@ mod man;
 mod prompt;
 mod search;
 mod state;
+mod store;
 
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};
@@ -128,11 +129,7 @@ fn run() -> io::Result<i32> {
             Read::Line(line) if line.trim().is_empty() => {}
             Read::Line(line) => {
                 history.add(&line, &shell.state.later);
-                if line.trim_start().starts_with("history") {
-                    shell.state.history = history.entries().join("\n") + "\n";
-                }
                 shell.run_line(&line);
-                shell.state.history = String::new();
             }
         }
     }

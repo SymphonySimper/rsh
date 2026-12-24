@@ -101,7 +101,7 @@ impl Prompt {
     }
 }
 
-fn shorten_home(path: &Path) -> String {
+pub fn shorten_home(path: &Path) -> String {
     let rest = std::env::home_dir().and_then(|home| {
         let rest = path.strip_prefix(home).ok()?.display().to_string();
         let slash = if rest.is_empty() {
