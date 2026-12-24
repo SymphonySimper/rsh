@@ -58,7 +58,9 @@ impl<'a> Sources<'a> {
             return Ok(sources);
         }
         sources.text = Cow::Owned(String::new());
-        let dir = Path::new(name).parent().unwrap_or(Path::new(""));
+        // A script is often linked into a directory of `PATH`, without them.
+        let file = real_place(Path::new(name));
+        let dir = file.parent().unwrap_or(Path::new(""));
         sources.add(name.to_owned(), text.to_owned(), dir)?;
         Ok(sources)
     }
@@ -169,6 +171,14 @@ fn file_of(module: Name, dir: &Path) -> Result<PathBuf, Diag> {
             let help = format!("it belongs in `{}` or `{}`", shown[0], shown[1]);
             Err(Diag::new(module.span, message).help(help))
         }
+    }
+}
+
+#[expect(clippy::disallowed_methods, reason = "the same as for `file_of`")]
+fn real_place(file: &Path) -> Cow<'_, Path> {
+    match file.is_symlink().then(|| file.canonicalize()) {
+        Some(Ok(real)) => Cow::Owned(real),
+        _ => Cow::Borrowed(file),
     }
 }
 

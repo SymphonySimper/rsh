@@ -67,6 +67,8 @@ web/run.rsh         mod assets;
 web/assets.rsh
 ```
 
+If the script is a link, as is usual in `~/bin`, this is about the file that it leads to.
+
 The whole script is checked before it starts, with all of its files.
 
 With `pub mod`, the [commands](arguments.md#in-several-files) of a module are also commands of the script.

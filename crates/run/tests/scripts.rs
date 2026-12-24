@@ -372,3 +372,15 @@ pub fn count() -> Result<()> { print(io::read_line()?.is_none()); Ok(()) }";
     }
     dir.prints("count", "true");
 }
+
+/// As in `~/bin`, where the modules of a script are not.
+#[test]
+#[cfg(unix)]
+fn a_linked_script_has_its_modules() {
+    let dir = Dir::new("linked", "mod helper; fn main() { helper::hello(); }");
+    dir.file("helper.rsh", "pub fn hello() { print(\"hello\"); }");
+    let link = dir.0.join("sub/tool");
+    std::os::unix::fs::symlink("../run.rsh", &link).expect("a link");
+    let output = rsh_run().arg(&link).output();
+    assert_eq!(output.expect("rsh-run").stdout, b"hello\n");
+}
