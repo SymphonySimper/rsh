@@ -43,7 +43,9 @@ impl<'s> Compiler<'s> {
                     words,
                     redirects,
                 });
-                if let [WordPart::Text(name)] = stage.words[0].parts.as_slice() {
+                if let [WordPart::Text(name)] = stage.words[0].parts.as_slice()
+                    && c.systems.is_here()
+                {
                     c.needs.push((name.clone(), stage.words[0].span, index));
                 }
             }

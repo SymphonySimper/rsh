@@ -25,6 +25,7 @@ pub mod prompt;
 pub mod reference;
 mod session;
 mod signatures;
+mod systems;
 mod tasks;
 mod types;
 mod value;

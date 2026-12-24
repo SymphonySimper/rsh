@@ -21,7 +21,9 @@ pub fn is_code(line: &str, is_variable: impl Fn(&str) -> bool) -> bool {
             return after.is_some_and(|after| after.is_empty() || after.starts_with('.'));
         }
         return line.starts_with(['(', '[', '{', '!'])
-            || ["//", "/*"].iter().any(|start| line.starts_with(start))
+            || ["//", "/*", "#["]
+                .iter()
+                .any(|start| line.starts_with(start))
             || line.strip_prefix('-').is_some_and(starts_number);
     }
     if starts_number(word) {
@@ -184,6 +186,7 @@ mod tests {
             "[1, 2]",
             "loop { }",
             "// note",
+            "#[cfg(any())] fn f() {}",
         ] {
             assert!(is_code(line), "{line}");
         }

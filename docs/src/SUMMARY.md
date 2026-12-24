@@ -17,6 +17,7 @@
 - [Running programs](programs.md)
 - [A script's own commands](arguments.md)
 - [Paths](paths.md)
+- [Several systems](systems.md)
 - [Async and background work](async.md)
 
 # Reference

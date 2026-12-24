@@ -1,6 +1,7 @@
 //! The syntax tree. Names borrow from the script's text.
 
 use crate::diag::Span;
+use crate::systems::Systems;
 
 #[derive(Debug)]
 pub struct Script<'s> {
@@ -28,6 +29,8 @@ pub struct Name<'s> {
 #[derive(Debug)]
 pub struct Function<'s> {
     pub span: Span,
+    /// Where it exists, from `#[cfg(...)]`.
+    pub systems: Systems,
     /// `pub fn`: a command that can be started from outside.
     pub public: bool,
     /// The `///` comment before it, if it can be started from outside.

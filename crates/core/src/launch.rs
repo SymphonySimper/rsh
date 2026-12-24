@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::bytecode::{Op, Program};
 use crate::commands::Host;
-use crate::compile::closest;
+use crate::compile::{closest, list};
 use crate::diag::Diag;
 use crate::entry::{Asked, Entry, suggest, table, wants_help};
 use crate::value::Value;
@@ -182,6 +182,10 @@ fn choose(
         _ if commands.is_empty() => return Ok(Choice::Run(0, Vec::new())),
         (Some((name, rest)), _) if !wants_help(name) => {
             let Some(entry) = commands.iter().find(|e| e.name == *name) else {
+                let elsewhere = |(other, _): &&(String, _)| other == name;
+                if let Some((_, systems)) = program.elsewhere.iter().find(elsewhere) {
+                    return Err(format!("`{name}` is only for {}", list(&systems.names())));
+                }
                 let mut message = format!("unknown command `{name}`");
                 let names = commands.iter().map(|e| e.name.as_str());
                 suggest(&mut message, "", closest(name, names));

@@ -25,8 +25,9 @@ impl<'s> Parser<'s> {
             }
             match self.text() {
                 "use" if self.at("use") => self.use_std(&mut uses)?,
-                "fn" if self.at("fn") => functions.push(self.function()?),
-                "pub" if self.at("pub") => functions.push(self.function()?),
+                "fn" | "pub" | "#" if self.token.tok != Tok::RawStr => {
+                    functions.push(self.function()?);
+                }
                 "struct" if self.at("struct") => structs.push(self.struct_def()?),
                 "enum" if self.at("enum") => enums.push(self.enum_def()?),
                 _ => self.stmt(&mut stmts, &mut tail)?,
@@ -71,9 +72,13 @@ impl<'s> Parser<'s> {
 
     fn function(&mut self) -> PResult<Function<'s>> {
         let start = self.token.span;
+        let systems = self.cfg()?;
         let public = self.eat("pub")?;
-        if !self.at("fn") {
+        if public && !self.at("fn") && self.token.tok != Tok::Eof {
             return Err(Diag::new(self.token.span, "only a function can be `pub`"));
+        }
+        if !self.at("fn") {
+            return Err(self.unexpected("a function after `#[cfg(...)]`"));
         }
         self.advance()?;
         let name = self.name("a function name")?;
@@ -103,6 +108,7 @@ impl<'s> Parser<'s> {
         let body = self.block()?;
         Ok(Function {
             span: self.since(start),
+            systems,
             public,
             about,
             name,

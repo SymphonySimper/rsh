@@ -6,7 +6,7 @@ use crate::diag::{Diag, Span};
 use crate::signatures;
 use crate::types::Type;
 
-use super::{Compiler, Form, Found};
+use super::{Compiler, Form, Found, Signature};
 
 impl<'s> Compiler<'s> {
     /// Finds a variable in the function `level`, or captures it from outside.
@@ -32,6 +32,20 @@ impl<'s> Compiler<'s> {
 
     pub(super) fn lookup(&mut self, name: &str) -> Option<Found> {
         self.find(self.frames.len() - 1, name)
+    }
+
+    /// Finds a function, which must exist wherever its caller does.
+    pub(super) fn function(&mut self, name: &str, span: Span) -> Option<Signature> {
+        let function = self.functions.get(name)?.clone();
+        let missing = self.systems.without(function.systems);
+        if !missing.is_empty() {
+            let message = format!("`{name}` does not exist on {}", list(&missing.names()));
+            self.diags.push(Diag::new(span, message).help(format!(
+                "write a `{name}` for it too, or only call it in a function for {}",
+                list(&function.systems.names())
+            )));
+        }
+        Some(function)
     }
 
     pub(super) fn unknown_name(&mut self, span: Span, name: &str, called: bool) -> Type {
@@ -86,7 +100,7 @@ impl<'s> Compiler<'s> {
             self.emit(Op::None { dst }, span);
             return Type::option(self.types.fresh());
         }
-        if let Some(function) = self.functions.get(name).cloned() {
+        if let Some(function) = self.function(name, span) {
             let op = Op::Closure {
                 dst,
                 base: 0,
@@ -164,7 +178,7 @@ impl<'s> Compiler<'s> {
 }
 
 /// `` `a`, `b` and `c` ``
-pub(super) fn list(names: &[&str]) -> String {
+pub(crate) fn list(names: &[&str]) -> String {
     let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
     match names.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),

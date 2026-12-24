@@ -118,7 +118,7 @@ impl<'s> Lexer<'s> {
             self.pos += 2;
             return Ok(Tok::Punct);
         }
-        if "+-*/%<>=!?.,;:|(){}[]".contains(first) {
+        if "+-*/%<>=!?.,;:|(){}[]#".contains(first) {
             self.pos += 1;
             return Ok(Tok::Punct);
         }

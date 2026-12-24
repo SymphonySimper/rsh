@@ -10,6 +10,7 @@ use crate::ast::Redirect;
 use crate::diag::Span;
 use crate::entry::Entry;
 use crate::ids::Builtin;
+use crate::systems::Systems;
 use crate::types::Type;
 use crate::value::Value;
 
@@ -432,6 +433,8 @@ pub struct Program {
     pub main: Option<Entry>,
     /// The commands that can be started from outside.
     pub entries: Vec<Entry>,
+    /// Commands that do not exist on this system, and where they do.
+    pub elsewhere: Vec<(String, Systems)>,
     /// Top-level variables, for a session to keep.
     pub variables: Vec<Variable>,
 }

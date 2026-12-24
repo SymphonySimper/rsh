@@ -225,6 +225,39 @@ pub fn here() -> Result<()> { print(\"{fs::cwd()? == env::caller_dir()?} {fs::cw
     Dir::tool("tool", src).prints("here", "true sub");
 }
 
+/// Other systems' commands are checked, but neither listed nor started, and
+/// their programs may be missing.
+#[test]
+fn commands_for_some_systems() {
+    let one = |system| {
+        format!(
+            "#[cfg(target_os = \"{system}\")]\npub fn on_{system}() {{ print(\"{system}\"); }}\n"
+        )
+    };
+    let here = std::env::consts::OS;
+    let other = if here == "windows" {
+        "macos"
+    } else {
+        "windows"
+    };
+    let src = ["linux", "macos", "windows"].map(one).concat()
+        + &format!(
+            "#[cfg(target_os = \"{other}\")]
+            fn helper() -> Result<()> {{ cmd!(\"rsh-no-such-program\").status()?.exit_ok() }}"
+        );
+    let dir = Dir::new("systems", &src);
+    dir.prints(&format!("on-{here}"), here);
+    dir.prints("--help", &format!("  on-{here}"));
+    let message = format!("`on-{other}` is only for `{other}`");
+    dir.refuses(&format!("on-{other}"), &message);
+    let check = rsh_run()
+        .args(["--check", "../run.rsh"])
+        .current_dir(dir.0.join("sub"))
+        .output()
+        .expect("rsh-run");
+    assert!(check.status.success(), "{check:?}");
+}
+
 #[test]
 fn check_looks_for_all_programs() {
     let dir = Dir::new("check", PROJECT);

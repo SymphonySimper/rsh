@@ -33,22 +33,14 @@ pub fn push() -> Result<()> {
 }
 ```
 
-## 1. Code for all systems is checked on all systems
-
-`#[cfg(target_os = "windows")]` before a function, with `not(...)` and `any(...)`, as in Rust. The names are those of `os::name()`. There is no `unix`, as that is a second way to say the same.
-
-Unlike in Rust, functions for other systems are checked too, in every script. A mistake in one for Windows shows on Linux. Calling a function that does not exist on every system where the caller does is a mistake as well.
-
-Only the programs for this system have to be installed. A command for another system is not listed.
-
-## 2. `mod` and `static`
+## 1. `mod` and `static`
 
 - `mod web;` reads `web.rsh`, or `web/run.rsh`. Its `pub` functions are called as `web::dev()`.
 - The commands of a script are the `pub fn`s of the file that is started. With `pub mod web;`, those of `web` are there as `run web dev`. A plain `mod` adds none, so helpers stay hidden.
 - The directory is set once, for the command that was typed: `run web dev` starts in `web/`, but calling `web::dev()` changes nothing.
 - `static COMMIT: str = cmd!("git rev-parse HEAD").output()?.exit_ok()?.stdout.trim_end();` is there for all functions of the file. It runs when it is first used, so that help and Tab never wait for it. If it fails, the script stops with that error.
 
-## 3. Names from Rust
+## 2. Names from Rust
 
 | Now | Then |
 | --- | --- |
@@ -62,12 +54,12 @@ Only the programs for this system have to be installed. A command for another sy
 
 `ls`, `cp`, `cd` and the others stay as commands at the prompt. What Rust does not have, or does differently, keeps its own name: `fs::glob` and `fs::append`, but also `fs::ls`, which gives a list, and `env::home`, which is never missing.
 
-## 4. The system, and questions
+## 3. The system, and questions
 
 - `os::name()`, `os::distro()` (an `Option`), `os::version()`, `os::hostname()`, `os::user()`, `env::config_dir()` and `env::rsh_version()`. They read files or ask the system, and start no program.
 - `io::confirm(question)`, `io::input(question)` and `io::choose(question, list)`. Without a keyboard they fail, and never guess an answer.
 
-## 5. Tab for scripts
+## 4. Tab for scripts
 
 Tab completes the commands and options of every rsh script on `PATH`, not only those of `run.rsh`.
 

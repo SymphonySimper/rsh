@@ -15,6 +15,7 @@ use crate::entry::Entry;
 use crate::parser::{Link, parse, parse_line};
 use crate::prompt::{Canvas, Painter, Shell};
 use crate::reference;
+use crate::systems::Systems;
 use crate::tasks::Task;
 use crate::types::Type;
 use crate::value::Value;
@@ -25,7 +26,8 @@ use crate::{Outcome, check_config, outcome};
 struct Item {
     name: String,
     text: String,
-    is_fn: bool,
+    /// Where the function exists. `None` for a type.
+    systems: Option<Systems>,
 }
 
 #[derive(Default)]
@@ -101,18 +103,19 @@ impl Session {
             .iter()
             .map(|f| (f.span.start, comment(&f.about)));
         let comments: BTreeMap<u32, String> = comments.collect();
-        let functions = script.functions.iter().map(|f| (f.name, f.span, true));
-        let structs = script.structs.iter().map(|s| (s.name, s.span, false));
-        let enums = script.enums.iter().map(|e| (e.name, e.span, false));
+        let functions = script
+            .functions
+            .iter()
+            .map(|f| (f.name, f.span, Some(f.systems)));
+        let structs = script.structs.iter().map(|s| (s.name, s.span, None));
+        let enums = script.enums.iter().map(|e| (e.name, e.span, None));
         let mut new: Vec<_> = functions.chain(structs).chain(enums).collect();
         // Types keep their number, which values refer to, so they stay in order.
         new.sort_by_key(|(_, span, _)| span.start);
 
         let replaced = |item: &Item| {
-            item.is_fn
-                && new
-                    .iter()
-                    .any(|(name, _, is_fn)| *is_fn && name.text == item.name)
+            new.iter()
+                .any(|(name, _, systems)| name.text == item.name && overlap(item.systems, *systems))
         };
         let mut before = String::new();
         for item in self.items.iter().filter(|item| !replaced(item)) {
@@ -126,14 +129,15 @@ impl Session {
 
         let kept: Vec<Item> = new
             .iter()
-            .map(|(name, span, is_fn)| Item {
+            .map(|(name, span, systems)| Item {
                 name: name.text.to_owned(),
                 text: comments.get(&span.start).cloned().unwrap_or_default() + &text(*span),
-                is_fn: *is_fn,
+                systems: *systems,
             })
             .collect();
         self.items.retain(|item| {
-            !(item.is_fn && kept.iter().any(|new| new.is_fn && new.name == item.name))
+            let mut new = kept.iter();
+            !new.any(|new| new.name == item.name && overlap(item.systems, new.systems))
         });
         self.items.extend(kept);
         Ok(result)
@@ -154,12 +158,11 @@ impl Session {
         let start = if program.main.is_some() { "main()" } else { "" };
         let outcome = self.code(&format!("{text}\n{start}"), out, host, interrupt)?;
         // It has done its work, and another file may have one.
-        let main = self.items.iter().position(|item| item.name == "main");
-        if let Some(main) = main.map(|at| self.items.remove(at))
-            && self.check_code("").is_err()
-        {
+        let is_main = |item: &mut Item| item.name == "main";
+        let main: Vec<Item> = self.items.extract_if(.., is_main).collect();
+        if self.check_code("").is_err() {
             // Something else calls it.
-            self.items.push(main);
+            self.items.extend(main);
         }
         Ok(outcome)
     }
@@ -314,7 +317,8 @@ impl Session {
 
     /// Functions, both built in and defined earlier, and what they do.
     pub fn functions(&self) -> impl Iterator<Item = (&str, &str)> {
-        let own = self.items.iter().filter(|item| item.is_fn);
+        let own = self.items.iter();
+        let own = own.filter(|item| item.systems.is_some_and(Systems::is_here));
         let own = own.map(|item| (item.name.as_str(), "your function"));
         let built_in = reference::members("");
         built_in
@@ -370,6 +374,11 @@ fn literal(value: &Value, ty: &Type) -> Option<String> {
         }
         _ => return None,
     })
+}
+
+/// Whether two functions of one name cannot both be kept. `None` is a type.
+fn overlap(a: Option<Systems>, b: Option<Systems>) -> bool {
+    a.zip(b).is_some_and(|(a, b)| !a.and(b).is_empty())
 }
 
 /// Written again before the function, which is kept as text.

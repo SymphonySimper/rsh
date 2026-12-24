@@ -107,6 +107,26 @@ fn keeps_functions_and_types() {
     ]);
 }
 
+/// A function for each system is kept, and a new one only replaces those that
+/// it stands for.
+#[test]
+fn keeps_functions_for_other_systems() {
+    let other = "#[cfg(not(any(target_os = \"linux\", target_os = \"macos\")))]";
+    let these = "#[cfg(any(target_os = \"linux\", target_os = \"macos\"))]";
+    let both = |text: &str| {
+        format!("{other} fn f() -> str {{ \"{text}\" }} {these} fn f() -> str {{ \"{text}\" }}")
+    };
+    check(&[
+        (&both("one"), ""),
+        ("fn g() -> str { f() }", ""),
+        ("g()", "one"),
+        (&both("two"), ""),
+        ("g()", "two"),
+        ("fn f() -> str { \"all\" }", ""),
+        ("g()", "all"),
+    ]);
+}
+
 #[test]
 fn failures_keep_the_old_state() {
     check(&[

@@ -373,6 +373,72 @@ fn errors_are_values() {
     fails("let l = [1]; print(l[-1]);", "no item -1 in a list of 1");
 }
 
+/// The same function for each system. `SYSTEM` is its name.
+fn on_each(function: &str) -> String {
+    let one = |system| {
+        let function = function.replace("SYSTEM", system);
+        format!("#[cfg(target_os = \"{system}\")]\n{function}\n")
+    };
+    ["linux", "macos", "windows"].map(one).concat()
+}
+
+#[test]
+fn functions_for_some_systems() {
+    let here = std::env::consts::OS;
+    let each = on_each("fn f(n: int) -> str { \"SYSTEM {n}\" }");
+    prints(&format!("{each} print(f(1));"), &format!("{here} 1"));
+    prints(
+        &format!("{each} print([1].map(f));"),
+        &format!("[\"{here} 1\"]"),
+    );
+    prints(
+        "#[cfg(not(any(target_os = \"windows\", target_os = \"macos\")))]
+        fn f() -> bool { true }
+        #[cfg(any(target_os = \"windows\", target_os = \"macos\"))]
+        fn f() -> bool { true }
+        print(f());",
+        "true",
+    );
+    // All of them are checked, wherever this runs.
+    let wrong = on_each("fn f() -> int { \"SYSTEM\" }");
+    refuses(&wrong, &["expected `int`, found `str`"; 3]);
+    // A caller for some systems can call what exists on those.
+    let chain = on_each("fn a_SYSTEM() { b_SYSTEM(); }") + &on_each("fn b_SYSTEM() {}");
+    prints(&(chain + "print(1);"), "1");
+    let linux = "#[cfg(target_os = \"linux\")] fn f() {} ";
+    let missing = "`f` does not exist on `macos` and `windows`";
+    refuses(&format!("{linux} fn g() {{ f(); }}"), &[missing]);
+    refuses(
+        &format!("{linux} fn g() {{ [1].map(|_x| f()); }}"),
+        &[missing],
+    );
+    refuses(&format!("{linux} f();"), &[missing]);
+    refuses(
+        &format!("{linux} #[cfg(not(target_os = \"macos\"))] fn f() {{}}"),
+        &["function `f` is already defined for `linux`"],
+    );
+    refuses(
+        &format!("{linux} #[cfg(target_os = \"macos\")] fn f(n: int) {{}}"),
+        &["`f` differs between systems"],
+    );
+    for (attribute, message) in [
+        ("cfg(target_os = \"win\")", "unknown system `win`"),
+        ("cfg(unix)", "expected a condition, found `unix`"),
+        (
+            "cfg(target_os = linux)",
+            "expected a name in quotes, found `linux`",
+        ),
+        ("cfg(any())", "this is true on no system"),
+        ("test", "unknown attribute"),
+    ] {
+        refuses(&format!("#[{attribute}] fn f() {{}}"), &[message]);
+    }
+    refuses(
+        "#[cfg(target_os = \"linux\")] struct A { x: int }",
+        &["expected a function after `#[cfg(...)]`, found `struct`"],
+    );
+}
+
 #[test]
 fn main_function() {
     prints(

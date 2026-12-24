@@ -209,6 +209,7 @@ impl Seed {
             needs: Vec::new(),
             main: None,
             entries: Vec::new(),
+            elsewhere: Vec::new(),
             variables: Vec::new(),
         }
     }

@@ -12,24 +12,31 @@ impl<'s> Compiler<'s> {
     /// one of its functions, and not with loose code.
     pub(super) fn entries(&mut self, script: &Script<'s>) -> bool {
         for def in &script.functions {
-            if def.name.text == "main" {
-                self.check_result(def);
-                self.main = Some(self.entry(def));
-            } else if def.public {
-                self.check_result(def);
-                let entry = self.entry(def);
+            let main = def.name.text == "main";
+            if !main && !def.public {
+                continue;
+            }
+            self.check_result(def);
+            let entry = self.entry(def);
+            if !def.systems.is_here() {
+                self.elsewhere.push((entry.name, def.systems));
+            } else if main {
+                self.main = Some(entry);
+            } else {
                 self.entries.push(entry);
             }
         }
+        let is_command = |def: &Function| def.public && def.name.text != "main";
+        let commands = script.functions.iter().any(is_command);
         let main = script.functions.iter().find(|def| def.name.text == "main");
         let param = main.and_then(|main| main.params.first());
-        if let (Some(param), false) = (param, self.entries.is_empty()) {
+        if let (Some(param), true) = (param, commands) {
             let message = "`main` takes nothing in a script with commands";
             let diag = Diag::new(param.name.span, message);
             self.diags
                 .push(diag.help("it runs when no command is given, so there are no arguments"));
         }
-        let functions = main.is_some() || !self.entries.is_empty();
+        let functions = main.is_some() || commands;
         if let Some(span) = script.body.first()
             && (functions || self.form != Form::Loose)
         {
@@ -47,7 +54,9 @@ impl<'s> Compiler<'s> {
         for def in script.functions.iter().filter(|def| def.public) {
             self.check_result(def);
             let entry = self.entry(def);
-            self.entries.push(entry);
+            if def.systems.is_here() {
+                self.entries.push(entry);
+            }
         }
     }
 

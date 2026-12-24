@@ -1,5 +1,6 @@
 //! A recursive-descent parser. It stops at the first syntax error.
 
+mod cfg;
 mod cmd;
 mod commands;
 mod exprs;

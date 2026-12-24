@@ -12,7 +12,7 @@ mod expr;
 mod flow;
 mod matching;
 mod names;
-pub(crate) use names::closest;
+pub(crate) use names::{closest, list};
 mod operators;
 mod places;
 mod types;
@@ -20,12 +20,13 @@ mod types;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::ast::{Block, Script};
+use crate::ast::{Block, Name, Script};
 use crate::bytecode::{Code, CommandPlan, Func, Op, Program, Reg, Shape, Variable};
 use crate::diag::{Diag, Span};
 use crate::entry::Entry;
 use crate::ids::Builtin;
 use crate::signatures;
+use crate::systems::Systems;
 use crate::types::{Type, Unifier};
 use crate::value::Value;
 
@@ -75,6 +76,8 @@ struct Signature {
     params: Vec<Type>,
     /// For the last parameters.
     ret: Type,
+    /// Where there is one of this name.
+    systems: Systems,
 }
 
 pub struct StructInfo<'s> {
@@ -168,6 +171,10 @@ struct Compiler<'s> {
     optional: Vec<String>,
     main: Option<Entry>,
     entries: Vec<Entry>,
+    elsewhere: Vec<(String, Systems)>,
+
+    /// Where the code that is being checked runs.
+    systems: Systems,
 
     form: Form,
     /// The variables of earlier lines, at the prompt.
@@ -261,17 +268,21 @@ impl<'s> Compiler<'s> {
                 .map(|p| p.ty.as_ref().map_or(Type::Unknown, |ty| self.type_expr(ty)))
                 .collect();
             let ret = def.ret.as_ref().map_or(Type::Unit, |ty| self.type_expr(ty));
-            let signature = Signature { index, params, ret };
-            if self.functions.insert(def.name.text, signature).is_some() {
-                self.error(
-                    def.name.span,
-                    format!("function `{}` is already defined", def.name.text),
-                );
-            }
+            let systems = def.systems;
+            self.add_function(
+                def.name,
+                Signature {
+                    index,
+                    params,
+                    ret,
+                    systems,
+                },
+            );
         }
 
         for (i, def) in script.functions.iter().enumerate() {
             let Signature { params, ret, .. } = self.functions[def.name.text].clone();
+            self.systems = def.systems;
             self.frames.push(Frame::new(ret.clone()));
             for (param, ty) in def.params.iter().zip(params) {
                 self.param(param, ty);
@@ -280,7 +291,38 @@ impl<'s> Compiler<'s> {
             self.body(&ret, end, |c, dst| c.block(&def.body, Some(&ret), dst));
             self.funcs[i + 1] = self.end_function();
         }
+        // A line at the prompt runs only here.
+        self.systems = match self.given {
+            Some(_) => Systems::here(),
+            None => Systems::ALL,
+        };
         self.top_level(script);
+    }
+
+    /// One name can stand for a function on each system.
+    fn add_function(&mut self, name: Name<'s>, new: Signature) {
+        let Some(old) = self.functions.get_mut(name.text) else {
+            self.functions.insert(name.text, new);
+            return;
+        };
+        let both = old.systems.and(new.systems);
+        let same = old.params == new.params && old.ret == new.ret;
+        old.systems = old.systems.or(new.systems);
+        if new.systems.is_here() {
+            old.index = new.index;
+        }
+        let text = name.text;
+        if !both.is_empty() {
+            let mut message = format!("function `{text}` is already defined");
+            if both != Systems::ALL {
+                message += &format!(" for {}", list(&both.names()));
+            }
+            self.error(name.span, message);
+        } else if !same {
+            let message = format!("`{text}` differs between systems");
+            let help = "it needs the same parameters and the same result everywhere";
+            self.diags.push(Diag::new(name.span, message).help(help));
+        }
     }
 
     fn top_level(&mut self, script: &Script<'s>) {
@@ -302,11 +344,11 @@ impl<'s> Compiler<'s> {
             self.prompt_line(body, dst);
         } else if self.entries(script) {
             // The others are started with their arguments.
-            if let Some(main) = self.functions.get("main").filter(|f| f.params.is_empty()) {
+            if let Some(main) = self.main.as_ref().filter(|main| main.params.is_empty()) {
                 let call = Op::Call {
                     dst,
                     base: dst + 1,
-                    func: main.index,
+                    func: main.func,
                 };
                 self.emit(call, body.span);
             }
@@ -426,6 +468,7 @@ impl<'s> Compiler<'s> {
                 .collect(),
             main: self.main,
             entries: self.entries,
+            elsewhere: self.elsewhere,
             variables: self.variables,
         })
     }
