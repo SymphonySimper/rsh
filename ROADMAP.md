@@ -33,10 +33,6 @@ pub fn push() -> Result<()> {
 }
 ```
 
-## 1. Tab for scripts
-
-Tab completes the commands and options of every rsh script on `PATH`, not only those of `run.rsh`.
-
 ## Open
 
 In a pipe on Windows, a program may report a failure when the next one stops reading. There is no signal that tells it apart from a real one.

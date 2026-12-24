@@ -592,6 +592,34 @@ fn configuration_in_several_files() {
 }
 
 #[test]
+fn completes_scripts() {
+    let t = Terminal::new("scripts");
+    let script = "#!/usr/bin/env rsh-run
+enum Size { Small, Large }
+/// Make it smaller
+pub fn shrink(file: path, size: Option<Size>, force: bool) { print(\"{file} {size.is_some()} {force}\"); }
+pub fn to_gif() {}";
+    t.program("vidconv", "");
+    t.program("rsh-run", "");
+    fs::write(t.dir.join("bin/vidconv"), script).expect("a script");
+    fs::write(
+        t.dir.join("home/one.rsh"),
+        "/// Read text\nfn main(lang: str, notes: path) { print(lang + notes.to_str()); }",
+    )
+    .expect("a script");
+    t.send("\x0cvidconv \t");
+    t.until("the commands", |s| {
+        s.contains("shrink") && s.contains("Make it smaller")
+    });
+    t.send("sh\tnotes.txt --s\t");
+    t.wait("vidconv shrink notes.txt --size");
+    t.send("l\t--fo\t");
+    t.wait("vidconv shrink notes.txt --size large --force");
+    t.send("\x15\x0crsh-run on\t--l\t");
+    t.wait("> rsh-run one.rsh --lang");
+}
+
+#[test]
 fn asks_questions() {
     let t = Terminal::new("ask");
     t.send("\x0cprint(\"<{io::input(\"Name:\").unwrap()}>\")\r");

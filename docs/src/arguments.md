@@ -62,7 +62,9 @@ building for Windows with 4 jobs
 
 They run in the directory of `run.rsh`, wherever you are. An argument that is a `path` still starts where you are, and `env::caller_dir()?` is that directory. Any other script runs where you are.
 
-Tab completes commands, options and the values of an enum. Where there is no rsh, as in CI, `rsh-run run.rsh build` does the same.
+Tab completes commands, options and the values of an enum. It does so for every script on `PATH` that starts with `#!/usr/bin/env rsh-run`, and after `rsh-run script.rsh`. It reads the script itself for that, so there is nothing to install or to keep up to date.
+
+Where there is no rsh, as in CI, `rsh-run run.rsh build` does the same.
 
 ## In several files
 

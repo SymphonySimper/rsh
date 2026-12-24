@@ -253,6 +253,11 @@ impl Lookup {
             let found = project::complete(args, word);
             return found.map_or_else(|| paths(word, false), |items| select(items, word));
         }
+        let mut own = COMMANDS.iter().chain(&FILES);
+        let own = !now.external && own.any(|(name, ..)| name == program);
+        if !own && let Some(items) = project::complete_script(&now.words, word) {
+            return select(items, word);
+        }
         if word.starts_with('-') {
             return select(self.flags(now), word);
         }

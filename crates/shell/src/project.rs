@@ -1,11 +1,13 @@
 //! `run`: the commands of a project, which are the functions in `run.rsh`.
 
 use std::collections::BTreeMap;
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rsh_core::{Entry, Exit, Failed, Host, Launch, PROJECT, Source, Step, find, next_words};
+use rsh_core::{
+    Entry, Exit, Failed, Host, Launch, PROJECT, Source, Step, find, find_program, next_words,
+};
 
 use crate::complete::Item;
 use crate::state::State;
@@ -13,6 +15,8 @@ use crate::{files, tasks};
 
 /// Tells the program to only run a command of the project.
 pub const FLAG: &str = "--run";
+/// The program that scripts are for.
+const RUNNER: &str = "rsh-run";
 
 /// Finds the file here or in a directory above, and reads it.
 #[expect(
@@ -114,13 +118,54 @@ impl Host for Programs<'_> {
 /// known.
 pub fn complete(args: &[String], word: &str) -> Option<Vec<Item>> {
     let (file, text) = read().ok()?;
+    of_script(&file, &text, args, word)
+}
+
+/// The same for these words, if they start another script in rsh.
+#[expect(clippy::disallowed_methods, reason = "completion asks from a thread")]
+pub fn complete_script(words: &[String], word: &str) -> Option<Vec<Item>> {
+    let (program, mut args) = words.split_first()?;
+    let mut file = find_program(program, None)?;
+    if file.file_stem()? == RUNNER {
+        let script;
+        (script, args) = args.split_first()?;
+        file = PathBuf::from(script);
+        if !file.is_file() {
+            return None;
+        }
+    } else {
+        // Most programs are no script, and can be large.
+        let mut start = Vec::new();
+        let program = std::fs::File::open(&file).ok()?;
+        program.take(256).read_to_end(&mut start).ok()?;
+        if !is_script(&start) {
+            return None;
+        }
+    }
+    let text = std::fs::read_to_string(&file).ok()?;
+    of_script(&file.display().to_string(), &text, args, word)
+}
+
+/// Whether a file that starts like this is for `rsh-run`.
+fn is_script(start: &[u8]) -> bool {
+    let line = start.split(|byte| *byte == b'\n').next();
+    let line = String::from_utf8_lossy(line.unwrap_or_default());
+    let mut words = line.strip_prefix("#!").unwrap_or("").split_whitespace();
+    words.any(|word| word.rsplit('/').next() == Some(RUNNER))
+}
+
+fn of_script(file: &str, text: &str, args: &[String], word: &str) -> Option<Vec<Item>> {
     let source = Source {
-        file: &file,
-        text: &text,
+        file,
+        text,
         loose: false,
     };
     let program = source.program()?;
-    arguments(program.commands(), args, word)
+    let commands = program.commands();
+    match &program.main {
+        Some(main) if commands.is_empty() => of_command(main, args, word),
+        _ => arguments(commands, args, word),
+    }
 }
 
 /// The same for commands that are known.
@@ -131,7 +176,10 @@ pub fn arguments(commands: &[Entry], args: &[String], word: &str) -> Option<Vec<
         return Some(items.collect());
     }
     let (command, used) = find(commands, args)?;
-    let args = &args[used..];
+    of_command(command, &args[used..], word)
+}
+
+fn of_command(command: &Entry, args: &[String], word: &str) -> Option<Vec<Item>> {
     if let Some((option, _)) = word.split_once('=').filter(|_| word.starts_with('-')) {
         let args = [args, &[option.to_owned()]].concat();
         let choices = command.choices(&args)?.into_iter();
@@ -153,4 +201,28 @@ pub fn arguments(commands: &[Entry], args: &[String], word: &str) -> Option<Vec<
     }
     let choices = command.choices(args)?.into_iter();
     Some(choices.map(|choice| Item::new(choice, "")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_a_script() {
+        for yes in [
+            "#!/usr/bin/env rsh-run\nuse",
+            "#!/bin/rsh-run",
+            "#! /usr/bin/env -S rsh-run --x",
+        ] {
+            assert!(is_script(yes.as_bytes()), "{yes}");
+        }
+        for no in [
+            "#!/bin/sh\nrsh-run x",
+            "\x7fELF rsh-run",
+            "",
+            "#!/bin/rsh-runner",
+        ] {
+            assert!(!is_script(no.as_bytes()), "{no}");
+        }
+    }
 }

@@ -61,7 +61,7 @@ The prompt never makes you wait, whatever the function does. If the whole functi
 
 ## Completion
 
-Tab completes programs, files, options, `git` branches, variables and methods. Options and what they do come from man pages. Where there are none, as on Windows, `learn cargo build` reads them from `cargo build --help`.
+Tab completes programs, files, options, `git` branches, variables and methods. Those of a script in rsh, on `PATH` or in `run.rsh`, come from the script itself. For other programs, options and what they do come from man pages. Where there are none, as on Windows, `learn cargo build` reads them from `cargo build --help`.
 
 Earlier lines appear faint and in italics while you type, and Right takes them. Lines that start with a space are not kept in the history.
 
@@ -76,6 +76,18 @@ Type parts of what you are looking for, in order: `smrs` finds `src/main.rs`.
 
 ```text
 > history | pick
+```
+
+To go on with what was chosen, use [`io::choose`](functions.md#io-choose):
+
+```rsh
+/// Go to one of the projects
+pub fn project() -> Result<()> {
+    match io::choose("Project", fs::glob("projects/*")?)? {
+        Some(dir) => env::set_current_dir(dir),
+        None => Ok(()),
+    }
+}
 ```
 
 Several words must all match. `'word` matches exactly, `^word` at the start, `word$` at the end, and `!word` leaves out what matches.
