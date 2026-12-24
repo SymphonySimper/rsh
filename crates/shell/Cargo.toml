@@ -20,7 +20,7 @@ unicode-width = "0.2"
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32", features = ["process", "signal", "term"] }
 
-[dev-dependencies]
+[target.'cfg(unix)'.dev-dependencies]
 portable-pty = "0.9"
 vt100 = "0.18"
 

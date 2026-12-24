@@ -15,6 +15,11 @@ test:
     cargo test --workspace --quiet
     cargo clippy --workspace --all-targets --quiet -- -D warnings
 
+# Check the code for Windows, and run the tests that work in Wine
+test-windows:
+    scripts/windows.sh clippy --workspace --all-targets --quiet -- -D warnings
+    scripts/windows.sh test --quiet -p rsh-core -p rsh-shell --lib --bins
+
 # Compare speed and memory with bash and dash
 bench: build
     nix shell nixpkgs#dash nixpkgs#hyperfine nixpkgs#time -c bench/run.sh {{ bin }}

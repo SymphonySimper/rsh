@@ -12,7 +12,7 @@ use rsh_core::{Failed, Step, find_program};
 use crate::commands::COMMANDS;
 use crate::files::{Args, Io};
 use crate::foreground::status_of;
-use crate::{files, finder, foreground};
+use crate::{files, finder};
 
 use super::{Helper, Input, Output, State, choose, no_keyboard};
 
@@ -78,7 +78,7 @@ impl State {
             .iter()
             .map(|c| c.get_program().to_string_lossy().into_owned())
             .collect();
-        let job = foreground::Job::start(commands).map_err(|(i, e)| {
+        let job = crate::foreground::Job::start(commands).map_err(|(i, e)| {
             (
                 format!("cannot run `{}`: {}", programs[i], rsh_core::reason(&e)),
                 126,
