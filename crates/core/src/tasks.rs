@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::Builder;
@@ -179,6 +180,7 @@ pub struct Seed {
     consts: Vec<Plain>,
     args: Vec<String>,
     env: BTreeMap<String, String>,
+    caller_dir: Option<PathBuf>,
     out: Output,
     live: bool,
     interrupt: Arc<AtomicBool>,
@@ -192,6 +194,7 @@ impl Seed {
             consts: vm.program.consts.iter().map(Plain::from).collect(),
             args: vm.args.clone(),
             env: vm.env.clone(),
+            caller_dir: vm.caller_dir.clone(),
             out: Arc::clone(&vm.out),
             live: vm.live,
             interrupt: Arc::clone(&vm.interrupt),
@@ -212,6 +215,7 @@ impl Seed {
     pub fn vm<'p>(&self, program: &'p Program) -> Vm<'p> {
         let mut vm = Vm::new(program, self.args.clone(), Arc::clone(&self.out), self.live);
         vm.env = self.env.clone();
+        vm.caller_dir = self.caller_dir.clone();
         vm.interrupt = Arc::clone(&self.interrupt);
         vm.shell = self.shell;
         vm.in_task = true;

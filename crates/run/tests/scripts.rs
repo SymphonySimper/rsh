@@ -4,7 +4,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-struct Dir(PathBuf);
+/// A directory with a script, and the name of that.
+struct Dir(PathBuf, &'static str);
 
 #[expect(clippy::disallowed_methods, reason = "this is what is tested")]
 fn rsh_run() -> Command {
@@ -12,18 +13,28 @@ fn rsh_run() -> Command {
 }
 
 impl Dir {
+    /// The commands of a project.
     fn new(name: &str, script: &str) -> Self {
+        Self::with(name, "run.rsh", script)
+    }
+
+    /// Any other script.
+    fn tool(name: &str, script: &str) -> Self {
+        Self::with(name, "tool.rsh", script)
+    }
+
+    fn with(name: &str, file: &'static str, script: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("rsh-run-{name}-{}", std::process::id()));
         fs::create_dir_all(dir.join("sub")).expect("a directory");
-        fs::write(dir.join("run.rsh"), script).expect("a script");
+        fs::write(dir.join(file), script).expect("a script");
         fs::write(dir.join("sub/a.txt"), "text").expect("a file");
-        Self(dir)
+        Self(dir, file)
     }
 
     /// Runs it in `sub`. Returns the status and all that it wrote.
     fn run(&self, args: &str) -> (i32, String) {
         let output = rsh_run()
-            .arg("../run.rsh")
+            .arg(format!("../{}", self.1))
             .args(args.split_whitespace())
             .current_dir(self.0.join("sub"))
             .output()
@@ -54,7 +65,7 @@ impl Drop for Dir {
     }
 }
 
-const PROJECT: &str = r#"use std::{env, fs};
+const PROJECT: &str = r#"use std::{env, fs, task};
 
 enum Os { Linux, MacOs }
 
@@ -63,6 +74,14 @@ enum Os { Linux, MacOs }
 /// Takes a while.
 pub fn build_all(target: Option<Os>, jobs: Option<int>, release: bool) {
     print("{target.unwrap_or(Os::Linux)} {jobs.unwrap_or(4)} {release}");
+}
+
+pub fn places() -> Result<()> {
+    print(path("run.rsh").exists());
+    print(env::caller_dir()?.name().unwrap());
+    fs::cd(env::caller_dir()?)?;
+    print(task::spawn(|| env::caller_dir()).wait()?.name().unwrap());
+    Ok(())
 }
 
 /// Run the tests
@@ -96,6 +115,7 @@ fn commands_take_arguments() {
     );
     // It runs in its own directory, but the path is from where the user is.
     dir.prints("fmt ../sub/a.txt", "text true false false");
+    dir.prints("places", "true\nsub\nsub");
     dir.prints("fmt a.txt b --color=true", "text true true true");
     assert_eq!(dir.run("stop").0, 7);
 }
@@ -142,6 +162,7 @@ fn wrong_arguments_stop_it() {
 fn comments_are_the_help() {
     let dir = Dir::new("help", PROJECT);
     let list = "  build-all [target] [jobs] [--release]  Build everything, by default for Linux
+  places
   test [names...] [scale]                Run the tests
   fmt <file> [to] [--color]
   deploy
@@ -166,21 +187,28 @@ The name of an option can be left out, if they are in this order.",
 
 #[test]
 fn main_takes_arguments() {
-    let dir = Dir::new(
+    let dir = Dir::tool(
         "main",
         "/// Count\nfn main(file: path, all: bool) { print(\"{file} {all}\"); }",
     );
-    // Not in the directory of the script, as it belongs to no project.
     dir.prints("a/../b --all", "a/../b true");
     dir.refuses("", "`file` is missing");
     assert!(
         dir.run("--help")
             .1
-            .starts_with("Usage: rsh-run ../run.rsh <file> [--all]\n\nCount\n")
+            .starts_with("Usage: rsh-run ../tool.rsh <file> [--all]\n\nCount\n")
     );
 
     let dir = Dir::new("plain", "use std::env; fn main() { print(env::args()); }");
     dir.prints("--help x", "[\"--help\", \"x\"]");
+}
+
+/// Only the commands of a project have a directory where they belong.
+#[test]
+fn other_scripts_run_where_the_user_is() {
+    let src = "use std::{env, fs};
+pub fn here() -> Result<()> { print(\"{fs::cwd()? == env::caller_dir()?} {fs::cwd()?.name().unwrap()}\"); Ok(()) }";
+    Dir::tool("tool", src).prints("here", "true sub");
 }
 
 #[test]

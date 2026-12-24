@@ -5,6 +5,7 @@ mod output;
 mod values;
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,6 +46,8 @@ pub struct Vm<'p> {
     pub args: Vec<String>,
     /// Changes made by `env::set`, passed to every command.
     pub env: BTreeMap<String, String>,
+    /// Where the user is, if the script is somewhere else.
+    pub caller_dir: Option<PathBuf>,
     regs: Vec<Value>,
     calls: Vec<Call>,
     nested: u32,
@@ -89,6 +92,7 @@ impl<'p> Vm<'p> {
             program,
             args,
             env: BTreeMap::new(),
+            caller_dir: None,
             regs: Vec::with_capacity(64),
             calls: Vec::new(),
             nested: 0,

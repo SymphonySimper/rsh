@@ -128,16 +128,16 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         B::Grey => colour(&arg!(0, Str), "90"),
         B::Bold => colour(&arg!(0, Str), "1"),
 
-        B::Cwd => match std::env::current_dir() {
-            Ok(dir) => path_value(vm, &dir),
-            Err(e) => vm.failure(
-                format!("cannot find the current directory: {}", reason(&e)),
-                1,
-            ),
-        },
+        B::CallerDir if vm.caller_dir.is_some() => {
+            path_value(vm, vm.caller_dir.as_deref().unwrap_or(Path::new("")))
+        }
+        B::Cwd | B::CallerDir => {
+            found!(std::env::current_dir(), "cannot find the current directory")
+        }
         B::Cd if vm.in_task => vm.failure("a task cannot change the directory, as all share it", 1),
         B::Cd => {
             let path = arg!(0, Str);
+            vm.caller_dir = vm.caller_dir.take().or(std::env::current_dir().ok());
             done!(
                 std::env::set_current_dir(path.as_str()),
                 "cannot go to `{path}`"

@@ -21,6 +21,7 @@ pub enum Builtin {
     Grey,
     Bold,
     Cwd,
+    CallerDir,
     Cd,
     Read,
     Write,

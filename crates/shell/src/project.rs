@@ -5,7 +5,7 @@ use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rsh_core::{Entry, Exit, Failed, Host, Launch, Source, Step};
+use rsh_core::{Entry, Exit, Failed, Host, Launch, PROJECT, Source, Step};
 
 use crate::complete::Item;
 use crate::state::State;
@@ -13,7 +13,6 @@ use crate::{files, tasks};
 
 /// Tells the program to only run a command of the project.
 pub const FLAG: &str = "--run";
-const FILE: &str = "run.rsh";
 
 /// Finds the file here or in a directory above, and reads it.
 #[expect(
@@ -25,11 +24,11 @@ fn read() -> Result<(String, String), Failed> {
     let dirs = here.ancestors().enumerate();
     let mut paths = dirs.map(|(up, dir)| match up {
         // Shorter in messages.
-        0 => PathBuf::from(FILE),
-        _ => dir.join(FILE),
+        0 => PathBuf::from(PROJECT),
+        _ => dir.join(PROJECT),
     });
     let Some(path) = paths.find(|path| path.is_file()) else {
-        let message = format!("there is no `{FILE}` here or in a directory above");
+        let message = format!("there is no `{PROJECT}` here or in a directory above");
         return Err((message, 1));
     };
     let text = std::fs::read_to_string(&path).map_err(|e| files::fail("read", &path, &e))?;

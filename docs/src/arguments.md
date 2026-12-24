@@ -47,7 +47,6 @@ Arguments are checked before anything runs, and so are the programs that this co
 - What happens without an argument is up to the function, usually with `unwrap_or`. Say so in its comment, as the help cannot know.
 - After `--`, nothing is an option.
 - `dry_run` is typed as `--dry-run`, and `Target::MacOs` as `mac-os`.
-- Such a script runs in the directory that it is in. A `path` still starts where the user is.
 
 ## The commands of a project
 
@@ -60,6 +59,8 @@ Put the commands that you need for a project in `run.rsh`, at the top of it. The
 ~/projects/api/src> run build windows
 building for Windows with 4 jobs
 ```
+
+They run in the directory of `run.rsh`, wherever you are. An argument that is a `path` still starts where you are, and `env::caller_dir()?` is that directory. Any other script runs where you are.
 
 Tab completes commands, options and the values of an enum. Where there is no rsh, as in CI, `rsh-run run.rsh build` does the same.
 
@@ -78,4 +79,4 @@ fn main(file: path, empty: bool) -> Result<()> {
 }
 ```
 
-It runs where the user is. A script whose `main` has no parameters gets all arguments as text from `env::args()`.
+A script whose `main` has no parameters gets all arguments as text from `env::args()`.

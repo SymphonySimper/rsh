@@ -39,7 +39,7 @@ pub use commands::{Failed, Host, Step, find_program, open, open_target, reason};
 pub use diag::{Diag, Span};
 pub use entry::Entry;
 pub use exit::{End, Exit};
-pub use launch::{Launch, NOT_VALID, Source};
+pub use launch::{Launch, NOT_VALID, PROJECT, Source};
 pub use parser::Link;
 pub use session::{Rejected, Session};
 

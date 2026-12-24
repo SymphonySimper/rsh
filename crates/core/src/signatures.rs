@@ -43,7 +43,10 @@ pub const SHELL: &str = "shell";
 
 /// The modules of `std`, and the functions in them.
 pub const MODULES: &[(&str, &[&str])] = &[
-    ("env", &["args", "get", "set", "home", "temp_dir"]),
+    (
+        "env",
+        &["args", "caller_dir", "get", "set", "home", "temp_dir"],
+    ),
     (
         "fs",
         &[
@@ -207,6 +210,7 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
         ("env", "args") => (vec![], Type::list(Str), B::Args),
         ("env", "get") => (vec![Str], Type::option(Str), B::Env),
         ("env", "set") => (vec![Str, Str], Unit, B::SetEnv),
+        ("env", "caller_dir") => (vec![], Type::result(Path), B::CallerDir),
         ("env", "home") => (vec![], Path, B::Home),
         ("env", "temp_dir") => (vec![], Path, B::TempDir),
         ("fs", "read") => (vec![Str], Type::result(Str), B::Read),

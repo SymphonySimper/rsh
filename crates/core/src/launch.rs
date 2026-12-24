@@ -19,6 +19,9 @@ use crate::{Outcome, check, find_program, outcome};
 /// The status of a script or arguments that did not pass the checks.
 pub const NOT_VALID: i32 = 2;
 
+/// The file with the commands of a project, which run in its directory.
+pub const PROJECT: &str = "run.rsh";
+
 /// A script and where it came from.
 pub struct Source<'a> {
     /// The path, if it has one, and what messages call it.
@@ -73,9 +76,10 @@ impl Source<'_> {
             return NOT_VALID;
         };
         let commands = program.is_commands();
-        let dir = Path::new(self.file).parent();
-        // Only a file with commands has a directory where it belongs.
-        let dir = dir.filter(|dir| commands && !dir.as_os_str().is_empty());
+        let file = Path::new(self.file);
+        let dir = file
+            .parent()
+            .filter(|dir| file.ends_with(PROJECT) && !dir.as_os_str().is_empty());
         let before = dir.and_then(|_| std::env::current_dir().ok());
         let mut args = launch.args;
         let (func, values) = match choose(&program, launch.typed, &args, before.as_deref()) {
@@ -112,6 +116,7 @@ impl Source<'_> {
         );
         vm.env = launch.env;
         vm.interrupt = launch.interrupt;
+        vm.caller_dir = before.clone();
         // Not as it is, as that would have to last as long as what it came from.
         if let Some(host) = launch.host {
             vm.host = Some(host);

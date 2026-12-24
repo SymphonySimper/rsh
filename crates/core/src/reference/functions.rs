@@ -46,6 +46,9 @@ pub const GROUPS: &[Group] = reference! {
         ///
         /// In a task, this only affects that task.
         set(name, value);
+        /// Where the user is. The commands of a project run in the directory of
+        /// its `run.rsh`, and any script can go somewhere else.
+        caller_dir();
         /// The user's home directory.
         home();
         /// The directory for temporary files.
