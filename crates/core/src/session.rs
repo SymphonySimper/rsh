@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use crate::ast::{Block, Expr, ExprKind, Script};
-use crate::bytecode::Variable;
+use crate::bytecode::{Program, Variable};
 use crate::commands::Host;
 use crate::compile::compile_line;
 use crate::diag::{Diag, Span};
@@ -134,25 +134,44 @@ impl Session {
         host: &mut dyn Host,
         interrupt: &Arc<AtomicBool>,
     ) -> Result<(Outcome, Option<(Link, usize)>), Rejected> {
-        let (command, next) = parse_line(line, start)?;
-        let span = Span::new(start, line.len());
-        let mut before = String::new();
-        for item in &self.items {
-            before.push_str(&item.text);
-            before.push('\n');
-        }
-        // `{f(x)}` in a command can use the session's functions.
-        let mut script: Script = parse(&before)?;
-        script.body = Block {
-            span,
-            stmts: Vec::new(),
-            tail: Some(Box::new(Expr {
-                span,
-                kind: ExprKind::Command(command),
-            })),
-        };
+        let before = self.definitions();
+        let (script, next) = command_script(&before, line, start)?;
         let outcome = self.run(&script, 0, out, host, interrupt)?;
         Ok((outcome, next))
+    }
+
+    /// The functions and types so far.
+    fn definitions(&self) -> String {
+        let items = self.items.iter();
+        items.map(|item| format!("{}\n", item.text)).collect()
+    }
+
+    /// Checks all commands of a line without running any.
+    pub fn check(&self, line: &str) -> Result<(), Rejected> {
+        let before = self.definitions();
+        for (_, start) in Self::split(line)? {
+            let (script, _) = command_script(&before, line, start)?;
+            self.compile(&script, 0)?;
+        }
+        Ok(())
+    }
+
+    /// Code that defines what a line may use, for another shell to run it.
+    /// Fails with the name of a variable that cannot be written as code.
+    pub fn source(&self, line: &str) -> Result<String, String> {
+        let is_name = |c: char| c.is_alphanumeric() || c == '_';
+        let words: Vec<&str> = line.split(|c| !is_name(c)).collect();
+        let mut source = self.definitions();
+        for (variable, value) in self.variables.iter().zip(&self.values) {
+            let name = &variable.name;
+            if !words.contains(&name.as_str()) {
+                continue;
+            }
+            let code = literal(value, &variable.ty).zip(type_name(&variable.ty));
+            let (value, ty) = code.ok_or_else(|| name.clone())?;
+            source += &format!("let {name}: {ty} = {value};\n");
+        }
+        Ok(source)
     }
 
     /// Finds the commands of a line: where each starts, and how it depends on
@@ -172,15 +191,8 @@ impl Session {
         parse(line).is_err_and(|diag| diag.incomplete)
     }
 
-    fn run(
-        &mut self,
-        script: &Script,
-        offset: u32,
-        out: Box<dyn Write + Send>,
-        host: &mut dyn Host,
-        interrupt: &Arc<AtomicBool>,
-    ) -> Result<Outcome, Rejected> {
-        let program = compile_line(script, &self.variables).map_err(|mut diags| {
+    fn compile(&self, script: &Script, offset: u32) -> Result<Program, Rejected> {
+        compile_line(script, &self.variables).map_err(|mut diags| {
             // Mistakes in the line itself can cause others in what came before.
             if diags.iter().any(|d| d.span.start >= offset) {
                 diags.retain(|d| d.span.start >= offset);
@@ -197,7 +209,18 @@ impl Session {
                 diags,
                 incomplete: false,
             }
-        })?;
+        })
+    }
+
+    fn run(
+        &mut self,
+        script: &Script,
+        offset: u32,
+        out: Box<dyn Write + Send>,
+        host: &mut dyn Host,
+        interrupt: &Arc<AtomicBool>,
+    ) -> Result<Outcome, Rejected> {
+        let program = self.compile(script, offset)?;
         let mut vm = Vm::new(&program, Vec::new(), Arc::new(Mutex::new(out)), true);
         vm.env = std::mem::take(&mut self.env);
         vm.interrupt = Arc::clone(interrupt);
@@ -249,4 +272,76 @@ impl Session {
         let items = groups.flat_map(|group| group.items);
         items.map(|item| (item.name, item.summary()))
     }
+}
+
+/// A script that runs one command of a line, after some definitions.
+#[allow(clippy::type_complexity)]
+fn command_script<'s>(
+    before: &'s str,
+    line: &'s str,
+    start: usize,
+) -> Result<(Script<'s>, Option<(Link, usize)>), Diag> {
+    let (command, next) = parse_line(line, start)?;
+    let span = Span::new(start, line.len());
+    // `{f(x)}` in a command can use the session's functions.
+    let mut script = parse(before)?;
+    script.body = Block {
+        span,
+        stmts: Vec::new(),
+        tail: Some(Box::new(Expr {
+            span,
+            kind: ExprKind::Command(command),
+        })),
+    };
+    Ok((script, next))
+}
+
+/// A value as code. `None` for those that code cannot say, or that belong to
+/// this process.
+fn literal(value: &Value, ty: &Type) -> Option<String> {
+    Some(match (value, ty) {
+        (Value::None, _) => "None".to_owned(),
+        // Stored without the `Some`, so this comes before what is in it.
+        (value, Type::Option(inner)) => format!("Some({})", literal(value, inner)?),
+        (Value::Bool(v), _) => v.to_string(),
+        // Its positive part would be too large to read back.
+        (Value::Int(i64::MIN), _) => return None,
+        (Value::Int(v), _) => v.to_string(),
+        (Value::Float(v), _) if v.is_finite() => format!("{v:?}"),
+        (Value::Str(v), Type::Path) if !v.is_empty() => format!("path({})", quote(v)),
+        (Value::Str(v), Type::Str) => quote(v),
+        (Value::List(items), Type::List(inner)) => {
+            let items = items.iter().map(|item| literal(item, inner));
+            format!("[{}]", items.collect::<Option<Vec<_>>>()?.join(", "))
+        }
+        _ => return None,
+    })
+}
+
+fn quote(text: &str) -> String {
+    let mut out = String::from('"');
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\0"),
+            '\\' | '"' | '{' | '}' => out.extend(['\\', c]),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn type_name(ty: &Type) -> Option<String> {
+    Some(match ty {
+        Type::Bool => "bool".to_owned(),
+        Type::Int => "int".to_owned(),
+        Type::Float => "float".to_owned(),
+        Type::Str => "str".to_owned(),
+        Type::Path => "path".to_owned(),
+        Type::List(inner) => format!("List<{}>", type_name(inner)?),
+        Type::Option(inner) => format!("Option<{}>", type_name(inner)?),
+        _ => return None,
+    })
 }

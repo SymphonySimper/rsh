@@ -2,7 +2,7 @@
 //! documentation.
 
 /// Name, usage and description of commands that act on the shell itself.
-pub const COMMANDS: [(&str, &str, &str); 12] = [
+pub const COMMANDS: [(&str, &str, &str); 10] = [
     (
         "cd",
         "[dir]",
@@ -13,12 +13,10 @@ pub const COMMANDS: [(&str, &str, &str); 12] = [
         "[-l | -d] <dir or words>",
         "Go to a directory and remember it, or to one it remembers, by parts of its path: the shortest path wins. -l: list them, -d: choose one to forget",
     ),
-    ("jobs", "", "Show programs left with Ctrl+Z"),
-    ("fg", "[number]", "Bring a program back"),
     (
-        "bg",
-        "[number]",
-        "Let a paused program go on in the background",
+        "tasks",
+        "[[-k] number]",
+        "Show lines running in the background, which end with `&`, or the output of one. -k: stop it",
     ),
     ("status", "", "Show the exit status of the last line"),
     (
@@ -74,7 +72,7 @@ pub const FILES: [(&str, &str, &str); 12] = [
 ];
 
 /// What keys do while typing.
-pub const KEYS: [(&str, &str); 10] = [
+pub const KEYS: [(&str, &str); 9] = [
     ("Tab", "Complete, with descriptions"),
     (
         "Right, Ctrl+E",
@@ -85,7 +83,6 @@ pub const KEYS: [(&str, &str); 10] = [
     ("Ctrl+T", "Find a file, and add it to the line"),
     ("Alt+C", "Find a directory, and go there"),
     ("Alt+E", "Change the line in your editor"),
-    ("Ctrl+Z", "Leave a program, and `fg` to return"),
     ("Alt+Enter", "Start a new row in the same line"),
     ("Ctrl+C", "Drop the line, or stop what is running"),
 ];

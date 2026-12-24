@@ -100,8 +100,11 @@ Here you type commands without `$(...)`, as in the others.
 | Go back | `cd -` | `cd -` | `cd -` |
 | Jump to a directory | with zoxide: `z api` | with zoxide: `z api` | `z api` |
 | Search in files | `grep -rn text .` | `grep -rn text .` | `search text .` |
+| Run in the background | `make &` | `make &` | `make &` |
+| See what runs there | `jobs` | `jobs` | `tasks` |
+| See its output | goes to the screen | goes to the screen | `tasks 1` |
+| Stop it | `kill %1` | `kill %1` | `tasks -k 1` |
 | Exit status of the last line | `echo $?` | `echo $status` | `status` |
-| Return to a program | `fg` | `fg` | `fg` |
 | Find an earlier line | Ctrl+R | Ctrl+R | Ctrl+R |
 | Edit the line in an editor | Ctrl+X Ctrl+E | Alt+E | Alt+E |
 | Settings | `~/.bashrc` | `~/.config/fish/config.fish` | ~/.config/rsh/config.rsh |

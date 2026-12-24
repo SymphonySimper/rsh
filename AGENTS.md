@@ -9,7 +9,6 @@ Performance is the top priority, then memory use: measure every change.
 - `crates/core`: the language (parser, type checker, bytecode compiler, virtual machine, built-ins).
 - `crates/run`: `rsh-run`, the minimal script runner. Nothing interactive goes in here.
 - `crates/shell`: `rsh`, the interactive shell (line editor, completion, `z`, everyday commands).
-- `crates/jobs`: running programs so that Ctrl+Z works. `native` uses Unix job control. `pty` is for Windows: each program gets its own pseudo-console, and the shell chooses which one is shown and typed into.
 - `crates/docs`: `rsh-docs`, which writes the reference pages for `docs/`. Not shipped.
 - `docs/`: the documentation site, built with mdBook.
 - `bench/`: scripts compared with bash and dash.
@@ -28,7 +27,7 @@ Performance is the top priority, then memory use: measure every change.
 
 Follow the Linux kernel style:
 
-- Subject: `<area>: <what it does>`, such as `shell: complete options from man pages`. The area is a crate or folder (`core`, `run`, `jobs`, `shell`, `bench`, `docs`, `scripts`), `repo` for repository setup and conventions (such as the readme and this file), or `treewide` for changes across the whole tree. Use the imperative, no capital after the colon, no full stop, and at most 75 characters.
+- Subject: `<area>: <what it does>`, such as `shell: complete options from man pages`. The area is a crate or folder (`core`, `run`, `shell`, `bench`, `docs`, `scripts`), `repo` for repository setup and conventions (such as the readme and this file), or `treewide` for changes across the whole tree. Use the imperative, no capital after the colon, no full stop, and at most 75 characters.
 - Body: why the change is needed, then what it does, as prose wrapped at 75 columns. Every commit has one.
 - One logical change per commit, and every commit builds and passes its tests.
 - No `feat:` or `fix:` prefixes. For a fix, add `Fixes: <12-character hash> ("<subject>")` above the other trailers.
@@ -53,13 +52,11 @@ Follow the Linux kernel style:
 - `line::is_code` decides whether a line is code or a command. A command line is parsed by `core` in its own mode, where `;`, `&&`, `||` and `*` work.
 - Built-in commands never guess: with an option they do not know, the program of the same name runs instead.
 - A built-in must not read the keyboard or a device, as nothing could stop it. See `files::may_block`.
-- Programs copy the signals that the shell blocks, so `native` unblocks them while starting one.
-- Set `RSH_PTY=1` to use the Windows way of running programs on Unix. The tests in `crates/shell/tests` do both.
+- `foreground` gives a program the terminal. Programs copy the signals that the shell blocks, so it unblocks them while starting one.
+- There is no job control. `&` runs a line in another process of the shell (`tasks.rs`), because the current directory belongs to a process.
 
 ## Commands
 
 `just test`, `just build`, `just docs` (builds into `target/book/`), `just docs-open` (shows it), `just bench`, `just windows` (builds into `dist/`).
-
-Wine cannot run programs from `rsh.exe` as it is: its console does not know `--inheritcursor`, which `portable-pty` always asks for.
 
 Run Wine without a display, so that it opens no windows on the user's desktop: unset `DISPLAY` and `WAYLAND_DISPLAY`, and set `WINEDLLOVERRIDES="mscoree,mshtml="` to skip its installers.

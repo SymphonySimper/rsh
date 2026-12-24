@@ -4,14 +4,10 @@
 use std::collections::BTreeMap;
 use std::io::{self, PipeReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, ExitStatus};
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-
-#[cfg(unix)]
-use rsh_jobs::native;
-use rsh_jobs::{Left, pty};
 
 use rsh_core::{Failed, Host, Redirect, Step, find_program, reference};
 
@@ -19,25 +15,13 @@ use crate::commands::{COMMANDS, FILES, KEYS};
 use crate::dirs::{Dirs, matching};
 use crate::files::{self, Args, Io};
 use crate::finder;
+#[cfg(unix)]
+use crate::foreground;
+use crate::foreground::status_of;
 use crate::history;
 use crate::later::Later;
 use crate::man;
-
-enum Kind {
-    #[cfg(unix)]
-    Native(native::Job),
-    /// For Windows, which cannot pause programs.
-    Pty(Box<pty::Job>),
-}
-
-struct Job {
-    id: usize,
-    name: String,
-    kind: Kind,
-    paused: bool,
-    /// The shell's own commands in the same pipe.
-    helpers: Vec<Helper>,
-}
+use crate::tasks::Tasks;
 
 type Input = Option<Box<dyn Read + Send>>;
 type Output = Option<Box<dyn Write + Send>>;
@@ -54,13 +38,12 @@ pub struct State {
     /// The last failure has been shown, or needs no message.
     pub quiet: bool,
     previous: Option<PathBuf>,
-    jobs: Vec<Job>,
+    pub tasks: Tasks,
     warned: bool,
     /// The status of the last line.
     pub last: i32,
-    /// Give each program a terminal of its own.
-    use_pty: bool,
-    spare: Option<JoinHandle<Result<pty::Spare, String>>>,
+    /// Whether there is a user to ask. Not in a task.
+    pub attended: bool,
 }
 
 /// One part of a pipe.
@@ -82,12 +65,10 @@ impl State {
             exit: None,
             quiet: false,
             previous: None,
-            jobs: Vec::new(),
+            tasks: Tasks::default(),
             warned: false,
             last: 0,
-            // Elsewhere only to try it out.
-            use_pty: cfg!(windows) || std::env::var_os("RSH_PTY").is_some(),
-            spare: None,
+            attended: true,
         }
     }
 
@@ -97,34 +78,6 @@ impl State {
 
     pub fn interrupted(&self) -> bool {
         self.interrupt.load(Ordering::Relaxed)
-    }
-
-    pub fn job_ids(&self) -> impl Iterator<Item = (String, String)> {
-        let jobs = self.jobs.iter();
-        jobs.map(|job| (job.id.to_string(), job.name.clone()))
-    }
-
-    /// Gets ready while the user types: making a terminal can be slow.
-    pub fn prepare(&mut self) {
-        if self.use_pty && self.spare.is_none() {
-            self.spare = Some(std::thread::spawn(pty::Spare::new));
-        }
-    }
-
-    pub fn report_ended(&mut self) {
-        self.jobs.retain_mut(|job| {
-            let ended = match &mut job.kind {
-                #[cfg(unix)]
-                Kind::Native(native) => native.ended(),
-                Kind::Pty(pty) => pty.ended(),
-            };
-            match ended {
-                Some(0) => println!("[{}] done: {}", job.id, job.name),
-                Some(status) => println!("[{}] ended with status {status}: {}", job.id, job.name),
-                None => {}
-            }
-            ended.is_none()
-        });
     }
 
     /// The directories so far, with those still being saved.
@@ -209,28 +162,16 @@ impl State {
                     None => Err((format!("no directory matches `{}`", args.join(" ")), 1)),
                 }
             }
-            "fg" | "bg" => {
-                let id = first.map(|id| id.trim_start_matches('%'));
-                let at = match id {
-                    Some(id) => self.jobs.iter().position(|job| job.id.to_string() == id),
-                    None => self.jobs.len().checked_sub(1),
-                };
-                let Some(at) = at else {
-                    return Err(("there is no such job".to_owned(), 1));
-                };
-                if name == "bg" {
-                    return self.background(at);
+            "tasks" => match args {
+                [flag, id] if matches!(flag.as_str(), "-k" | "--kill") => {
+                    if self.tasks.stop(id) {
+                        Ok(())
+                    } else {
+                        no_task(id)
+                    }
                 }
-                let mut job = self.jobs.remove(at);
-                println!("{}", job.name);
-                let resumed = match &mut job.kind {
-                    #[cfg(unix)]
-                    Kind::Native(native) => native.resume(),
-                    Kind::Pty(pty) => pty.resume(),
-                };
-                resumed.map_err(|e| (format!("cannot continue it: {e}"), 1))?;
-                self.watch(job)
-            }
+                _ => bad("usage: tasks [[-k] number]".to_owned()),
+            },
             "learn" => self.learn(args, env),
             "exit" => {
                 let status = match first.map(str::parse) {
@@ -238,10 +179,12 @@ impl State {
                     Some(Ok(status)) => status,
                     Some(Err(_)) => return bad("the status must be a number".to_owned()),
                 };
-                if !self.jobs.is_empty() && !std::mem::replace(&mut self.warned, true) {
-                    let message = "programs are still in the background: `exit` again to stop them";
-                    return Err((message.to_owned(), 1));
+                let running = self.tasks.running();
+                if running > 0 && !std::mem::replace(&mut self.warned, true) {
+                    let message = format!("still running: {running}. `exit` again to stop them");
+                    return Err((message, 1));
                 }
+                self.tasks.stop_all();
                 self.exit = Some(status);
                 Ok(())
             }
@@ -255,6 +198,7 @@ impl State {
         let dirs = self.dirs.load().map_err(dirs_failed)?;
         let path = match words {
             [path] if dirs.contains(path) => path.clone(),
+            _ if !self.attended => return no_keyboard("z -d"),
             _ => {
                 if dirs.is_empty() {
                     return Err(("`z` does not know any directories yet".to_owned(), 1));
@@ -267,18 +211,6 @@ impl State {
         };
         self.dirs.remove(&path).map_err(dirs_failed)?;
         println!("forgot {path}");
-        Ok(())
-    }
-
-    fn background(&mut self, at: usize) -> Result<(), Failed> {
-        let job = &mut self.jobs[at];
-        #[cfg(unix)]
-        if let Kind::Native(native) = &job.kind {
-            let result = native.background();
-            result.map_err(|e| (format!("cannot continue it: {e}"), 1))?;
-        }
-        job.paused = false;
-        println!("[{}] running: {}", job.id, job.name);
         Ok(())
     }
 
@@ -318,13 +250,14 @@ impl State {
         env: &BTreeMap<String, String>,
     ) -> Option<Result<String, Failed>> {
         let mut out = String::new();
-        if let [only] = args
-            && matches!(only.as_str(), "--help" | "-h")
-        {
+        if !shows(name, args) {
+            return None;
+        }
+        if wants_help(args) {
             return about_command(name).map(Ok);
         }
         match name {
-            "z" if matches!(args.first().map(String::as_str), Some("-l" | "--list")) => {
+            "z" => {
                 let dirs = match self.known_dirs() {
                     Ok(dirs) => dirs,
                     Err(e) => return Some(Err(dirs_failed(e))),
@@ -340,12 +273,13 @@ impl State {
                 }
             }
             "status" => out = format!("{}\n", self.last),
-            "jobs" => {
-                for job in &self.jobs {
-                    let state = if job.paused { "paused " } else { "running" };
-                    out += &format!("[{}] {state} {}\n", job.id, job.name);
-                }
-            }
+            "tasks" => match args {
+                [] => out = self.tasks.list(),
+                [id, ..] => match self.tasks.output(id) {
+                    Some(text) => out = text,
+                    None => return Some(no_task(id)),
+                },
+            },
             "history" => {
                 let details = match args {
                     [] => false,
@@ -396,6 +330,9 @@ impl State {
             return text.map(Part::Text);
         }
         if name == "pick" {
+            if !self.attended {
+                return no_keyboard(name);
+            }
             return Ok(Part::Pick(step.args.join(" ")));
         }
         if COMMANDS.iter().any(|(own, ..)| *own == name) {
@@ -423,75 +360,6 @@ impl State {
         }
         step.command(env).map(Part::Program)
     }
-
-    fn watch(&mut self, mut job: Job) -> Result<(), Failed> {
-        let left = match &mut job.kind {
-            #[cfg(unix)]
-            Kind::Native(native) => native.foreground(),
-            Kind::Pty(pty) => pty.foreground(),
-        };
-        match left.map_err(|e| (format!("lost `{}`: {e}", job.name), 1))? {
-            Left::Suspended => {
-                job.paused = !matches!(job.kind, Kind::Pty(_));
-                let state = if job.paused {
-                    "paused"
-                } else {
-                    "in the background"
-                };
-                println!(
-                    "\n[{}] {state}: {}  (`fg` brings it back)",
-                    job.id, job.name
-                );
-                self.jobs.push(job);
-                self.quiet = true;
-                // What bash gives, so that `a && b` does not go on.
-                Err((String::new(), 148))
-            }
-            Left::Ended(status) => {
-                let helped = finish(job.helpers);
-                if status != 0 {
-                    self.quiet = true;
-                    if status == 130 {
-                        println!();
-                    }
-                    return Err((
-                        format!("`{}` failed with status {status}", job.name),
-                        status,
-                    ));
-                }
-                helped
-            }
-        }
-    }
-
-    fn start_pty(
-        &mut self,
-        step: &Step,
-        name: String,
-        env: &BTreeMap<String, String>,
-    ) -> Result<(), Failed> {
-        let path = resolve(&step.program, env)?;
-        let spare = match self.spare.take() {
-            Some(spare) => spare.join().unwrap_or_else(|_| pty::Spare::new()),
-            None => pty::Spare::new(),
-        };
-        let failed = |e: String| (format!("cannot run `{}`: {e}", step.program), 126);
-        let spare = spare.map_err(failed)?;
-        let path = path.display().to_string();
-        let job =
-            pty::Job::start(spare, &path, &step.args, env).map_err(|e| failed(e.to_string()))?;
-        self.watch(Job {
-            id: self.next_id(),
-            name,
-            kind: Kind::Pty(Box::new(job)),
-            paused: false,
-            helpers: Vec::new(),
-        })
-    }
-
-    fn next_id(&self) -> usize {
-        self.jobs.iter().map(|job| job.id + 1).max().unwrap_or(1)
-    }
 }
 
 impl Host for State {
@@ -507,17 +375,10 @@ impl Host for State {
             && step.redirects.is_empty()
         {
             let own = COMMANDS.iter().any(|(name, ..)| *name == step.program);
-            if own && step.program != "pick" && self.text(&step.program, &step.args, env).is_none()
-            {
+            if own && step.program != "pick" && !shows(&step.program, &step.args) {
                 return self.own(&step.program, &step.args, env).map(done);
             }
         }
-        let name: Vec<String> = steps
-            .iter()
-            .map(|s| [vec![s.program.clone()], s.args.clone()].concat().join(" "))
-            .collect();
-        let name = name.join(" | ");
-
         // Find every program before starting any.
         let alone = steps.len() == 1;
         let parts = steps.iter().enumerate();
@@ -526,15 +387,7 @@ impl Host for State {
         if capture && parts.iter().all(|part| matches!(part, Part::Program(_))) {
             return rsh_core::run_steps(steps, true, env, true);
         }
-        if let ([step], [Part::Program(command)]) = (steps, parts.as_slice())
-            && self.use_pty
-            && step.redirects.is_empty()
-            && safe_for_pty(command, &step.args)
-        {
-            return self.start_pty(step, name, env).map(done);
-        }
-
-        // Choosing needs the keyboard, which job control gives away.
+        // Choosing needs the keyboard, which programs are given otherwise.
         let picks = parts.iter().any(|part| matches!(part, Part::Pick(_)));
         let mut output = None;
         let mut commands = Vec::new();
@@ -598,12 +451,14 @@ impl Host for State {
             })
             .collect();
         #[cfg(unix)]
-        if !commands.is_empty() && !capture && !picks {
-            return self.start(commands, name, helpers).map(done);
+        if self.attended && !commands.is_empty() && !capture && !picks {
+            return self.start(commands, helpers).map(done);
         }
         let _ = picks;
         let result = run_plain(commands, helpers, output);
-        self.quiet = matches!(&result, Err((message, _)) if message.is_empty());
+        // A program that fails has said why, unless nobody is looking.
+        let told = !capture && self.attended;
+        self.quiet = matches!(&result, Err((message, _)) if message.is_empty() || told && message.contains("` failed with status "));
         result
     }
 }
@@ -616,33 +471,33 @@ impl State {
     }
 
     #[cfg(unix)]
-    fn start(
-        &mut self,
-        commands: Vec<Command>,
-        name: String,
-        helpers: Vec<Helper>,
-    ) -> Result<(), Failed> {
+    fn start(&mut self, commands: Vec<Command>, helpers: Vec<Helper>) -> Result<(), Failed> {
         let programs: Vec<String> = commands
             .iter()
             .map(|c| c.get_program().to_string_lossy().into_owned())
             .collect();
-        let job = native::Job::start(commands).map_err(|(i, e)| {
+        let job = foreground::Job::start(commands).map_err(|(i, e)| {
             (
                 format!("cannot run `{}`: {}", programs[i], rsh_core::reason(&e)),
                 126,
             )
         })?;
-        self.watch(Job {
-            id: self.next_id(),
-            name,
-            kind: Kind::Native(job),
-            paused: false,
-            helpers,
-        })
+        let status = job.wait();
+        let status = status.map_err(|e| (format!("lost `{}`: {e}", programs[0]), 1))?;
+        let helped = finish(helpers);
+        if status == 0 {
+            return helped;
+        }
+        // It has said why.
+        self.quiet = true;
+        if status == 130 {
+            println!();
+        }
+        Err((format!("status {status}"), status))
     }
 }
 
-/// Runs programs without job control, and returns the output if there is a
+/// Runs programs without giving them the terminal, and returns the output if there is a
 /// pipe to read it from.
 fn run_plain(
     commands: Vec<Command>,
@@ -678,22 +533,6 @@ fn run_plain(
         String::from_utf8(bytes).map_err(|_| ("the output is not valid text".to_owned(), 1))?;
     text.truncate(text.trim_end_matches(['\n', '\r']).len());
     Ok(text)
-}
-
-#[cfg(unix)]
-fn status_of(status: ExitStatus) -> i32 {
-    const SIGPIPE: i32 = 13;
-    match std::os::unix::process::ExitStatusExt::signal(&status) {
-        // What it wrote to had seen enough.
-        Some(SIGPIPE) => 0,
-        Some(signal) => 128 + signal,
-        None => status.code().unwrap_or(1),
-    }
-}
-
-#[cfg(not(unix))]
-fn status_of(status: ExitStatus) -> i32 {
-    status.code().unwrap_or(1)
 }
 
 /// Runs one of the shell's own commands.
@@ -771,17 +610,31 @@ pub fn page_name(words: &[String]) -> String {
     names.join("-")
 }
 
-/// Windows runs `.cmd` and `.bat` files through `cmd`, which gives some
-/// characters a meaning. The standard library escapes those correctly, but
-/// the virtual terminal does not, so without them only.
-fn safe_for_pty(command: &Command, args: &[String]) -> bool {
-    let program = command.get_program().to_string_lossy().to_lowercase();
-    if !program.ends_with(".cmd") && !program.ends_with(".bat") {
-        return true;
+fn wants_help(args: &[String]) -> bool {
+    matches!(args, [only] if matches!(only.as_str(), "--help" | "-h"))
+}
+
+/// Whether one of the shell's own commands only shows something, so that its
+/// output can go anywhere.
+fn shows(name: &str, args: &[String]) -> bool {
+    let first = args.first().map(String::as_str);
+    match name {
+        "which" | "help" | "history" | "status" => true,
+        "z" if matches!(first, Some("-l" | "--list")) => true,
+        "tasks" if !matches!(first, Some("-k" | "--kill")) => true,
+        _ => wants_help(args) && COMMANDS.iter().any(|(own, ..)| *own == name),
     }
-    let safe = |c: char| c.is_alphanumeric() || "-_./\\:=@+,".contains(c);
-    args.iter()
-        .all(|arg| !arg.is_empty() && arg.chars().all(safe))
+}
+
+fn no_task<T>(id: &str) -> Result<T, Failed> {
+    Err((format!("there is no task `{id}`: `tasks` lists them"), 1))
+}
+
+fn no_keyboard<T>(name: &str) -> Result<T, Failed> {
+    Err((
+        format!("`{name}` needs the keyboard, which a task does not have"),
+        1,
+    ))
 }
 
 fn dirs_failed(e: io::Error) -> Failed {

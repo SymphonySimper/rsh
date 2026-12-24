@@ -136,7 +136,7 @@ impl Completer {
             options: state.options_dir(),
             dirs: state.dirs.clone(),
             later: state.later.clone(),
-            jobs: state.job_ids().collect(),
+            tasks: state.tasks.ids().collect(),
             functions: Vec::new(),
             variables: Vec::new(),
         };
@@ -159,7 +159,7 @@ struct Lookup {
     options: PathBuf,
     dirs: Dirs,
     later: Later,
-    jobs: Vec<(String, String)>,
+    tasks: Vec<(String, String)>,
     functions: Vec<Item>,
     variables: Vec<Item>,
 }
@@ -231,9 +231,9 @@ impl Lookup {
                 items.extend(known);
                 return items;
             }
-            "fg" | "bg" => {
-                let jobs = self.jobs.iter().map(|(id, name)| Item::new(id, name));
-                return select(jobs.collect(), word);
+            "tasks" => {
+                let tasks = self.tasks.iter().map(|(id, line)| Item::new(id, line));
+                return select(tasks.collect(), word);
             }
             "which" | "learn" | "man" if args.is_empty() => {
                 let programs = lock(&self.cache)
@@ -301,6 +301,9 @@ impl Lookup {
             if words[0] == "z" {
                 items.push(Item::new("--list", "List the directories, shortest first"));
                 items.push(Item::new("--delete", "Choose a directory to forget"));
+            }
+            if words[0] == "tasks" {
+                items.push(Item::new("--kill", "Stop one"));
             }
             if words[0] == "history" {
                 items.push(Item::new("--list", "Show every run, with when and where"));

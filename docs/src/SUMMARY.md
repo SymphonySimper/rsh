@@ -15,7 +15,7 @@
 - [When things fail](errors.md)
 - [Running programs](programs.md)
 - [Paths](paths.md)
-- [Doing things at the same time](tasks.md)
+- [Async and background work](async.md)
 
 # Reference
 

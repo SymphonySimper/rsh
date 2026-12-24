@@ -1143,6 +1143,10 @@ impl<'s> Parser<'s> {
                     return Err(Diag::new(here, "`$` does not work inside `$(...)`")
                         .help("use `{name}` for a variable, or quote it: `'$'`"));
                 }
+                '&' if self.line => {
+                    return Err(Diag::new(here, "`&` only works at the end of a line")
+                        .help("it runs the whole line in the background, after a space; quote it in an argument: `'&'`"));
+                }
                 '&' | ';' | '`' => {
                     return Err(
                         Diag::new(here, format!("`{c}` does not work inside `$(...)`"))

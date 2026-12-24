@@ -181,8 +181,8 @@ fn runs_command_lines() {
     assert_eq!(run("ls src/patt*.rs"), words(&[&["ls", &path]]));
     assert_eq!(run("ls *.nope"), Err("no files match `*.nope`".to_owned()));
     assert_eq!(
-        run("a &"),
-        Err("`&` does not work inside `$(...)`".to_owned())
+        run("a & b"),
+        Err("`&` only works at the end of a line".to_owned())
     );
     assert_eq!(run("a )"), Err("unmatched `)`".to_owned()));
 }
@@ -193,4 +193,43 @@ fn nests_commands_in_arguments() {
     let line = "echo {$(echo 'a b' | cat)?} (x) ; echo two";
     let commands = Session::split(line).expect("valid");
     assert_eq!(commands.len(), 2);
+}
+
+#[test]
+fn hands_variables_to_another_session() {
+    let mut first = Session::default();
+    let out = || Box::new(Output::default());
+    let interrupt = Arc::default();
+    let code = r#"
+        fn twice(n: int) -> int { n * 2 }
+        let text = "a \"b\" \\ \{c\}\n\té";
+        let list: List<str> = [];
+        let maybe = Some(-1.5);
+        let place = path("a b/c");
+        let numbers = ["1", "-2"];
+        struct Point { x: int }
+        let work = Point { x: 1 };
+    "#;
+    let run = |session: &mut Session, code: &str| {
+        let result = session.code(code, out(), &mut Recorder::default(), &interrupt);
+        assert!(matches!(result, Ok(Outcome::Done)), "{result:?}");
+    };
+    run(&mut first, code);
+    let line = "echo {text} {..list} {maybe.unwrap()} {place} {..numbers} {twice(4)}";
+    first.check(line).expect("valid");
+    let source = first.source(line).expect("can be written");
+    let mut commands = Vec::new();
+    let mut second = Session::default();
+    run(&mut second, &source);
+    for session in [&mut first, &mut second] {
+        let mut recorder = Recorder::default();
+        let result = session.command(line, 0, out(), &mut recorder, &interrupt);
+        assert!(matches!(result, Ok((Outcome::Done, _))), "{result:?}");
+        commands.push(recorder.0);
+    }
+    assert_eq!(commands[0], commands[1]);
+    // Only what the line uses.
+    assert!(!first.source("echo hi").expect("nothing").contains("let"));
+    assert_eq!(first.source("echo {work.x}"), Err("work".to_owned()));
+    assert!(first.check("echo {nothing}").is_err());
 }

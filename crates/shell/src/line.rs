@@ -125,6 +125,15 @@ pub fn partial(line: &str) -> Partial {
     now
 }
 
+/// The line without the `&` at its end that runs it in the background.
+pub fn in_background(line: &str) -> Option<&str> {
+    let rest = line.trim_end().strip_suffix('&')?;
+    let command = rest.trim_end();
+    let now = partial(rest);
+    let real = command.len() < rest.len() && now.quote.is_none() && now.code.is_none();
+    (real && !command.is_empty()).then_some(command)
+}
+
 /// Characters that need a `\` before them outside quotes.
 fn is_special(c: char) -> bool {
     c.is_whitespace() || "\"'{}()|<>*$&;`~".contains(c)
@@ -189,6 +198,22 @@ mod tests {
             "/bin/ls",
         ] {
             assert!(!is_code(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn finds_background_lines() {
+        assert_eq!(in_background("make && ./a & "), Some("make && ./a"));
+        for line in [
+            "make",
+            "make &&",
+            "echo a&",
+            "&",
+            " &",
+            "echo 'a &",
+            "echo {a &",
+        ] {
+            assert_eq!(in_background(line), None, "{line}");
         }
     }
 

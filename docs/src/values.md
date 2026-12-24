@@ -24,7 +24,7 @@ Only variables with `mut` can change. The type of a variable is what it starts w
 | `List<T>` | Several values of one type |
 | `Option<T>` | `Some(value)` or `None` |
 | `Result<T>` | `Ok(value)` or `Err(error)` |
-| `Task<T>` | [Work in the background](tasks.md) |
+| `Task<T>` | [Work in the background](async.md) |
 | `fn(T) -> U` | A function |
 
 Numbers are never converted silently: use `.to_float()`, `.to_int()`, or `.parse_int()` for text.

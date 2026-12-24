@@ -497,16 +497,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rsh-jobs"
-version = "0.1.0"
-dependencies = [
- "crossterm",
- "nix 0.32.0",
- "portable-pty",
- "vt100",
-]
-
-[[package]]
 name = "rsh-run"
 version = "0.1.0"
 dependencies = [
@@ -521,11 +511,11 @@ dependencies = [
  "ctrlc",
  "flate2",
  "ignore",
+ "nix 0.32.0",
  "nucleo-matcher",
  "portable-pty",
  "regex-lite",
  "rsh-core",
- "rsh-jobs",
  "unicode-width",
  "vt100",
 ]

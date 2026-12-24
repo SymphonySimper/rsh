@@ -75,9 +75,9 @@ Each of the shell's own commands explains itself with `--help`, and `help` lists
 
 Enter starts a new row while a block is still open, and Alt+Enter always does. Alt+E opens the line in `$VISUAL` or `$EDITOR`. When you close the editor, the text is back on the line, and does not run until you press Enter.
 
-## Leaving programs
+## Running in the background
 
-Ctrl+Z leaves the program that is running, and `fg` returns to it. This works on Windows too, where the program keeps running in the meantime instead of being paused.
+End a line with `&`, and go on working. See [Async and background work](async.md).
 
 ## Configuration
 

@@ -6,6 +6,7 @@ mod dirs;
 mod editor;
 mod files;
 mod finder;
+mod foreground;
 mod history;
 mod later;
 mod line;
@@ -14,6 +15,7 @@ mod prompt;
 mod search;
 mod state;
 mod store;
+mod tasks;
 
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};
@@ -58,6 +60,7 @@ fn main() -> ExitCode {
             print!("{USAGE}");
             return ExitCode::SUCCESS;
         }
+        Some(tasks::FLAG) => return run_task(),
         Some(_) => {
             eprint!("{USAGE}");
             return ExitCode::from(2);
@@ -71,6 +74,32 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Runs a line in the background, for a shell that has sent it.
+fn run_task() -> ExitCode {
+    // Reading the keyboard then fails, where it would otherwise pause.
+    #[cfg(unix)]
+    let _ = foreground::protect_shell();
+    let mut text = String::new();
+    let read = io::Read::read_to_string(&mut io::stdin(), &mut text);
+    let Some((source, line)) = read.ok().and_then(|_| tasks::unpack(&text)) else {
+        eprint!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let mut state = State::new(dirs::data_dir(), Arc::default());
+    state.attended = false;
+    let mut shell = Shell {
+        session: Session::default(),
+        state,
+        completer: Completer::default(),
+        status: 0,
+    };
+    shell.run_code(source, "input");
+    if shell.status == 0 {
+        shell.run_commands(line);
+    }
+    std::process::exit(shell.state.exit.unwrap_or(shell.status))
 }
 
 fn run() -> io::Result<i32> {
@@ -88,7 +117,7 @@ fn run() -> io::Result<i32> {
     }
     // Before any thread starts, as threads copy this.
     #[cfg(unix)]
-    rsh_jobs::native::protect_shell()?;
+    foreground::protect_shell()?;
     let interrupt = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&interrupt);
     ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed)).map_err(io::Error::other)?;
@@ -105,7 +134,6 @@ fn run() -> io::Result<i32> {
     // What the next line starts with.
     let mut line = String::new();
     loop {
-        shell.state.report_ended();
         if let Some(status) = shell.state.exit {
             shell.state.later.finish();
             return Ok(status);
@@ -116,8 +144,10 @@ fn run() -> io::Result<i32> {
         for message in shell.session.failed_tasks() {
             eprintln!("error: in a task: {message}");
         }
+        for message in shell.state.tasks.news() {
+            println!("{message}");
+        }
         fresh_row()?;
-        shell.state.prepare();
         let format = shell.session.env().get(prompt::VARIABLE).cloned();
         let format = format.or_else(|| std::env::var(prompt::VARIABLE).ok());
         let mut prompt = Prompt::new(format.as_deref(), shell.status);
@@ -181,6 +211,10 @@ impl Shell {
     fn run_line(&mut self, line: &str) {
         self.state.interrupt.store(false, Ordering::Relaxed);
         self.state.last = self.status;
+        if let Some(line) = line::in_background(line) {
+            self.status = self.start_task(line);
+            return;
+        }
         let before = std::env::current_dir().ok();
         if line::is_code(line, |name| self.session.is_variable(name)) {
             self.run_code(line, "input");
@@ -190,6 +224,40 @@ impl Shell {
         self.state.moved(before);
         if line.trim_start().starts_with("learn") {
             self.completer.forget();
+        }
+    }
+
+    /// Runs a line in the background. What can be wrong with it is said now.
+    fn start_task(&mut self, line: &str) -> i32 {
+        if line::is_code(line, |name| self.session.is_variable(name)) {
+            eprintln!("error: `&` is for commands: run code with `spawn(|| ...)`");
+            return NOT_VALID;
+        }
+        if let Err(rejected) = self.session.check(line) {
+            return reject(&rejected, "input", line);
+        }
+        let source = match self.session.source(line) {
+            Ok(source) => source,
+            Err(name) => {
+                eprintln!(
+                    "error: `{name}` cannot be used in the background, only text, numbers and lists"
+                );
+                return NOT_VALID;
+            }
+        };
+        let started = std::env::current_dir().and_then(|dir| {
+            let env = self.session.env();
+            self.state.tasks.start(line, &source, dir, env)
+        });
+        match started {
+            Ok(id) => {
+                println!("[{id}] {line}");
+                0
+            }
+            Err(e) => {
+                eprintln!("error: cannot start it: {}", rsh_core::reason(&e));
+                1
+            }
         }
     }
 
@@ -339,6 +407,7 @@ impl editor::Helper for Shell {
         if line::is_code(line, |name| self.session.is_variable(name)) {
             Session::is_incomplete(line)
         } else {
+            let line = line::in_background(line).unwrap_or(line);
             Session::split(line).is_err_and(|rejected| rejected.incomplete)
         }
     }

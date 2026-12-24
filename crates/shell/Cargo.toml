@@ -15,8 +15,10 @@ ignore = "0.4"
 nucleo-matcher = "0.3"
 regex-lite = "0.1"
 rsh-core = { path = "../core" }
-rsh-jobs = { path = "../jobs" }
 unicode-width = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.32", features = ["process", "signal", "term"] }
 
 [dev-dependencies]
 portable-pty = "0.9"

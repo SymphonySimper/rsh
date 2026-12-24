@@ -24,9 +24,9 @@ struct Terminal {
 
 impl Terminal {
     /// Starts the shell in a new directory with nothing remembered.
-    fn new(name: &str, use_pty: bool) -> Self {
+    fn new(name: &str) -> Self {
         let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("rsh-{name}-{use_pty}-{id}"));
+        let dir = std::env::temp_dir().join(format!("rsh-{name}-{id}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("home/projects/alpha")).expect("directories");
         fs::create_dir_all(dir.join("home/projects/beta")).expect("directories");
@@ -51,9 +51,6 @@ impl Terminal {
         command.env("EDITOR", "sed -i s/draft/final/");
         command.env_remove("VISUAL");
         command.env_remove("XDG_CONFIG_HOME");
-        if use_pty {
-            command.env("RSH_PTY", "1");
-        }
         command.env_remove("RSH_PROMPT");
         let child = pair.slave.spawn_command(command).expect("the shell");
         let mut output = pair.master.try_clone_reader().expect("output");
@@ -144,36 +141,29 @@ impl Drop for Terminal {
     }
 }
 
-fn both(name: &str, test: impl Fn(&Terminal)) {
-    for use_pty in [false, true] {
-        test(&Terminal::new(name, use_pty));
-    }
-}
-
 #[test]
 fn runs_code_and_commands() {
-    both("mixed", |t| {
-        assert_eq!(t.run("double(base)"), "42");
-        assert_eq!(t.run("let name = \"a b\";"), "");
-        assert_eq!(t.run("echo {name}! {double(4)}"), "a b! 8");
-        assert_eq!(t.run("printf '%s|' {name} x"), "a b|x|¬");
-        assert_eq!(t.run("cat notes.txt | search t | tr a-z A-Z"), "TWO\nTHREE");
-        assert_eq!(
-            t.run("sort -r < notes.txt > out.txt && cat out.txt"),
-            "two\nthree\none"
-        );
-        assert_eq!(t.run("false || echo no && echo yes"), "no\nyes");
-        assert_eq!(t.run("false && echo no; echo done"), "done");
-        assert_eq!(t.run("yes | head -n 2"), "y\ny");
-        assert_eq!(t.run("ls *.txt"), "notes.txt  out.txt");
-        assert_eq!(t.run("nope"), "error: program `nope` not found");
-        assert!(t.run("x = 1").contains("let name = value;"));
-    });
+    let t = Terminal::new("mixed");
+    assert_eq!(t.run("double(base)"), "42");
+    assert_eq!(t.run("let name = \"a b\";"), "");
+    assert_eq!(t.run("echo {name}! {double(4)}"), "a b! 8");
+    assert_eq!(t.run("printf '%s|' {name} x"), "a b|x|¬");
+    assert_eq!(t.run("cat notes.txt | search t | tr a-z A-Z"), "TWO\nTHREE");
+    assert_eq!(
+        t.run("sort -r < notes.txt > out.txt && cat out.txt"),
+        "two\nthree\none"
+    );
+    assert_eq!(t.run("false || echo no && echo yes"), "no\nyes");
+    assert_eq!(t.run("false && echo no; echo done"), "done");
+    assert_eq!(t.run("yes | head -n 2"), "y\ny");
+    assert_eq!(t.run("ls *.txt"), "notes.txt  out.txt");
+    assert_eq!(t.run("nope"), "error: program `nope` not found");
+    assert!(t.run("x = 1").contains("let name = value;"));
 }
 
 #[test]
 fn edits_lines() {
-    let t = Terminal::new("edit", false);
+    let t = Terminal::new("edit");
     // Moves by word, deletes, and types in the middle.
     assert_eq!(
         t.run("echo one three\x1bbtwo \x05 four"),
@@ -210,7 +200,7 @@ fn edits_lines() {
 
 #[test]
 fn completes() {
-    let t = Terminal::new("complete", false);
+    let t = Terminal::new("complete");
     let page = ".SH OPTIONS\n.TP\n.B \\-\\-loud\nMake noise.\n.TP\n.B \\-\\-long\nTake time.\n";
     fs::create_dir_all(t.dir.join("man/man1")).expect("directory");
     fs::write(t.dir.join("man/man1/printf.1"), page).expect("page");
@@ -235,7 +225,7 @@ fn completes() {
 
 #[test]
 fn moves_between_directories() {
-    let t = Terminal::new("dirs", false);
+    let t = Terminal::new("dirs");
     t.run("cd projects/alpha");
     assert!(t.run("pwd").ends_with("projects/alpha"));
     t.run("cd ../beta");
@@ -273,26 +263,48 @@ fn moves_between_directories() {
 
 #[test]
 fn enter_alone_gives_a_prompt() {
-    let t = Terminal::new("enter", false);
+    let t = Terminal::new("enter");
     assert_eq!(t.run(""), "");
     assert_eq!(t.run("echo hi"), "hi");
 }
 
 #[test]
-fn follows_the_prompt_format() {
-    let t = Terminal::new("prompt", false);
-    t.send("\x0cset_env(\"RSH_PROMPT\", \"path status $\")\r");
-    t.until("one row", |s| s.ends_with("\n~ $"));
-    t.send("\x0cfalse\r");
-    t.until("the status", |s| s == "~ $ false\n~ 1 $");
-    t.send("abc\x1b[D\x1b[DX");
-    t.until("the text", |s| s.ends_with("~ 1 $ aXbc"));
+fn runs_lines_in_the_background() {
+    let t = Terminal::new("tasks");
+    t.run("let name = \"a b\";");
+    // The prompt is back at once, and the line keeps its directory.
+    t.run("cd projects");
+    let started = t.run("sleep 0.4 && ls && echo got {name} && false &");
+    assert!(started.starts_with("[1] sleep 0.4 &&"), "{started}");
+    t.run("cd");
+    assert!(t.run("tasks").starts_with("[1] running for 0."));
+    std::thread::sleep(Duration::from_millis(600));
+    let news = t.run("");
+    assert!(news.contains("[1] failed with status 1 after 0."), "{news}");
+    let output = t.run("tasks 1");
+    assert!(
+        output.starts_with("alpha\nbeta\ngot a b\nerror: "),
+        "{output}"
+    );
+    assert_eq!(t.run("status"), "0");
+    // Stopping one stops the programs in it.
+    t.run("sleep 77.7 | cat &");
+    std::thread::sleep(Duration::from_millis(200));
+    t.run("tasks -k 2");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(t.run("tasks").contains("[2] stopped after"));
+    assert_eq!(t.run("ps -eo args | search -F 'sleep 77.7'"), "");
+    // They cannot take the keyboard, and mistakes are found before.
+    assert!(t.run("echo {nothing} &").contains("nothing"));
+    t.run("ls | pick &");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(t.run("tasks 3").contains("needs the keyboard"));
 }
 
 /// Files that never answer stand in for a network drive that hangs.
 #[test]
 fn never_waits_for_a_drive() {
-    let t = Terminal::new("hangs", false);
+    let t = Terminal::new("hangs");
     t.run("mkdir projects/.git");
     t.run("mkfifo projects/.git/HEAD projects/.git/packed-refs");
     let start = Instant::now();
@@ -307,86 +319,84 @@ fn never_waits_for_a_drive() {
 }
 
 #[test]
-fn leaves_programs_and_returns() {
-    both("jobs", |t| {
-        t.send("\x15\x0c");
-        t.send("cat\r");
-        // What arrives with the line itself belongs to the next prompt.
-        std::thread::sleep(Duration::from_millis(200));
-        t.send("hello\r");
-        t.until("hello twice", |s| s.matches("hello").count() >= 2);
-        t.send("\x1a");
-        t.wait("(`fg` brings it back)");
-        assert!(t.run("jobs").contains("[1]"));
-        assert_eq!(t.run("echo still here"), "still here");
-        t.send("\x0cfg\r");
-        std::thread::sleep(Duration::from_millis(200));
-        t.send("again\r");
-        t.until("again twice", |s| s.matches("again").count() >= 2);
-        t.send("\x04");
-        t.until("the prompt", |s| s.ends_with("\n>"));
-        assert_eq!(t.run("jobs"), "");
-    });
+fn never_leaves_a_paused_program_behind() {
+    let t = Terminal::new("paused");
+    t.send("\x15\x0ccat\r");
+    std::thread::sleep(Duration::from_millis(200));
+    t.send("\x1a");
+    std::thread::sleep(Duration::from_millis(100));
+    t.send("still here\r");
+    t.until("an answer", |s| s.matches("still here").count() >= 2);
+    t.send("\x04");
+    t.until("the prompt", |s| s.ends_with("\n>"));
+}
+
+#[test]
+fn follows_the_prompt_format() {
+    let t = Terminal::new("prompt");
+    t.send("\x0cset_env(\"RSH_PROMPT\", \"path status $\")\r");
+    t.until("one row", |s| s.ends_with("\n~ $"));
+    t.send("\x0cfalse\r");
+    t.until("the status", |s| s == "~ $ false\n~ 1 $");
+    t.send("abc\x1b[D\x1b[DX");
+    t.until("the text", |s| s.ends_with("~ 1 $ aXbc"));
 }
 
 #[test]
 fn ctrl_c_stops_programs_and_loops() {
-    both("stop", |t| {
-        for line in ["sleep 60", "loop {}", "cat"] {
-            t.send("\x15\x0c");
-            t.send(line);
-            t.send("\r");
-            std::thread::sleep(Duration::from_millis(150));
-            t.send("\x03");
-            t.until("the prompt", |s| {
-                s.ends_with("\n>") && s.lines().count() > 2
-            });
-        }
-        assert_eq!(t.run("echo alive"), "alive");
-    });
+    let t = Terminal::new("stop");
+    for line in ["sleep 60", "loop {}", "cat"] {
+        t.send("\x15\x0c");
+        t.send(line);
+        t.send("\r");
+        std::thread::sleep(Duration::from_millis(150));
+        t.send("\x03");
+        t.until("the prompt", |s| {
+            s.ends_with("\n>") && s.lines().count() > 2
+        });
+    }
+    assert_eq!(t.run("echo alive"), "alive");
 }
 
 #[test]
 fn finds() {
-    both("find", |t| {
-        // A file, then a directory.
-        assert_eq!(t.run("cat \x14notes\r"), "one\ntwo\nthree");
-        t.send("\x15\x0c\x1bcbeta\r");
-        t.until("the directory", |s| s == "~/projects/beta\n>");
-        t.run("cd");
-        // Escape changes nothing.
-        t.send("\x15\x0ctac \x14");
-        t.wait("notes.txt");
-        t.send("\x1b");
-        t.until("only the line", |s| s == "~\n> tac");
-    });
+    let t = Terminal::new("find");
+    // A file, then a directory.
+    assert_eq!(t.run("cat \x14notes\r"), "one\ntwo\nthree");
+    t.send("\x15\x0c\x1bcbeta\r");
+    t.until("the directory", |s| s == "~/projects/beta\n>");
+    t.run("cd");
+    // Escape changes nothing.
+    t.send("\x15\x0ctac \x14");
+    t.wait("notes.txt");
+    t.send("\x1b");
+    t.until("only the line", |s| s == "~\n> tac");
 }
 
 #[test]
 fn picks_in_pipes() {
-    both("pick", |t| {
-        for line in [
-            "printf 'red\\ngreen\\nblue\\n' | pick",
-            "echo {$(printf 'red\\ngreen\\nblue\\n' | pick)?}",
-            "printf 'red\\ngreen\\nblue\\n' | pick | cat",
-        ] {
-            t.send("\x15\x0c");
-            t.until("empty screen", |s| s == "~\n>");
-            t.send(line);
-            t.send("\r");
-            t.wait("3/3");
-            t.send("gre");
-            t.wait("1/3");
-            t.send("\r");
-            t.until("the choice", |s| s.ends_with("\ngreen\n~\n>"));
-        }
-        assert_eq!(t.run("echo {$(ls notes.txt)?}"), "notes.txt");
-    });
+    let t = Terminal::new("pick");
+    for line in [
+        "printf 'red\\ngreen\\nblue\\n' | pick",
+        "echo {$(printf 'red\\ngreen\\nblue\\n' | pick)?}",
+        "printf 'red\\ngreen\\nblue\\n' | pick | cat",
+    ] {
+        t.send("\x15\x0c");
+        t.until("empty screen", |s| s == "~\n>");
+        t.send(line);
+        t.send("\r");
+        t.wait("3/3");
+        t.send("gre");
+        t.wait("1/3");
+        t.send("\r");
+        t.until("the choice", |s| s.ends_with("\ngreen\n~\n>"));
+    }
+    assert_eq!(t.run("echo {$(ls notes.txt)?}"), "notes.txt");
 }
 
 #[test]
 fn edits_in_an_editor() {
-    let t = Terminal::new("editor", false);
+    let t = Terminal::new("editor");
     assert_eq!(t.run("echo a draft\x1be; echo b"), "a final\nb");
     let left = fs::read_dir(t.dir.join("data"))
         .expect("directory")
@@ -402,7 +412,7 @@ fn edits_in_an_editor() {
 
 #[test]
 fn shows_the_branch() {
-    let t = Terminal::new("branch", false);
+    let t = Terminal::new("branch");
     fs::create_dir(t.dir.join("home/projects/.git")).expect("directory");
     fs::write(
         t.dir.join("home/projects/.git/HEAD"),

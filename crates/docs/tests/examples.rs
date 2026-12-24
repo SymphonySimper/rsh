@@ -126,7 +126,9 @@ fn cheat_sheet_is_right() {
         for code in rsh.replace('\0', "|").split('`').skip(1).step_by(2) {
             count += 1;
             if at_prompt {
-                let command = Session::split(code).is_ok();
+                // The shell takes the `&` off before `core` sees the line.
+                let line = code.strip_suffix(" &").unwrap_or(code);
+                let command = Session::split(line).is_ok();
                 assert!(
                     command || mistakes(&format!("{code};")).is_empty(),
                     "{code}"

@@ -69,5 +69,5 @@ hello world
 - **Suggestions**: earlier lines appear faint and in italics as you type; Right takes them. Lines that start with a space are not kept.
 - **`z`**: `cd` remembers where you go, and `z proj api` goes back by parts of the name. `z --list` shows them, and `z -d` forgets one.
 - **Built in**, so that no program has to start: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `search`, `replace` and more. `help` lists them.
-- **Ctrl+Z** leaves a program and `fg` returns to it, on Windows too. There, it keeps running instead of being paused.
+- **Background**: end a line with `&` and go on working. The next prompt says how it went, `tasks 1` shows its output and `tasks -k 1` stops it.
 - `~/.config/rsh/config.rsh` (`%APPDATA%\rsh\config.rsh` on Windows) runs at the start: define functions there.

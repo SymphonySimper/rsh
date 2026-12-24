@@ -23,7 +23,7 @@ pub struct Step {
 }
 
 /// Runs commands in place of the usual way. The interactive shell needs this
-/// for its own commands and for Ctrl+Z.
+/// for its own commands, and to give programs the terminal.
 pub trait Host {
     /// Returns the output if `capture` is set, and else shows it.
     fn run(
