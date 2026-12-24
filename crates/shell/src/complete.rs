@@ -169,14 +169,17 @@ impl Completer {
         }
         match program.as_str() {
             "cd" => return paths(word, true),
-            "mark" if args.len() == 1 => return paths(word, true),
             "z" => {
-                let terms: Vec<String> = args.iter().cloned().chain([word.to_owned()]).collect();
+                let terms: Vec<String> = args
+                    .iter()
+                    .filter(|arg| !arg.starts_with('-'))
+                    .cloned()
+                    .chain([word.to_owned()])
+                    .collect();
                 let here = std::env::current_dir().unwrap_or_default();
                 let dirs = state.known_dirs();
                 let known = matching(&dirs, &terms, &here).into_iter().take(20);
-                let known =
-                    known.map(|dir| Item::new(&dir.path, dir.name.as_deref().unwrap_or_default()));
+                let known = known.map(|dir| Item::new(&dir.path, ""));
                 let mut items = if args.is_empty() {
                     paths(word, true)
                 } else {
@@ -184,13 +187,6 @@ impl Completer {
                 };
                 items.extend(known);
                 return items;
-            }
-            "unmark" => {
-                let dirs = state.known_dirs();
-                let marks = dirs
-                    .iter()
-                    .filter_map(|dir| Some(Item::new(dir.name.as_ref()?, &dir.path)));
-                return select(marks.collect(), word);
             }
             "fg" | "bg" => {
                 let jobs = state.job_ids().map(|(id, name)| Item::new(&id, &name));
@@ -267,7 +263,8 @@ impl Completer {
         if COMMANDS.iter().any(|(name, ..)| *name == words[0]) {
             let mut items = vec![Item::new("--help", "Show how to use it")];
             if words[0] == "z" {
-                items.push(Item::new("--list", "List directories, best first"));
+                items.push(Item::new("--list", "List the directories, best first"));
+                items.push(Item::new("--delete", "Choose a directory to forget"));
             }
             return items;
         }

@@ -181,7 +181,17 @@ impl State {
                     return self.own("cd", args, env);
                 };
                 if args.len() == 1 && (first == "-" || std::path::Path::new(first).is_dir()) {
-                    return self.own("cd", args, env);
+                    let before = std::env::current_dir().ok();
+                    self.own("cd", args, env)?;
+                    // Going somewhere else remembers it, but `z .` does not.
+                    let here = std::env::current_dir().ok();
+                    return match here.filter(|here| Some(here) == before.as_ref()) {
+                        Some(here) => self.dirs.add(&here).map_err(dirs_failed),
+                        None => Ok(()),
+                    };
+                }
+                if matches!(first, "-d" | "--delete") {
+                    return self.forget(&args[1..]);
                 }
                 if let Some(option) = args.iter().find(|arg| arg.starts_with('-')) {
                     return bad(format!(
@@ -195,27 +205,9 @@ impl State {
                         go(dir.into())
                     }
                     Ok(None) => Err((format!("no directory matches `{}`", args.join(" ")), 1)),
-                    Err(e) => Err(files::fail("read", "the list of directories", &e)),
+                    Err(e) => Err(dirs_failed(e)),
                 }
             }
-            "mark" => {
-                let (Some(name), true) = (first, args.len() <= 2) else {
-                    return bad("usage: mark <name> [dir]".to_owned());
-                };
-                let dir = args.get(1).map_or(".", String::as_str);
-                let full = std::path::absolute(dir).map_err(|e| files::fail("find", dir, &e))?;
-                // Leaves out the `.` of `mark here .`.
-                let full: PathBuf = full.components().collect();
-                if !full.is_dir() {
-                    return Err((format!("`{dir}` is not a directory"), 1));
-                }
-                self.dirs.mark(&full, name).map_err(|e| (e.to_string(), 1))
-            }
-            "unmark" => match self.dirs.unmark(first.unwrap_or_default()) {
-                Ok(true) => Ok(()),
-                Ok(false) => Err(("there is no such mark".to_owned(), 1)),
-                Err(e) => Err((e.to_string(), 1)),
-            },
             "fg" | "bg" => {
                 let id = first.map(|id| id.trim_start_matches('%'));
                 let at = match id {
@@ -254,6 +246,30 @@ impl State {
             }
             _ => Err((format!("`{name}` is not a command"), 127)),
         }
+    }
+
+    /// Takes a directory off the list of `z`, asking which one unless it is
+    /// written out.
+    fn forget(&self, words: &[String]) -> Result<(), Failed> {
+        let dirs = self.dirs.load();
+        let known = |path: &String| dirs.iter().any(|dir| dir.path == *path);
+        let path = match words {
+            [path] if known(path) => path.clone(),
+            _ => {
+                if dirs.is_empty() {
+                    return Err(("`z` does not know any directories yet".to_owned(), 1));
+                }
+                // All of them, wherever the shell is, and those that are gone.
+                let sorted = matching(&dirs, &[], std::path::Path::new(""));
+                let items = sorted.into_iter().map(|dir| dir.path.clone()).collect();
+                let items = finder::from_list(items);
+                choose("Forget a directory", items, &words.join(" "))?
+                    .ok_or((String::new(), 130))?
+            }
+        };
+        self.dirs.remove(&path).map_err(dirs_failed)?;
+        println!("forgot {path}");
+        Ok(())
     }
 
     fn background(&mut self, at: usize) -> Result<(), Failed> {
@@ -328,13 +344,6 @@ impl State {
                 for job in &self.jobs {
                     let state = if job.paused { "paused " } else { "running" };
                     out += &format!("[{}] {state} {}\n", job.id, job.name);
-                }
-            }
-            "marks" => {
-                for dir in self.known_dirs() {
-                    if let Some(name) = &dir.name {
-                        out += &format!("{name:<12} {}\n", dir.path);
-                    }
                 }
             }
             "history" => out.clone_from(&self.history),
@@ -764,6 +773,10 @@ fn safe_for_pty(command: &Command, args: &[String]) -> bool {
     let safe = |c: char| c.is_alphanumeric() || "-_./\\:=@+,".contains(c);
     args.iter()
         .all(|arg| !arg.is_empty() && arg.chars().all(safe))
+}
+
+fn dirs_failed(e: io::Error) -> Failed {
+    files::fail("update", "the list of directories", &e)
 }
 
 fn choose(

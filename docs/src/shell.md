@@ -43,7 +43,11 @@ Several words must all match. `'word` matches exactly, `^word` at the start, `wo
 
 ## Going places
 
-`cd` remembers where you have been, and `z` goes back by parts of the name: `z proj api`. `mark work` gives the current directory a name for `z work`. `z --list` shows the directories it knows, best first, and `z --list | pick` lets you look through them.
+`cd` remembers where you have been, and `z` goes back by parts of the name: `z proj api`. `z` with the path of a directory goes there and remembers it too, and `z .` remembers the one you are in.
+
+`z --list` shows the directories it knows, best first. `z -d` opens the finder to choose one to forget, and `z -d old` starts with those that match `old`.
+
+They are kept in `dirs.txt`, and earlier lines in `history.txt`. Both are plain text, in `~/.local/share/rsh`, or in `%LOCALAPPDATA%\rsh` on Windows.
 
 Each of the shell's own commands explains itself with `--help`, and `help` lists them all.
 

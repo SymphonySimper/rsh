@@ -1,7 +1,7 @@
 //! Directories the shell remembers, for `z`.
 //!
-//! `cd` records every directory it enters. `mark` gives one a name, which `z`
-//! tries first. The file has a line for each: visits, time, name and path.
+//! `cd` and `z` record every directory they enter. The file has a line for
+//! each: visits, the time of the last one, and the path.
 
 use std::fs;
 use std::io;
@@ -17,7 +17,6 @@ const LIMIT: usize = 1000;
 pub struct Dir {
     visits: u32,
     last: u64,
-    pub name: Option<String>,
     pub path: String,
 }
 
@@ -60,13 +59,12 @@ impl Dirs {
     fn save(&self, dirs: &mut Vec<Dir>) -> io::Result<()> {
         if dirs.len() > LIMIT {
             let now = now();
-            dirs.sort_by_key(|d| (d.name.is_none(), std::cmp::Reverse(score(d, now))));
+            dirs.sort_by_key(|d| std::cmp::Reverse(score(d, now)));
             dirs.truncate(LIMIT);
         }
         let mut text = String::new();
         for dir in dirs {
-            let name = dir.name.as_deref().unwrap_or_default();
-            text += &format!("{}\t{}\t{name}\t{}\n", dir.visits, dir.last, dir.path);
+            text += &format!("{}\t{}\t{}\n", dir.visits, dir.last, dir.path);
         }
         if let Some(parent) = self.file.parent() {
             fs::create_dir_all(parent)?;
@@ -87,7 +85,6 @@ impl Dirs {
             dirs.push(Dir {
                 visits: 0,
                 last: 0,
-                name: None,
                 path: path.to_owned(),
             });
             dirs.len() - 1
@@ -103,23 +100,18 @@ impl Dirs {
         })
     }
 
-    pub fn mark(&self, path: &Path, name: &str) -> io::Result<()> {
-        if name.is_empty() || name.contains(char::is_whitespace) || name.contains(['/', '\\']) {
-            return Err(io::Error::other("a mark is one word, without slashes"));
+    /// Remembers a directory, unless it is known already.
+    pub fn add(&self, path: &Path) -> io::Result<()> {
+        if self.load().iter().any(|dir| Path::new(&dir.path) == path) {
+            return Ok(());
         }
-        self.unmark(name)?;
-        self.update(path, |dir| dir.name = Some(name.to_owned()))
+        self.visit(path)
     }
 
-    /// Returns whether there was such a mark.
-    pub fn unmark(&self, name: &str) -> io::Result<bool> {
+    pub fn remove(&self, path: &str) -> io::Result<()> {
         let mut dirs = self.load();
-        let Some(dir) = dirs.iter_mut().find(|d| d.name.as_deref() == Some(name)) else {
-            return Ok(false);
-        };
-        dir.name = None;
-        self.save(&mut dirs)?;
-        Ok(true)
+        dirs.retain(|dir| dir.path != path);
+        self.save(&mut dirs)
     }
 
     /// Finds the best directory for some terms, forgetting any that are gone.
@@ -149,18 +141,10 @@ pub fn matching<'a>(dirs: &'a [Dir], terms: &[String], here: &Path) -> Vec<&'a D
     let mut found: Vec<_> = dirs
         .iter()
         .filter_map(|dir| {
-            let marked = match (dir.name.as_deref(), terms.as_slice()) {
-                (Some(name), [term]) => name.to_lowercase() == *term,
-                _ => false,
-            };
             let path = dir.path.to_lowercase();
             let mut from = 0;
             for term in &terms {
-                match path[from..].find(term.as_str()) {
-                    Some(at) => from += at + term.len(),
-                    None if marked => break,
-                    None => return None,
-                }
+                from += path[from..].find(term.as_str())? + term.len();
             }
             // `z src` means a directory called that, not one somewhere in it.
             let last = path.rsplit(['/', '\\']).next().unwrap_or_default();
@@ -169,7 +153,7 @@ pub fn matching<'a>(dirs: &'a [Dir], terms: &[String], here: &Path) -> Vec<&'a D
                 .is_some_and(|term| last.contains(term.as_str()));
             // Going where you already are is never what you want.
             let elsewhere = Path::new(&dir.path) != here;
-            Some(((marked, elsewhere, ends, score(dir, now)), dir))
+            Some(((elsewhere, ends, score(dir, now)), dir))
         })
         .collect();
     found.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
@@ -188,12 +172,13 @@ fn score(dir: &Dir, now: u64) -> u64 {
 }
 
 fn parse(line: &str) -> Option<Dir> {
-    let mut parts = line.splitn(4, '\t');
+    // Files from before had a name in front of the path.
+    let (numbers, path) = line.rsplit_once('\t')?;
+    let mut numbers = numbers.split('\t');
     Some(Dir {
-        visits: parts.next()?.parse().ok()?,
-        last: parts.next()?.parse().ok()?,
-        name: parts.next().filter(|n| !n.is_empty()).map(str::to_owned),
-        path: parts.next()?.to_owned(),
+        visits: numbers.next()?.parse().ok()?,
+        last: numbers.next()?.parse().ok()?,
+        path: path.to_owned(),
     })
 }
 
@@ -206,17 +191,16 @@ fn now() -> u64 {
 mod tests {
     use super::*;
 
-    fn dir(visits: u32, name: &str, path: &str) -> Dir {
-        parse(&format!("{visits}\t0\t{name}\t{path}")).expect("valid")
+    fn dir(visits: u32, path: &str) -> Dir {
+        parse(&format!("{visits}\t0\t{path}")).expect("valid")
     }
 
     #[test]
     fn ranks_matches() {
         let dirs = [
-            dir(9, "", "/home/me/src/old"),
-            dir(2, "", "/home/me/src"),
-            dir(1, "old", "/srv/archive"),
-            dir(5, "", "/home/me/Work/api"),
+            dir(9, "/home/me/src/old"),
+            dir(2, "/home/me/src"),
+            dir(5, "/home/me/Work/api"),
         ];
         let find = |terms: &str| {
             let terms: Vec<String> = terms.split(' ').map(str::to_owned).collect();
@@ -224,8 +208,14 @@ mod tests {
             found.first().map(|d| d.path.as_str())
         };
         assert_eq!(find("src"), Some("/home/me/src"));
-        assert_eq!(find("old"), Some("/srv/archive"));
+        assert_eq!(find("old"), Some("/home/me/src/old"));
         assert_eq!(find("work api"), Some("/home/me/Work/api"));
         assert_eq!(find("api work"), None);
+    }
+
+    #[test]
+    fn reads_older_files() {
+        let old = parse("2\t7\twork\t/srv/a b").expect("valid");
+        assert_eq!(Some(old), parse("2\t7\t/srv/a b"));
     }
 }

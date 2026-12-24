@@ -2,7 +2,7 @@
 //! documentation.
 
 /// Name, usage and description of commands that act on the shell itself.
-pub const COMMANDS: [(&str, &str, &str); 14] = [
+pub const COMMANDS: [(&str, &str, &str); 11] = [
     (
         "cd",
         "[dir]",
@@ -10,12 +10,9 @@ pub const COMMANDS: [(&str, &str, &str); 14] = [
     ),
     (
         "z",
-        "[-l] <words>",
-        "Go to a directory you have been to, by part of its name. -l: list them, best first",
+        "[-l | -d] <dir or words>",
+        "Go to a directory and remember it, or to one it remembers, by parts of its name. -l: list them, best first, -d: choose one to forget",
     ),
-    ("mark", "<name> [dir]", "Name a directory for `z`"),
-    ("unmark", "<name>", "Remove such a name"),
-    ("marks", "", "Show named directories"),
     ("jobs", "", "Show programs left with Ctrl+Z"),
     ("fg", "[number]", "Bring a program back"),
     (

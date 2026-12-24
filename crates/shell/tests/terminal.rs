@@ -240,8 +240,7 @@ fn moves_between_directories() {
     t.run("cd");
     assert!(t.run("z bet").ends_with("projects/beta"));
     assert!(t.run("pwd").ends_with("projects/beta"));
-    t.run("mark work ~/projects/alpha");
-    t.run("z work");
+    t.run("z ~/projects/alpha");
     assert!(t.run("pwd").ends_with("projects/alpha"));
     assert_eq!(t.run("z nowhere"), "error: no directory matches `nowhere`");
     let list = t.run("z --list proj");
@@ -250,9 +249,22 @@ fn moves_between_directories() {
         t.run("z -l bet | search -F projects")
             .ends_with("projects/beta")
     );
-    assert!(t.run("z --help").starts_with("z [-l] <words>"));
+    assert!(t.run("z --help").starts_with("z [-l | -d]"));
     assert!(t.run("cd --help").starts_with("cd [dir]"));
     assert!(t.run("z --nope").contains("does not know the option"));
+    // Forgets the one that is chosen, and `z .` remembers it again.
+    t.send("\x15\x0cz -d alph\r");
+    t.wait("Forget a directory");
+    t.wait("1/");
+    t.send("\r");
+    t.until("the answer", |s| {
+        s.contains("forgot /") && s.ends_with("\n>")
+    });
+    assert!(t.run("z -l alpha").contains("no directory matches"));
+    t.run("z .");
+    assert!(t.run("z -l alpha").ends_with("projects/alpha"));
+    let path = t.run("z -l beta");
+    assert_eq!(t.run(&format!("z -d {path}")), format!("forgot {path}"));
 }
 
 #[test]
