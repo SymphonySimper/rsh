@@ -21,7 +21,8 @@ pub fn os() -> &'static str {
 
 /// Which Linux this is, as in `nixos`.
 pub fn distro() -> Option<String> {
-    release("ID")
+    // In Wine, the file is there too.
+    release("ID").filter(|_| os() == "linux")
 }
 
 /// The version of the system. Some, such as Arch, have none.
