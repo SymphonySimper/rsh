@@ -14,6 +14,7 @@ mod diag;
 mod entry;
 pub mod files;
 mod glob;
+mod ids;
 mod launch;
 mod lexer;
 mod parser;

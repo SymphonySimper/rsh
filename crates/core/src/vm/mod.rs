@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::bytecode::{Builtin, Op, Program};
+use crate::bytecode::{Op, Program};
 use crate::commands::Host;
+use crate::ids::Builtin;
 use crate::prompt::{Canvas, Painter, Shell};
 use crate::tasks::{Output, Task};
 use crate::value::{Closure, Data, Failure, Value};

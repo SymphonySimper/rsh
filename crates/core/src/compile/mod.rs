@@ -22,9 +22,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::ast::{Block, Script};
-use crate::bytecode::{Builtin, Code, CommandPlan, Func, Op, Program, Reg, Shape, Variable};
+use crate::bytecode::{Code, CommandPlan, Func, Op, Program, Reg, Shape, Variable};
 use crate::diag::{Diag, Span};
 use crate::entry::Entry;
+use crate::ids::Builtin;
 use crate::signatures;
 use crate::types::{Type, Unifier};
 use crate::value::Value;

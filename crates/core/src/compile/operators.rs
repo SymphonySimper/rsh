@@ -1,8 +1,9 @@
 //! Operators, including `/` for paths and `?`.
 
 use crate::ast::{BinOp, Expr, ExprKind, StrPart};
-use crate::bytecode::{Builtin, Op, Reg};
+use crate::bytecode::{Op, Reg};
 use crate::diag::{Diag, Span};
+use crate::ids::Builtin;
 use crate::types::Type;
 
 use super::Compiler;

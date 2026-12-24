@@ -1,6 +1,6 @@
 //! The types of built-in functions and methods.
 
-use crate::bytecode::Builtin as B;
+use crate::ids::Builtin as B;
 use crate::types::{Type, Unifier};
 
 pub struct Signature {

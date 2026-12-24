@@ -1,8 +1,9 @@
 //! Calls of functions, methods and closures.
 
 use crate::ast::{Expr, ExprKind, Name, Param};
-use crate::bytecode::{Builtin, Op, Reg};
+use crate::bytecode::{Op, Reg};
 use crate::diag::{Diag, Span};
+use crate::ids::Builtin;
 use crate::signatures;
 use crate::types::Type;
 

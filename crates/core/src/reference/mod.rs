@@ -178,7 +178,7 @@ fn signature(owner: &str, name: &str, types: &mut Unifier) -> Option<Signature> 
             "append" => (vec![recv], Type::Unit),
             _ => return None,
         };
-        let id = crate::bytecode::Builtin::Print;
+        let id = crate::ids::Builtin::Print;
         Some(Signature { params, ret, id })
     })
 }

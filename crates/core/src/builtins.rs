@@ -13,9 +13,9 @@ use std::rc::Rc;
 use std::sync::{LazyLock, atomic};
 use std::time::{Duration, Instant};
 
-use crate::bytecode::Builtin as B;
 use crate::commands::{find_program, open_target, reason};
 use crate::files::{self, Full};
+use crate::ids::Builtin as B;
 use crate::prompt::{self, Painter, Part};
 use crate::value::{Failure, Value};
 use crate::vm::{Halt, Vm, compare, typed};
