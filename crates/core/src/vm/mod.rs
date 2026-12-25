@@ -1,5 +1,6 @@
 //! Runs bytecode.
 
+mod closures;
 mod commands;
 mod output;
 mod statics;
@@ -22,8 +23,6 @@ pub use values::compare;
 
 /// Calls inside calls before giving up. Each one costs a few registers.
 const MAX_CALLS: usize = 100_000;
-/// The same for closures called by built-ins, which use the real stack.
-const MAX_NESTED: u32 = 200;
 
 /// Why a script stopped early.
 #[derive(Clone, Debug)]
@@ -136,31 +135,6 @@ impl<'p> Vm<'p> {
             code,
             pos: self.pos,
         }))
-    }
-
-    /// Calls a closure from a built-in that uses registers up to `top`.
-    pub fn call(&mut self, closure: &Rc<Closure>, arg: Option<Value>, top: usize) -> Run<Value> {
-        self.reserve(top + 2);
-        let mut own = top;
-        if let Some(arg) = arg {
-            self.regs[top] = arg;
-            own += 1;
-        }
-        self.regs[own] = Value::Fn(Rc::clone(closure));
-        self.execute_nested(closure.func, top)
-    }
-
-    /// Runs a function that has its arguments from the register `top`.
-    fn execute_nested(&mut self, func: u16, top: usize) -> Run<Value> {
-        if self.nested == MAX_NESTED {
-            return self.panic("functions are nested too deeply");
-        }
-        self.nested += 1;
-        let pos = self.pos;
-        let result = self.execute(func, top);
-        self.pos = pos;
-        self.nested -= 1;
-        result
     }
 
     /// Runs one function to its end, including the script functions it calls.
