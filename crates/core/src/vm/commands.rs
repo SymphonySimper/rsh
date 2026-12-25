@@ -104,6 +104,14 @@ impl<'p> Vm<'p> {
         self.failure(message, exit.status())
     }
 
+    /// Stops the script if no system can have this environment variable.
+    pub fn check_variable(&self, name: &str, value: &str) -> Run<()> {
+        if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
+            return self.panic(format!("`{name}` cannot be set as an environment variable"));
+        }
+        Ok(())
+    }
+
     fn with_command(&mut self, id: B, mut steps: Rc<Vec<Step>>, base: usize) -> Run<Value> {
         let mut text = |i: usize| typed!(self.take(base + i), Str).to_string();
         match id {
@@ -111,10 +119,7 @@ impl<'p> Vm<'p> {
             B::CommandOutput => return self.read_command(&steps),
             B::CommandEnv => {
                 let (name, value) = (text(1), text(2));
-                if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
-                    let message = format!("`{name}` cannot be set as an environment variable");
-                    return self.panic(message);
-                }
+                self.check_variable(&name, &value)?;
                 for step in Rc::make_mut(&mut steps) {
                     step.env.push((name.clone(), value.clone()));
                 }

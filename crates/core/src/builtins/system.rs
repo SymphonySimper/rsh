@@ -73,9 +73,7 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         }
         B::SetVar => {
             let (name, value) = (arg!(0, Str), arg!(1, Str));
-            if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
-                return vm.panic(format!("`{name}` cannot be set as an environment variable"));
-            }
+            vm.check_variable(&name, &value)?;
             vm.env.insert(name.to_string(), value.to_string());
             Value::Unit
         }
