@@ -14,6 +14,7 @@ use std::time::SystemTime;
 
 use crate::commands::{Failed, reason};
 use crate::paths;
+use crate::signatures::ENTRY_SHAPE;
 use crate::value::{Data, Value};
 
 /// What to do with a directory.
@@ -224,7 +225,10 @@ pub(crate) fn list(path: &str) -> io::Result<Vec<Value>> {
             Value::Int(info.len() as i64),
             Value::Bool(info.is_dir()),
         ];
-        Value::Data(Rc::new(Data { shape: 0, fields }))
+        Value::Data(Rc::new(Data {
+            shape: ENTRY_SHAPE,
+            fields,
+        }))
     });
     Ok(entries.collect())
 }

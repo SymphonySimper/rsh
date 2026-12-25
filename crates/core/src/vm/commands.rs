@@ -11,7 +11,7 @@ use crate::commands::{self, Step};
 use crate::entry::Asked;
 use crate::exit::Exit;
 use crate::ids::Builtin as B;
-use crate::signatures::{OUTPUT, STRUCTS};
+use crate::signatures::OUTPUT_SHAPE;
 use crate::value::{Data, Other, Value};
 use crate::words;
 
@@ -181,14 +181,13 @@ impl<'p> Vm<'p> {
             Ok(output) => output,
             Err((message, code)) => return Ok(self.failure(message, code)),
         };
-        let shape = STRUCTS.iter().position(|(_, ty, _)| *ty == OUTPUT);
         let fields = vec![
             Other::Exit(output.exit).into(),
             Value::str(output.stdout),
             Value::str(output.stderr),
             Other::Duration(elapsed).into(),
         ];
-        let shape = shape.unwrap_or_default() as u16;
+        let shape = OUTPUT_SHAPE;
         Ok(Value::Data(Rc::new(Data { shape, fields })))
     }
 

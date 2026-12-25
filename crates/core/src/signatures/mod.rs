@@ -14,7 +14,8 @@ pub struct Signature {
 }
 
 /// The struct that `ls` returns, always the program's first.
-pub const ENTRY: Type = Type::Struct(0);
+pub const ENTRY: Type = Type::Struct(ENTRY_SHAPE);
+pub const ENTRY_SHAPE: u16 = 0;
 const ENTRY_FIELDS: [(&str, Type); 4] = [
     ("name", Type::Str),
     ("path", Type::Path),
@@ -28,8 +29,9 @@ const OUTPUT_FIELDS: [(&str, Type); 4] = [
     ("elapsed", Type::Duration),
 ];
 
-/// What a command gives that has run, always the second.
-pub const OUTPUT: Type = Type::Struct(1);
+/// What a command gives that has run.
+pub const OUTPUT: Type = Type::Struct(OUTPUT_SHAPE);
+pub const OUTPUT_SHAPE: u16 = 1;
 
 /// A name, the type, and the names and types of its fields.
 type Struct = (&'static str, Type, &'static [(&'static str, Type)]);
