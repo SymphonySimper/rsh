@@ -4,15 +4,14 @@
   hljs.registerLanguage("rsh", () => ({
     keywords: {
       keyword:
-        "let mut fn struct enum if else match for in while loop break continue return",
+        "use pub mod static let mut fn struct enum if else match for in while loop break continue return",
       literal: "true false None Some Ok Err",
-      type: "int float bool str path List Option Result Task Error Entry",
+      type: "int float bool str path List HashMap HashSet Option Result Task Error Entry Command ExitStatus Output Duration Instant",
     },
     contains: [
       hljs.C_LINE_COMMENT_MODE,
       hljs.QUOTE_STRING_MODE,
       hljs.NUMBER_MODE,
-      { className: "meta", begin: /\$\(/ },
       { className: "title", begin: /\b[a-z_]\w*(?=\()/, keywords: "if while match for in return" },
     ],
   }));
