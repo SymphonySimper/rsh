@@ -19,6 +19,7 @@ mod programs;
 mod project;
 mod prompt;
 mod search;
+mod select;
 mod state;
 mod store;
 mod tasks;

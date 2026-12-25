@@ -19,6 +19,7 @@ use crate::line::{self, Partial};
 use crate::man::{self, Flag};
 use crate::programs::{Programs, search_path};
 use crate::project;
+use crate::select::select;
 use crate::state::{State, page_name};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -436,19 +437,6 @@ fn escaped(mut items: Vec<Item>, prefix: &str, quote: Option<char>) -> Vec<Item>
 fn shift(mut found: Completions, by: usize) -> Completions {
     found.start += by;
     found
-}
-
-/// Items that start with the word, or else those that contain it.
-fn select(items: Vec<Item>, word: &str) -> Vec<Item> {
-    let word = word.to_lowercase();
-    let starts = |item: &&Item| item.text.to_lowercase().starts_with(&word);
-    let found: Vec<Item> = items.iter().filter(starts).cloned().collect();
-    if !found.is_empty() {
-        return found;
-    }
-    // `--` alone starts many options, so this is only for a real word.
-    let contains = |item: &Item| item.text.to_lowercase().contains(&word);
-    items.into_iter().filter(contains).collect()
 }
 
 fn paths(word: &str, only_dirs: bool) -> Vec<Item> {
