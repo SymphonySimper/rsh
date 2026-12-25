@@ -14,6 +14,7 @@ Performance is the top priority, then memory use: measure every change.
 - `docs/`: the documentation site, built with mdBook.
 - `ROADMAP.md`: what is planned, and how it should work.
 - `bench/`: scripts compared with bash and dash.
+- `flake.nix`: the package for Nix.
 - `.agents/skills/`: instructions for agents, such as `maintain` for cleaning up.
 
 ## Checks

@@ -42,6 +42,15 @@ See [examples/tour.rsh](examples/tour.rsh) for more of the language, and the oth
 - `.pipe(command)`, `.input(text)`, `.write(file)` and `.append(file)` connect it. If any program in a pipe fails, the whole command does.
 - `*` does not expand: use `{..fs::glob("*.txt")?}`.
 
+## Installing
+
+With [Nix](https://nixos.org), on Linux and macOS:
+
+```sh
+nix run github:SymphonySimper/rsh          # try the shell
+nix profile add github:SymphonySimper/rsh  # install `rsh` and `rsh-run`
+```
+
 ## Using it
 
 ```sh
