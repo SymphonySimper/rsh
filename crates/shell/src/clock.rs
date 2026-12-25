@@ -112,4 +112,9 @@ mod tests {
         }
         assert_eq!(ahead("what?", noon), None);
     }
+
+    #[test]
+    fn the_system_knows_the_time() {
+        assert!(ask().is_some());
+    }
 }
