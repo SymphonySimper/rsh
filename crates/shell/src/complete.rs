@@ -2,7 +2,7 @@
 
 #![expect(clippy::disallowed_methods, reason = "lookups run in threads")]
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -17,7 +17,7 @@ use crate::git::{refs, takes_branch};
 use crate::later::Later;
 use crate::line::{self, Partial};
 use crate::man::{self, Flag};
-use crate::programs::Programs;
+use crate::programs::{Programs, search_path};
 use crate::project;
 use crate::state::{State, page_name};
 
@@ -71,7 +71,6 @@ pub struct Completer {
 /// Remembers what is slow to find.
 #[derive(Default)]
 struct Cache {
-    programs: Programs,
     pages: HashMap<String, Vec<Flag>>,
     commands: HashMap<String, Vec<Flag>>,
 }
@@ -93,12 +92,11 @@ impl Completer {
     }
 
     /// Gets ready for Tab, given what has been typed so far.
-    pub fn prepare(&mut self, line: &str, state: &State) {
+    pub fn prepare(&mut self, line: &str, state: &State, env: &BTreeMap<String, String>) {
         let now = line::partial(line);
         let first = now.words.is_empty();
-        if first && now.word.chars().count() == 1 && self.asked.insert(String::new()) {
-            let cache = Arc::clone(&self.cache);
-            std::thread::spawn(move || lock(&cache).programs.all());
+        if first && now.word.chars().count() == 1 {
+            state.programs.refresh(&search_path(env));
         }
         if first || !line.ends_with(' ') || now.words.len() > 3 {
             return;
@@ -163,6 +161,8 @@ impl Completer {
         }
         let mut lookup = Lookup {
             cache: Arc::clone(&self.cache),
+            programs: state.programs.clone(),
+            path: search_path(session.env()),
             options: state.options_dir(),
             dirs: state.dirs.clone(),
             later: state.later.clone(),
@@ -194,6 +194,8 @@ impl Completer {
 /// Everything a thread needs to find completions.
 struct Lookup {
     cache: Arc<Mutex<Cache>>,
+    programs: Programs,
+    path: String,
     options: PathBuf,
     dirs: Dirs,
     later: Later,
@@ -243,7 +245,7 @@ impl Lookup {
                 return paths(word, false);
             }
             return if now.external {
-                select(self.programs().collect(), word)
+                select(self.all_programs(), word)
             } else {
                 self.first_word(word)
             };
@@ -286,7 +288,7 @@ impl Lookup {
                 return select(tasks.collect(), word);
             }
             "which" | "learn" | "man" if args.is_empty() => {
-                return select(self.programs().collect(), word);
+                return select(self.all_programs(), word);
             }
             _ => {}
         }
@@ -317,9 +319,10 @@ impl Lookup {
         items
     }
 
-    fn programs(&self) -> impl Iterator<Item = Item> + use<> {
-        let names = lock(&self.cache).programs.all();
-        names.into_iter().map(|name| Item::new(&name, ""))
+    fn all_programs(&self) -> Vec<Item> {
+        let names = self.programs.read(&self.path);
+        let items = names.iter().map(|name| Item::new(name, ""));
+        items.collect()
     }
 
     fn first_word(&self, word: &str) -> Vec<Item> {
@@ -328,7 +331,7 @@ impl Lookup {
         let own = own.map(|(name, _, about)| Item::new(name, about));
         let own: Vec<Item> = self.commands.iter().cloned().chain(own).collect();
         let names: BTreeSet<&str> = own.iter().map(|item| item.text.as_str()).collect();
-        let programs = self.programs();
+        let programs = self.all_programs().into_iter();
         let programs: Vec<Item> = programs
             .filter(|item| !names.contains(item.text.as_str()))
             .collect();

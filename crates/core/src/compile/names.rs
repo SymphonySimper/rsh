@@ -176,10 +176,12 @@ pub(crate) fn list(names: &[&str]) -> String {
 }
 
 /// The known name most like `name`, if any is close enough.
-pub(crate) fn closest<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+pub fn closest<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     let limit = (name.len() / 3).max(1);
     known
         .into_iter()
+        // There can be thousands of names, and most need no closer look.
+        .filter(|other| name.len().abs_diff(other.len()) <= limit)
         .map(|other| (distance(name, other), other))
         .filter(|(distance, _)| *distance <= limit)
         .min()

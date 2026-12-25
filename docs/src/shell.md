@@ -15,6 +15,19 @@ A line is code if it starts like code, as in `let`, `for` or `name(...)`. Everyt
 
 There is no `echo`: `print("hello")` works here as in a script, and `<<<` passes text to a program, as in `sort <<< {text}`.
 
+A command that does not exist is often a small mistake, or a habit from another shell. The message then says what to use:
+
+```text
+> gti status
+error: program `gti` not found
+  = help: did you mean `git`?
+> export EDITOR=hx
+error: program `export` not found
+  = help: use `env::set_var("EDITOR", "hx")`
+```
+
+This only looks at names that the shell already has in memory, and starts nothing, so the message comes at once.
+
 ## The prompt
 
 The first row is the current directory and the git branch. You type on the second row. The `>` is red if the last line failed, and `shell::status()` shows the exit status.

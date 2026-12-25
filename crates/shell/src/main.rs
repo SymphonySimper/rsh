@@ -9,6 +9,7 @@ mod files;
 mod finder;
 mod foreground;
 mod git;
+mod hints;
 mod history;
 mod items;
 mod later;
@@ -30,7 +31,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
-use rsh_core::{Diag, Failed, Link, NOT_VALID, Outcome, Rejected, Session, Sources, facts};
+use rsh_core::{
+    Diag, Failed, Link, NOT_VALID, Outcome, Rejected, Session, Sources, facts, next_words,
+};
 
 use complete::{Completer, Completions};
 use editor::Read;
@@ -117,7 +120,7 @@ fn run_task() -> ExitCode {
     shell.state.attended = false;
     shell.run_code(source, "input");
     if shell.status == 0 {
-        shell.run_commands(line);
+        shell.run_commands(line, &[]);
     }
     std::process::exit(shell.state.exit.unwrap_or(shell.status))
 }
@@ -178,16 +181,16 @@ fn run() -> io::Result<i32> {
         let read = editor::read(&mut prompt, &mut history, &mut shell, start)?;
         prompt.stop();
         match read {
-            Read::End => shell.run_line("exit"),
+            Read::End => shell.run_line("exit", &[]),
             Read::Cancelled => shell.status = 130,
             Read::Go(dir, rest) => {
-                shell.run_line(&format!("cd {}", line::escape(&dir, None)));
+                shell.run_line(&format!("cd {}", line::escape(&dir, None)), &[]);
                 line = rest;
             }
             Read::Line(line) if line.trim().is_empty() => {}
             Read::Line(line) => {
                 history.add(&line, &shell.state.later);
-                shell.run_line(&line);
+                shell.run_line(&line, history.entries());
             }
         }
     }
@@ -240,8 +243,10 @@ impl Shell {
         }
     }
 
-    fn run_line(&mut self, line: &str) {
+    /// `used` are earlier lines, for hints.
+    fn run_line(&mut self, line: &str, used: &[String]) {
         self.state.interrupt.store(false, Ordering::Relaxed);
+        self.state.missing.take();
         self.session.shell = Some(prompt::facts(self.status));
         if let Some(line) = line::in_background(line) {
             self.status = self.start_task(line);
@@ -251,7 +256,7 @@ impl Shell {
         if line::is_code(line, |name| self.session.is_variable(name)) {
             self.run_code(line, "input");
         } else {
-            self.run_commands(line);
+            self.run_commands(line, used);
         }
         self.state.moved(before);
         if line.trim_start().starts_with("learn") {
@@ -349,7 +354,7 @@ impl Shell {
         };
     }
 
-    fn run_commands(&mut self, line: &str) {
+    fn run_commands(&mut self, line: &str, used: &[String]) {
         let commands = match Session::split(line) {
             Ok(commands) => commands,
             Err(rejected) => {
@@ -376,19 +381,23 @@ impl Shell {
                 Ok((outcome, _)) => self.finish(outcome, |diag| format!("error: {}", diag.message)),
                 Err(rejected) => reject(&rejected, &Sources::single("input", line)),
             };
+            self.hint(used);
             if self.state.interrupted() || self.state.exit.is_some() {
                 break;
             }
         }
-        let words = line::partial(line);
-        if self.status == 127
-            && words
-                .words
-                .iter()
-                .chain([&words.word])
-                .any(|word| word == "=")
-        {
-            eprintln!("  = help: to make a variable, use `let name = value;`");
+    }
+
+    /// Says what the user may have meant by a command that does not exist.
+    fn hint(&self, used: &[String]) {
+        let Some((name, args)) = self.state.missing.take() else {
+            return;
+        };
+        let commands = self.session.commands();
+        let own = next_words(&commands, &[]).into_iter();
+        let own: Vec<String> = own.map(|(name, _)| name.to_owned()).collect();
+        if let Some(hint) = hints::hint(&name, &args, used, &own, &self.state.programs) {
+            eprintln!("  = help: {hint}");
         }
     }
 
@@ -474,7 +483,8 @@ impl editor::Helper for Shell {
 
     fn typed(&mut self, line: &str) {
         if !line::is_code(line, |name| self.session.is_variable(name)) {
-            self.completer.prepare(line, &self.state);
+            self.completer
+                .prepare(line, &self.state, self.session.env());
         }
     }
 

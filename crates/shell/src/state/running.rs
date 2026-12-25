@@ -24,7 +24,7 @@ impl State {
         env: &BTreeMap<String, String>,
     ) -> Result<Part, Failed> {
         if step.external {
-            let file = resolve(&step.program, env)?;
+            let file = self.find(step, env)?;
             return Ok(Part::Program(file, step.command(env)?));
         }
         let name = step.program.as_str();
@@ -56,8 +56,19 @@ impl State {
             Some(Err(message)) => Some((message, 2)),
             None => None,
         };
-        let file = resolve(name, env).map_err(|missing| unknown.unwrap_or(missing))?;
+        let file = match unknown {
+            Some(unknown) => resolve(name, env).map_err(|_| unknown)?,
+            None => self.find(step, env)?,
+        };
         Ok(Part::Program(file, step.command(env)?))
+    }
+
+    /// The program of a step. Keeps what is missing, for a hint.
+    fn find(&self, step: &Step, env: &BTreeMap<String, String>) -> Result<PathBuf, Failed> {
+        resolve(&step.program, env).inspect_err(|_| {
+            self.missing
+                .replace(Some((step.program.clone(), step.args.clone())));
+        })
     }
 
     /// Gives the terminal to programs until they have ended.
@@ -191,12 +202,5 @@ pub(super) fn help_with(
 
 pub(super) fn resolve(name: &str, env: &BTreeMap<String, String>) -> Result<PathBuf, Failed> {
     let path = env.get("PATH").map(String::as_str);
-    find_program(name, path).ok_or_else(|| {
-        // Many expect it, but only some systems have a program for it.
-        let hint = match name {
-            "echo" => ": use `print(...)`, or `program <<< {text}`",
-            _ => "",
-        };
-        (format!("program `{name}` not found{hint}"), 127)
-    })
+    find_program(name, path).ok_or_else(|| (format!("program `{name}` not found"), 127))
 }

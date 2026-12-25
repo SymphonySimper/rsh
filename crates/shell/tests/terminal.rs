@@ -209,8 +209,28 @@ fn runs_code_and_commands() {
     assert_eq!(t.run("false && echo no; echo done"), "done");
     assert_eq!(t.run("yes | head -n 2"), "y\ny");
     assert_eq!(t.run("ls *.txt"), "notes.txt  out.txt");
-    assert_eq!(t.run("nope"), "error: program `nope` not found");
-    assert!(t.run("x = 1").contains("let name = value;"));
+    assert_eq!(t.run("xyzzy"), "error: program `xyzzy` not found");
+}
+
+#[test]
+fn says_what_was_meant() {
+    let t = Terminal::new("hints");
+    t.run("pub fn greet_all() {}");
+    t.program("frobnicate", "");
+    let hint = |line: &str| {
+        let shown = t.run(line);
+        let (_, hint) = shown.split_once(" not found\n  = help: ").expect(&shown);
+        hint.to_owned()
+    };
+    assert_eq!(hint("histroy"), "did you mean `history`?");
+    assert_eq!(hint("gret-all"), "did you mean `greet-all`?");
+    assert_eq!(hint("frobnicat"), "did you mean `frobnicate`?");
+    assert_eq!(hint("projects"), "use `cd projects`");
+    assert_eq!(hint("x = 1"), "use `let x = 1;`");
+    assert_eq!(
+        hint("cat notes.txt | histroy; echo on"),
+        "did you mean `history`?\non"
+    );
 }
 
 #[test]

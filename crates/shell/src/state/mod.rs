@@ -4,6 +4,7 @@
 mod help;
 mod running;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::{self, PipeReader, Read, Write};
 use std::path::PathBuf;
@@ -23,6 +24,7 @@ use crate::history;
 use crate::items;
 use crate::later::Later;
 use crate::man;
+use crate::programs::Programs;
 use crate::project;
 use crate::tasks::Tasks;
 use help::{about_command, help, help_about};
@@ -42,6 +44,9 @@ pub struct State {
     pub exit: Option<i32>,
     previous: Option<PathBuf>,
     pub tasks: Tasks,
+    pub programs: Programs,
+    /// The command that was not found, and its arguments.
+    pub missing: RefCell<Option<(String, Vec<String>)>>,
     /// Commands that the user does not want.
     pub disabled: Vec<String>,
     warned: bool,
@@ -59,6 +64,8 @@ impl State {
             exit: None,
             previous: None,
             tasks: Tasks::default(),
+            programs: Programs::default(),
+            missing: RefCell::default(),
             disabled: Vec::new(),
             warned: false,
             attended: true,

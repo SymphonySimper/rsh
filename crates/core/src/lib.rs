@@ -47,6 +47,7 @@ pub use choose::{find, next_words};
 pub use commands::{
     Failed, Host, RUNNER, SCRIPT, Step, find_program, is_script, open, open_target, reason,
 };
+pub use compile::closest;
 pub use diag::{Diag, Span};
 pub use entry::Entry;
 pub use exit::{End, Exit};
