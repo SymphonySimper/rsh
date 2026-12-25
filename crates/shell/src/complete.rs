@@ -19,7 +19,7 @@ use crate::line::{self, Partial};
 use crate::man::{self, Flag};
 use crate::programs::{Programs, search_path};
 use crate::project;
-use crate::select::select;
+use crate::select::{exact, loose, select};
 use crate::state::{State, page_name};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -297,25 +297,24 @@ impl Lookup {
             return paths(word, false);
         }
         let mut items = Vec::new();
+        let mut known = Vec::new();
         let plain = args.iter().all(|arg| !arg.starts_with('-'));
         if plain && args.len() < 3 {
             // `git com`, or `gh pr cre` for programs with two levels.
             let page = page_name(&now.words);
-            let mut known = lock(&self.cache);
-            let commands = known.commands(&page, &self.options);
-            items = select(
-                commands
-                    .iter()
-                    .map(|c| Item::new(&c.name, &c.help))
-                    .collect(),
-                word,
-            );
+            let mut cache = lock(&self.cache);
+            let commands = cache.commands(&page, &self.options).iter();
+            known.extend(commands.map(|c| Item::new(&c.name, &c.help)));
+            items = exact(&known, word);
         }
         if program == "git" && takes_branch(args) {
             items = select(refs(), word);
         }
         if items.is_empty() || !args.is_empty() {
             items.extend(paths(word, false));
+        }
+        if items.is_empty() {
+            return loose(known, word);
         }
         items
     }
@@ -336,10 +335,10 @@ impl Lookup {
         let programs: Vec<Item> = programs
             .filter(|item| !names.contains(item.text.as_str()))
             .collect();
-        let mut items = own.clone();
-        items.extend(self.variables.iter().cloned());
-        items.extend(programs);
-        items = select(items, word);
+        let mut known = own.clone();
+        known.extend(self.variables.iter().cloned());
+        known.extend(programs);
+        let mut items = exact(&known, word);
         // Functions only on request: `read(` is rarely meant by `re`.
         if items.is_empty() || !word.is_empty() {
             let functions = self.functions.iter();
@@ -348,6 +347,9 @@ impl Lookup {
             items.extend(functions.cloned());
         }
         items.extend(paths(word, true).into_iter().filter(|_| !word.is_empty()));
+        if items.is_empty() {
+            return loose(known, word);
+        }
         items
     }
 
@@ -483,8 +485,16 @@ fn paths(word: &str, only_dirs: bool) -> Vec<Item> {
             open: is_dir,
         });
     }
-    let mut items = select(items, name);
-    items.sort_by_key(|item| item.text.to_lowercase());
+    // Sorting all of a large directory first would take longer than the rest.
+    let sort = |items: &mut Vec<Item>| items.sort_by_cached_key(|item| item.text.to_lowercase());
+    let mut found = exact(&items, name);
+    if found.is_empty() {
+        sort(&mut items);
+        found = loose(items, name);
+    } else {
+        sort(&mut found);
+    }
+    let mut items = found;
     for item in &mut items {
         item.text.insert_str(0, dir);
     }

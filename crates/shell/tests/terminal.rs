@@ -280,6 +280,7 @@ fn completes() {
     let sub = ".SH NAME\nprintf-hello \\- Say hello\n";
     fs::write(t.dir.join("man/man1/printf-hello.1"), sub).expect("page");
     assert_eq!(t.run("cat no\t"), "one\ntwo\nthree");
+    assert_eq!(t.run("cat ~/nts\t"), "one\ntwo\nthree");
     t.send("\x0cprintf --\t");
     t.wait("Make noise");
     t.wait("Take time");

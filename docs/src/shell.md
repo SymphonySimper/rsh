@@ -74,7 +74,7 @@ The prompt never makes you wait, whatever the function does. If the whole functi
 
 ## Completion
 
-Tab completes programs, files, options, `git` branches, variables and methods. Those of a script in rsh, on `PATH` or in `run.rsh`, come from the script itself. For other programs, options and what they do come from man pages. Where there are none, as on Windows, `learn cargo build` reads them from `cargo build --help`.
+Tab completes programs, files, options, `git` branches, variables and methods. If nothing starts with what you typed or has it inside, its letters are enough: `cat nts` finds `notes.txt`. Those of a script in rsh, on `PATH` or in `run.rsh`, come from the script itself. For other programs, options and what they do come from man pages. Where there are none, as on Windows, `learn cargo build` reads them from `cargo build --help`.
 
 Earlier lines appear faint and in italics while you type, and Right takes them. Lines that start with a space are not kept in the history.
 
