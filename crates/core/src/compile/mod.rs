@@ -192,8 +192,6 @@ struct Compiler<'s> {
 }
 
 impl<'s> Compiler<'s> {
-    // Setup
-
     fn script(&mut self, script: &Script<'s>) {
         for (name, ty, fields) in signatures::STRUCTS {
             self.add_struct(name, fields.to_vec());
@@ -416,25 +414,7 @@ impl<'s> Compiler<'s> {
         })
     }
 
-    // Reporting
-
     fn error(&mut self, span: Span, message: String) {
         self.diags.push(Diag::new(span, message));
     }
-
-    // Code
-
-    // Functions
-
-    // Statements
-
-    // Expressions
-
-    // Calls
-
-    // Changing values in place
-
-    // Control flow
-
-    // Commands
 }

@@ -138,12 +138,6 @@ impl<'p> Vm<'p> {
         }))
     }
 
-    // Output
-
-    // Tasks
-
-    // Registers
-
     /// Calls a closure from a built-in that uses registers up to `top`.
     pub fn call(&mut self, closure: &Rc<Closure>, arg: Option<Value>, top: usize) -> Run<Value> {
         self.reserve(top + 2);

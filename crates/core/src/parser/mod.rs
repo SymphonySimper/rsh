@@ -1,4 +1,7 @@
 //! A recursive-descent parser. It stops at the first syntax error.
+//!
+//! Strings and commands read characters straight from the lexer, and go back to
+//! tokens for each `{...}`.
 
 mod cfg;
 mod cmd;
@@ -54,8 +57,6 @@ impl<'s> Parser<'s> {
             link: None,
         }
     }
-
-    // Tokens
 
     fn text(&self) -> &'s str {
         let span = self.token.span;
@@ -183,13 +184,4 @@ impl<'s> Parser<'s> {
         self.struct_ok = before;
         result
     }
-
-    // Items
-
-    // Statements
-
-    // Expressions
-
-    // Strings and commands. These read characters straight from the lexer,
-    // and hand back to tokens for each `{...}`.
 }

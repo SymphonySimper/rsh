@@ -279,8 +279,6 @@ impl Editor<'_> {
         Done::Accept
     }
 
-    // History
-
     fn find_line(&mut self) -> io::Result<()> {
         let recent = self.history.entries().iter().rev().cloned();
         let items = items::from_list(recent.collect());
@@ -312,8 +310,4 @@ impl Editor<'_> {
         }
         out.flush()
     }
-
-    // Completion
-
-    // Drawing
 }
