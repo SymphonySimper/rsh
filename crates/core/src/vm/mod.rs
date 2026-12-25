@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::builtins;
-use crate::bytecode::{Op, Program};
+use crate::bytecode::{Func, Op, Program};
 use crate::commands::Host;
 use crate::prompt::{Canvas, Painters, Shell};
 use crate::tasks::{Output, Task};
@@ -32,8 +32,8 @@ pub enum Halt {
     Exit(i32),
 }
 
-struct Call {
-    func: u16,
+struct Call<'p> {
+    func: &'p Func,
     pc: u32,
     base: u32,
     dst: u16,
@@ -47,7 +47,7 @@ pub struct Vm<'p> {
     /// Where the user is, if the script is somewhere else.
     pub caller_dir: Option<PathBuf>,
     regs: Vec<Value>,
-    calls: Vec<Call>,
+    calls: Vec<Call<'p>>,
     nested: u32,
     /// Whole lines that are not in `out` yet.
     lines: Vec<u8>,
@@ -142,16 +142,18 @@ impl<'p> Vm<'p> {
         let program = self.program;
         let shared = &*program.code;
         let floor = self.calls.len();
-        let mut func_index = func;
         let mut func = &shared.funcs[func as usize];
         let mut code = func.code.as_slice();
         let mut base = base;
         let mut pc = 0usize;
         self.reserve(base + func.regs as usize);
+        // The registers from `base`. Going through `self` for each one is slow,
+        // so this is only taken again after something else has used `self`.
+        let mut window = &mut self.regs[base..];
 
         macro_rules! reg {
             ($r:expr) => {
-                self.regs[base + $r as usize]
+                window[$r as usize]
             };
         }
         macro_rules! int {
@@ -161,15 +163,29 @@ impl<'p> Vm<'p> {
         }
         macro_rules! fail {
             ($($message:tt)*) => {{
+                let message = format!($($message)*);
                 self.pos = func.pos[pc - 1];
-                return self.panic(format!($($message)*));
+                return self.panic(message);
+            }};
+        }
+        /// Writes to a register. Most hold something plain, and skipping the code
+        /// that frees what was there makes loops much faster.
+        macro_rules! set {
+            ($r:expr, $value:expr) => {{
+                let value = $value;
+                let slot = &mut reg!($r);
+                if slot.is_plain() {
+                    std::mem::forget(std::mem::replace(slot, value));
+                } else {
+                    *slot = value;
+                }
             }};
         }
         macro_rules! checked {
             ($dst:expr, $a:expr, $b:expr, $method:ident, $sign:literal) => {{
                 let (a, b): (i64, i64) = ($a, $b);
                 match a.$method(b) {
-                    Some(v) => reg!($dst) = Value::Int(v),
+                    Some(v) => set!($dst, Value::Int(v)),
                     None => fail!("`{a} {} {b}` does not fit in an `int`", $sign),
                 }
             }};
@@ -177,7 +193,7 @@ impl<'p> Vm<'p> {
         macro_rules! float {
             ($dst:expr, $a:expr, $b:expr, $op:tt) => {{
                 let v = typed!(&reg!($a), Float) $op typed!(&reg!($b), Float);
-                reg!($dst) = Value::Float(v);
+                set!($dst, Value::Float(v));
             }};
         }
         macro_rules! check_interrupt {
@@ -194,17 +210,17 @@ impl<'p> Vm<'p> {
                     fail!("too many calls inside each other: does this function ever stop?");
                 }
                 self.calls.push(Call {
-                    func: func_index,
+                    func,
                     pc: pc as u32,
                     base: base as u32,
                     dst: $dst,
                 });
                 base += $base as usize;
-                func_index = $func;
-                func = &shared.funcs[func_index as usize];
+                func = &shared.funcs[$func as usize];
                 code = func.code.as_slice();
                 pc = 0;
                 self.reserve(base + func.regs as usize);
+                window = &mut self.regs[base..];
             }};
         }
 
@@ -212,17 +228,19 @@ impl<'p> Vm<'p> {
             let op = code[pc];
             pc += 1;
             match op {
-                Op::Unit { dst } => reg!(dst) = Value::Unit,
-                Op::None { dst } => reg!(dst) = Value::None,
-                Op::Bool { dst, value } => reg!(dst) = Value::Bool(value),
-                Op::Int { dst, value } => reg!(dst) = Value::Int(value.into()),
-                Op::Const { dst, index } => reg!(dst) = program.consts[index as usize].clone(),
+                Op::Unit { dst } => set!(dst, Value::Unit),
+                Op::None { dst } => set!(dst, Value::None),
+                Op::Bool { dst, value } => set!(dst, Value::Bool(value)),
+                Op::Int { dst, value } => set!(dst, Value::Int(value.into())),
+                Op::Const { dst, index } => set!(dst, program.consts[index as usize].clone()),
                 Op::Static { dst, index } => {
                     self.pos = func.pos[pc - 1];
-                    reg!(dst) = self.static_value(index, base + func.regs as usize)?;
+                    let value = self.static_value(index, base + func.regs as usize)?;
+                    window = &mut self.regs[base..];
+                    set!(dst, value);
                 }
-                Op::Copy { dst, src } => reg!(dst) = reg!(src).clone(),
-                Op::Take { dst, src } => reg!(dst) = std::mem::take(&mut reg!(src)),
+                Op::Copy { dst, src } => set!(dst, reg!(src).clone()),
+                Op::Take { dst, src } => set!(dst, std::mem::take(&mut reg!(src))),
 
                 Op::AddInt { dst, a, b } => checked!(dst, int!(a), int!(b), checked_add, "+"),
                 Op::SubInt { dst, a, b } => checked!(dst, int!(a), int!(b), checked_sub, "-"),
@@ -242,13 +260,13 @@ impl<'p> Vm<'p> {
                 Op::DivFloat { dst, a, b } => float!(dst, a, b, /),
                 Op::RemFloat { dst, a, b } => float!(dst, a, b, %),
                 Op::NegFloat { dst, src } => {
-                    reg!(dst) = Value::Float(-*typed!(&reg!(src), Float));
+                    set!(dst, Value::Float(-*typed!(&reg!(src), Float)));
                 }
-                Op::Not { dst, src } => reg!(dst) = Value::Bool(!*typed!(&reg!(src), Bool)),
+                Op::Not { dst, src } => set!(dst, Value::Bool(!*typed!(&reg!(src), Bool))),
                 Op::AddStr { dst, a, b } => {
                     let (a, b) = (typed!(&reg!(a), Str), typed!(&reg!(b), Str));
                     let text = [a.as_str(), b.as_str()].concat();
-                    reg!(dst) = Value::str(text);
+                    set!(dst, Value::str(text));
                 }
                 Op::AppendStr { dst, src } => {
                     let more = reg!(src).clone();
@@ -265,25 +283,25 @@ impl<'p> Vm<'p> {
                         let part = std::mem::take(&mut reg!(from + i));
                         part.show(&shared.shapes, &mut text);
                     }
-                    reg!(dst) = Value::str(text);
+                    set!(dst, Value::str(text));
                 }
 
-                Op::Eq { dst, a, b } => reg!(dst) = Value::Bool(reg!(a) == reg!(b)),
-                Op::Ne { dst, a, b } => reg!(dst) = Value::Bool(reg!(a) != reg!(b)),
+                Op::Eq { dst, a, b } => set!(dst, Value::Bool(reg!(a) == reg!(b))),
+                Op::Ne { dst, a, b } => set!(dst, Value::Bool(reg!(a) != reg!(b))),
                 Op::Lt { dst, a, b } => {
                     let less = compare(&reg!(a), &reg!(b)).is_some_and(|o| o.is_lt());
-                    reg!(dst) = Value::Bool(less);
+                    set!(dst, Value::Bool(less));
                 }
                 Op::Le { dst, a, b } => {
                     let less = compare(&reg!(a), &reg!(b)).is_some_and(|o| o.is_le());
-                    reg!(dst) = Value::Bool(less);
+                    set!(dst, Value::Bool(less));
                 }
-                Op::LtInt { dst, a, b } => reg!(dst) = Value::Bool(int!(a) < int!(b)),
-                Op::LeInt { dst, a, b } => reg!(dst) = Value::Bool(int!(a) <= int!(b)),
-                Op::LtImm { dst, a, imm } => reg!(dst) = Value::Bool(int!(a) < imm.into()),
-                Op::GtImm { dst, a, imm } => reg!(dst) = Value::Bool(int!(a) > imm.into()),
-                Op::EqImm { dst, a, imm } => reg!(dst) = Value::Bool(int!(a) == imm.into()),
-                Op::NeImm { dst, a, imm } => reg!(dst) = Value::Bool(int!(a) != imm.into()),
+                Op::LtInt { dst, a, b } => set!(dst, Value::Bool(int!(a) < int!(b))),
+                Op::LeInt { dst, a, b } => set!(dst, Value::Bool(int!(a) <= int!(b))),
+                Op::LtImm { dst, a, imm } => set!(dst, Value::Bool(int!(a) < imm.into())),
+                Op::GtImm { dst, a, imm } => set!(dst, Value::Bool(int!(a) > imm.into())),
+                Op::EqImm { dst, a, imm } => set!(dst, Value::Bool(int!(a) == imm.into())),
+                Op::NeImm { dst, a, imm } => set!(dst, Value::Bool(int!(a) != imm.into())),
 
                 Op::Jump { to } => {
                     if (to as usize) < pc {
@@ -365,8 +383,8 @@ impl<'p> Vm<'p> {
                     check_interrupt!();
                     let next = int!(at);
                     if next < int!(at + 1) {
-                        reg!(at) = Value::Int(next + 1);
-                        reg!(at + 2) = Value::Int(next);
+                        set!(at, Value::Int(next + 1));
+                        set!(at + 2, Value::Int(next));
                         pc = to as usize;
                     }
                 }
@@ -375,12 +393,12 @@ impl<'p> Vm<'p> {
                     let next = int!(at + 1);
                     let item = typed!(&reg!(at), List).get(next as usize).cloned();
                     if let Some(item) = item {
-                        reg!(at + 1) = Value::Int(next + 1);
-                        reg!(at + 2) = item;
+                        set!(at + 1, Value::Int(next + 1));
+                        set!(at + 2, item);
                         pc = to as usize;
                     } else {
                         // Let go of the list, so that changing it is cheap.
-                        reg!(at) = Value::Unit;
+                        set!(at, Value::Unit);
                     }
                 }
 
@@ -389,10 +407,10 @@ impl<'p> Vm<'p> {
                     base: from,
                     len,
                 } => {
-                    let from = base + from as usize;
-                    let items = self.regs[from..from + len as usize].iter_mut();
+                    let from = from as usize;
+                    let items = window[from..from + len as usize].iter_mut();
                     let items = items.map(std::mem::take).collect();
-                    reg!(dst) = Value::list(items);
+                    set!(dst, Value::list(items));
                 }
                 Op::Shape {
                     dst,
@@ -403,20 +421,20 @@ impl<'p> Vm<'p> {
                     reg!(dst) = if len == 0 {
                         Value::Tag(shape)
                     } else {
-                        let from = base + from as usize;
-                        let fields = self.regs[from..from + len].iter_mut();
+                        let from = from as usize;
+                        let fields = window[from..from + len].iter_mut();
                         let fields = fields.map(std::mem::take).collect();
                         Value::Data(Rc::new(Data { shape, fields }))
                     };
                 }
                 Op::Field { dst, src, index } => {
                     let value = typed!(&reg!(src), Data).fields[index as usize].clone();
-                    reg!(dst) = value;
+                    set!(dst, value);
                 }
                 Op::TakeField { dst, src, index } => {
                     let data = Rc::make_mut(typed!(&mut reg!(src), Data));
                     let value = std::mem::take(&mut data.fields[index as usize]);
-                    reg!(dst) = value;
+                    set!(dst, value);
                 }
                 Op::SetField { dst, index, src } => {
                     let value = std::mem::take(&mut reg!(src));
@@ -427,7 +445,7 @@ impl<'p> Vm<'p> {
                     let at = int!(index);
                     let list = typed!(&reg!(src), List);
                     match usize::try_from(at).ok().and_then(|at| list.get(at)) {
-                        Some(value) => reg!(dst) = value.clone(),
+                        Some(value) => set!(dst, value.clone()),
                         None => fail!("no item {at} in a list of {}", list.len()),
                     }
                 }
@@ -436,7 +454,7 @@ impl<'p> Vm<'p> {
                     let list = Rc::make_mut(typed!(&mut reg!(src), List));
                     let len = list.len();
                     match usize::try_from(at).ok().and_then(|at| list.get_mut(at)) {
-                        Some(value) => reg!(dst) = std::mem::take(value),
+                        Some(value) => set!(dst, std::mem::take(value)),
                         None => fail!("no item {at} in a list of {len}"),
                     }
                 }
@@ -461,14 +479,16 @@ impl<'p> Vm<'p> {
                 }
                 Op::Pop { dst, list } => {
                     let last = Rc::make_mut(typed!(&mut reg!(list), List)).pop();
-                    reg!(dst) = last.unwrap_or(Value::None);
+                    set!(dst, last.unwrap_or(Value::None));
                 }
 
                 Op::MakeErr { dst, src } => {
                     self.pos = func.pos[pc - 1];
                     let message = std::mem::take(&mut reg!(src));
                     let message = typed!(&message, Str).as_str();
-                    reg!(dst) = self.failure(message, 1);
+                    let value = self.failure(message, 1);
+                    window = &mut self.regs[base..];
+                    set!(dst, value);
                 }
                 Op::Closure {
                     dst,
@@ -476,10 +496,10 @@ impl<'p> Vm<'p> {
                     func,
                 } => {
                     let len = shared.funcs[func as usize].captures as usize;
-                    let from = base + from as usize;
-                    let captures = self.regs[from..from + len].iter_mut();
+                    let from = from as usize;
+                    let captures = window[from..from + len].iter_mut();
                     let captures = captures.map(std::mem::take).collect();
-                    reg!(dst) = Value::Fn(Rc::new(Closure { func, captures }));
+                    set!(dst, Value::Fn(Rc::new(Closure { func, captures })));
                 }
                 Op::Capture {
                     dst,
@@ -487,7 +507,7 @@ impl<'p> Vm<'p> {
                     index,
                 } => {
                     let value = typed!(&reg!(closure), Fn).captures[index as usize].clone();
-                    reg!(dst) = value;
+                    set!(dst, value);
                 }
                 Op::Call {
                     dst,
@@ -502,13 +522,14 @@ impl<'p> Vm<'p> {
                     let closure = Rc::clone(typed!(&reg!(callee), Fn));
                     let callee = closure.func;
                     let params = shared.funcs[callee as usize].params;
-                    reg!(at + params) = Value::Fn(closure);
+                    set!(at + params, Value::Fn(closure));
                     enter!(dst, at, callee);
                 }
                 Op::Builtin { dst, base: at, id } => {
                     self.pos = func.pos[pc - 1];
                     let value = builtins::run(self, id, base + at as usize)?;
-                    reg!(dst) = value;
+                    window = &mut self.regs[base..];
+                    set!(dst, value);
                 }
                 Op::Command {
                     dst,
@@ -519,7 +540,8 @@ impl<'p> Vm<'p> {
                     let plan = &shared.commands[index as usize];
                     let top = base + func.regs as usize;
                     let value = self.command(plan, base + at as usize, top)?;
-                    reg!(dst) = value;
+                    window = &mut self.regs[base..];
+                    set!(dst, value);
                 }
 
                 Op::TryOk { src } if !matches!(reg!(src), Value::Err(_)) => {}
@@ -532,7 +554,7 @@ impl<'p> Vm<'p> {
                     }
                     // Let go of what the call held, so later changes to shared
                     // lists and text do not have to copy them.
-                    for slot in &mut self.regs[base..base + func.regs as usize] {
+                    for slot in &mut window[..func.regs as usize] {
                         if !slot.is_plain() {
                             *slot = Value::Unit;
                         }
@@ -543,11 +565,12 @@ impl<'p> Vm<'p> {
                     let Some(call) = self.calls.pop() else {
                         return Ok(value);
                     };
-                    func_index = call.func;
-                    func = &shared.funcs[func_index as usize];
+                    func = call.func;
                     code = func.code.as_slice();
                     pc = call.pc as usize;
                     base = call.base as usize;
+                    window = &mut self.regs[base..];
+                    // Measured to be faster here than `set!`.
                     reg!(call.dst) = value;
                 }
             }
