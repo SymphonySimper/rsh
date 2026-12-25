@@ -11,9 +11,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::builtins;
 use crate::bytecode::{Op, Program};
 use crate::commands::Host;
-use crate::ids::Builtin;
 use crate::prompt::{Canvas, Painters, Shell};
 use crate::tasks::{Output, Task};
 use crate::value::{Closure, Data, Failure, Value};
@@ -533,7 +533,7 @@ impl<'p> Vm<'p> {
                 }
                 Op::Builtin { dst, base: at, id } => {
                     self.pos = func.pos[pc - 1];
-                    let value = self.builtin(id, base + at as usize)?;
+                    let value = builtins::run(self, id, base + at as usize)?;
                     reg!(dst) = value;
                 }
                 Op::Command {
@@ -578,9 +578,5 @@ impl<'p> Vm<'p> {
                 }
             }
         }
-    }
-
-    fn builtin(&mut self, id: Builtin, base: usize) -> Run<Value> {
-        crate::builtins::run(self, id, base)
     }
 }

@@ -1,5 +1,6 @@
 //! Asks the user something. An answer is never guessed: without a keyboard,
-//! and without an answer, this fails.
+//! and without an answer, this fails. What the script has printed must be on
+//! the screen before the question.
 
 #![expect(
     clippy::disallowed_methods,
@@ -39,7 +40,7 @@ pub fn confirm(vm: &mut Vm, question: &str) -> Answer<bool> {
 
 /// One line that the user types.
 pub fn input(vm: &mut Vm, question: &str) -> Answer<String> {
-    prepare(vm)?;
+    vm.flush()?;
     let answer = match &mut vm.host {
         _ if vm.in_task => return Ok(in_task()),
         Some(host) => host.ask(question),
@@ -55,7 +56,7 @@ pub fn input(vm: &mut Vm, question: &str) -> Answer<String> {
 /// Lets the user choose one of these. Returns its position, or `None` if they
 /// want none.
 pub fn choose(vm: &mut Vm, question: &str, items: Vec<String>) -> Answer<Option<usize>> {
-    prepare(vm)?;
+    vm.flush()?;
     if items.is_empty() {
         return Ok(Err((format!("nothing to choose from for `{question}`"), 1)));
     }
@@ -69,11 +70,6 @@ pub fn choose(vm: &mut Vm, question: &str, items: Vec<String>) -> Answer<Option<
     };
     finish(vm)?;
     Ok(answer)
-}
-
-/// What comes before the question must be on the screen before it.
-fn prepare(vm: &mut Vm) -> Result<(), Halt> {
-    vm.flush()
 }
 
 /// Ctrl+C is meant for the whole script, and is no answer.
@@ -104,7 +100,7 @@ fn plain_line(question: &str) -> Result<Option<String>, Failed> {
 
 /// The next line of the input. `None` at its end.
 pub fn read_line(vm: &mut Vm) -> Answer<Option<String>> {
-    prepare(vm)?;
+    vm.flush()?;
     let line = match &mut vm.host {
         _ if vm.in_task => return Ok(in_task()),
         // The shell reads the keyboard itself, so that Ctrl+C works.
