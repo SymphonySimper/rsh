@@ -235,6 +235,26 @@ fn says_what_was_meant() {
 }
 
 #[test]
+fn redirects_errors() {
+    let t = Terminal::new("errors");
+    t.program("both", "echo out; echo bad >&2");
+    assert_eq!(t.run("both 2>/dev/null"), "out");
+    assert_eq!(t.run("both &> /dev/null"), "");
+    assert_eq!(t.run("both > /dev/null"), "bad");
+    assert_eq!(t.run("both 2> log && cat log"), "out\nbad");
+    assert_eq!(t.run("both &>> log && cat log"), "bad\nout\nbad");
+    assert_eq!(t.run("both |& tr a-z A-Z"), "OUT\nBAD");
+    assert_eq!(t.run("both > /dev/null |& tr a-z A-Z"), "BAD");
+    // The commands of the shell do the same.
+    assert_eq!(t.run("ls nope 2>/dev/null"), "");
+    assert_eq!(t.run("shell::status()"), "1");
+    assert!(t.run("ls nope |& tr a-z A-Z").contains("ERROR: "));
+    assert!(t.run("ls nope | cat").contains("error: "));
+    // Files are completed after each of them.
+    assert_eq!(t.run("both 2> /dev/null > no\t; cat notes.txt"), "out");
+}
+
+#[test]
 fn edits_lines() {
     let t = Terminal::new("edit");
     // Moves by word, deletes, and types in the middle.

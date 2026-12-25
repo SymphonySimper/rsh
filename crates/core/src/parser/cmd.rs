@@ -60,6 +60,7 @@ impl<'s> Parser<'s> {
             external,
             words,
             redirects: Vec::new(),
+            pipes_errors: false,
         }))
     }
 

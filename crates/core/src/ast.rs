@@ -270,20 +270,38 @@ pub struct Stage<'s> {
     pub external: bool,
     pub words: Vec<Word<'s>>,
     pub redirects: Vec<(Redirect, Word<'s>)>,
+    /// `|&`: the next one reads its errors too.
+    pub pipes_errors: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Redirect {
     Read,
-    Write,
-    Append,
+    Write(Stream),
+    Append(Stream),
     /// `<<<`: the text itself, and not the file with that name.
     Text,
+}
+
+/// What a program writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stream {
+    Output,
+    Errors,
+    Both,
 }
 
 impl Redirect {
     pub fn is_input(self) -> bool {
         matches!(self, Self::Read | Self::Text)
+    }
+
+    pub fn has_output(self) -> bool {
+        matches!(self, Self::Write(from) | Self::Append(from) if from != Stream::Errors)
+    }
+
+    pub fn has_errors(self) -> bool {
+        matches!(self, Self::Write(from) | Self::Append(from) if from != Stream::Output)
     }
 }
 

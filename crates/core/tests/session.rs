@@ -253,6 +253,21 @@ fn runs_command_lines() {
         Err("`&` only works at the end of a line".to_owned())
     );
     assert_eq!(run("a )"), Err("unmatched `)`".to_owned()));
+    for line in ["a 2>&1 | b", "a > f 2>&1", "a >& f"] {
+        let other = run(line).expect_err("refused");
+        assert!(
+            other.ends_with("&` is from other shells"),
+            "{line}: {other}"
+        );
+    }
+    assert_eq!(
+        run("a 1> f"),
+        Err("only `2>` has a number, for errors".to_owned())
+    );
+    assert_eq!(
+        run("a2>f 2 >f |& b 2>>f&>>f"),
+        words(&[&["a2", "2"], &["b"]])
+    );
     for line in ["!!", "sudo !!"] {
         let habit = "`!!` is from other shells".to_owned();
         assert_eq!(run(line), Err(habit), "{line}");

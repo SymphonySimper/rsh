@@ -40,7 +40,9 @@ pub fn commands(line: &str, ended: bool, know: impl Fn(&str, bool) -> Known) -> 
             at += c.len_utf8();
             continue;
         }
-        let sign = rest.len() - rest.trim_start_matches(['|', '&', ';', '<', '>']).len();
+        let errors = usize::from(rest.starts_with("2>"));
+        let signs = rest[errors..].trim_start_matches(['|', '&', ';', '<', '>']);
+        let sign = rest.len() - signs.len();
         if sign > 0 {
             out.paint(at..at + sign, SIGN);
             at += sign;
@@ -249,6 +251,7 @@ mod tests {
                 "git && cat > gti",
                 "good(git) sign(&&) good(cat) sign(>) gti",
             ),
+            ("git 2>x |& git", "good(git) sign(2>)x sign(|&) good(git)"),
             ("sudo gti", "good(sudo) gti"),
             ("time gti", "good(time) bad(gti)"),
             (

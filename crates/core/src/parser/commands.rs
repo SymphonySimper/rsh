@@ -1,6 +1,6 @@
 //! Commands typed at the prompt.
 
-use crate::ast::{Command, Redirect, Stage, StrPart, Word, WordPart};
+use crate::ast::{Command, Redirect, Stage, StrPart, Stream, Word, WordPart};
 use crate::diag::{Diag, Span};
 use crate::lexer::{Lexer, Tok, Token};
 
@@ -53,21 +53,18 @@ impl<'s> Parser<'s> {
                     if stage.words.is_empty() {
                         return Err(Diag::new(here, "expected a program before `|`"));
                     }
+                    if self.lexer.peek() == Some('&') {
+                        self.lexer.pos += 1;
+                        stage.pipes_errors = true;
+                    }
                     stages.push(std::mem::take(&mut stage));
                 }
-                '<' | '>' => {
-                    let kind = if rest.starts_with(">>") {
-                        self.lexer.pos += 1;
-                        Redirect::Append
-                    } else if rest.starts_with("<<<") {
-                        self.lexer.pos += 2;
-                        Redirect::Text
-                    } else if c == '>' {
-                        Redirect::Write
-                    } else {
-                        Redirect::Read
-                    };
-                    self.lexer.pos += 1;
+                _ if let Some((sign, kind)) = redirect(rest) => {
+                    self.lexer.pos += sign.len();
+                    if self.lexer.peek() == Some('&') {
+                        return Err(Diag::new(here, format!("`{sign}&` is from other shells"))
+                            .help("use `|&` to pipe errors too, or `&>` to write them to the same file"));
+                    }
                     while self.lexer.peek() == Some(' ') {
                         self.lexer.pos += 1;
                     }
@@ -109,11 +106,16 @@ impl<'s> Parser<'s> {
                 open += 1;
             }
             let ends = match c {
+                _ if redirect(self.lexer.rest())
+                    .is_some_and(|(sign, _)| !sign.starts_with('2')) =>
+                {
+                    true
+                }
                 ')' if open > 0 => {
                     open -= 1;
                     false
                 }
-                ')' | '|' | '<' | '>' => true,
+                ')' | '|' => true,
                 ';' => true,
                 '&' => self.lexer.rest().starts_with("&&"),
                 _ => c.is_whitespace(),
@@ -202,11 +204,8 @@ impl<'s> Parser<'s> {
         let span = Span::new(start, self.lexer.pos);
         let numbered = !quoted && !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
         if numbered && parts.is_empty() && matches!(self.lexer.peek(), Some('<' | '>')) {
-            return Err(
-                Diag::new(span, "numbered redirects are not supported").help(
-                    "error output always goes to the terminal; add a space if this is an argument",
-                ),
-            );
+            return Err(Diag::new(span, "only `2>` has a number, for errors")
+                .help("add a space if this is an argument"));
         }
         if !quoted && self.lexer.src[span.start as usize..].starts_with("!!") && text == "!!" {
             return Err(Diag::new(span, "`!!` is from other shells")
@@ -234,6 +233,21 @@ impl<'s> Parser<'s> {
             parts,
         })
     }
+}
+
+/// The redirect that this starts with, and how it is written.
+fn redirect(text: &str) -> Option<(&'static str, Redirect)> {
+    let signs = [
+        ("<<<", Redirect::Text),
+        ("<", Redirect::Read),
+        (">>", Redirect::Append(Stream::Output)),
+        (">", Redirect::Write(Stream::Output)),
+        ("2>>", Redirect::Append(Stream::Errors)),
+        ("2>", Redirect::Write(Stream::Errors)),
+        ("&>>", Redirect::Append(Stream::Both)),
+        ("&>", Redirect::Write(Stream::Both)),
+    ];
+    signs.into_iter().find(|(sign, _)| text.starts_with(sign))
 }
 
 /// How a command at the prompt depends on the one before it.

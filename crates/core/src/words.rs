@@ -52,6 +52,7 @@ fn prepare(stage: &StagePlan, args: &[Value]) -> Result<Step, Failed> {
         program,
         args: words.collect(),
         redirects: redirects.collect::<Result<_, Failed>>()?,
+        pipes_errors: stage.pipes_errors,
         env: Vec::new(),
         dir: None,
     })

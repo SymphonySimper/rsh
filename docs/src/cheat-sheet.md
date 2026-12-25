@@ -109,6 +109,9 @@ Here you type commands as they are, as in the others.
 | Only if it worked | `make && ./app` | `make && ./app` | `make && ./app` |
 | Only if it failed | `make \|\| git status` | `make \|\| git status` | `make \|\| git status` |
 | Files that match | `ls *.txt` | `ls *.txt` | `ls *.txt` |
+| Hide errors | `make 2>/dev/null` | `make 2>/dev/null` | `make 2>/dev/null` |
+| Search in errors too | `make 2>&1 \| grep warn` | `make &\| grep warn` | `make \|& search warn` |
+| Everything to a file | `make &> log.txt` | `make &> log.txt` | `make &> log.txt` |
 | Go back | `cd -` | `cd -` | `cd -` |
 | Jump to a directory | with zoxide: `z api` | with zoxide: `z api` | `z api` |
 | Search in files | `grep -rn text .` | `grep -rn text .` | `search text .` |

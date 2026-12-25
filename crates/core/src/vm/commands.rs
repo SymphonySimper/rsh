@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
-use crate::ast::Redirect;
+use crate::ast::{Redirect, Stream};
 use crate::bytecode::CommandPlan;
 use crate::choose::{Choice, choose};
 use crate::commands::{self, Step};
@@ -142,9 +142,9 @@ impl<'p> Vm<'p> {
             _ => {
                 let write = id == B::CommandWrite;
                 let kind = if write {
-                    Redirect::Write
+                    Redirect::Write(Stream::Output)
                 } else {
-                    Redirect::Append
+                    Redirect::Append(Stream::Output)
                 };
                 let file = (kind, text(1));
                 if let Some(step) = Rc::make_mut(&mut steps).last_mut() {

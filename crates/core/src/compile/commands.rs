@@ -42,6 +42,7 @@ impl<'s> Compiler<'s> {
                     external: stage.external || !line,
                     words,
                     redirects,
+                    pipes_errors: stage.pipes_errors,
                 });
                 if let [WordPart::Text(name)] = stage.words[0].parts.as_slice()
                     && c.systems.is_here()

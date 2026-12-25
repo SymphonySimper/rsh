@@ -1,7 +1,7 @@
 //! Running the steps of a line: programs, and commands of the shell.
 
 use std::collections::BTreeMap;
-use std::io::{self, PipeReader, Write};
+use std::io::{self, PipeReader, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use crate::commands::COMMANDS;
 use crate::files::{Args, Io};
 use crate::{files, items};
 
-use super::{Helper, Input, Output, State, choose, no_keyboard};
+use super::{Helper, State, choose, no_keyboard};
 
 impl State {
     pub(super) fn part(
@@ -79,8 +79,8 @@ impl State {
         for stage in stages {
             match stage {
                 Stage::Program(name, command, _) => commands.push((name, command)),
-                Stage::Own(part, from, to) => {
-                    helpers.push(Worker::Thread(in_thread(part, from, to, &self.interrupt)));
+                Stage::Own(part, streams) => {
+                    helpers.push(Worker::Thread(in_thread(part, streams, &self.interrupt)));
                 }
             }
         }
@@ -122,7 +122,7 @@ pub(super) fn run_plain(
                     break;
                 }
             },
-            Stage::Own(part, from, to) => Worker::Thread(in_thread(part, from, to, interrupt)),
+            Stage::Own(part, streams) => Worker::Thread(in_thread(part, streams, interrupt)),
         });
     }
     let result = wait(workers);
@@ -136,23 +136,44 @@ fn cannot_run(name: &str, e: &io::Error) -> Failed {
 }
 
 /// Runs a part in a thread.
-fn in_thread(part: Part, from: Input, to: Output, interrupt: &Arc<AtomicBool>) -> Helper {
+fn in_thread(part: Part, streams: Streams, interrupt: &Arc<AtomicBool>) -> Helper {
     let interrupt = Arc::clone(interrupt);
-    std::thread::spawn(move || help_with(part, from, to, &interrupt))
+    std::thread::spawn(move || run_part(part, streams, &interrupt))
 }
 
 /// A part with its input and output, ready to start.
 pub(super) enum Stage<'a> {
     /// A program with its name, and what [`Worker::Program`] keeps.
     Program(&'a str, Command, Option<PipeReader>),
-    Own(Part, Input, Output),
+    Own(Part, Streams),
+}
+
+/// Where a part reads and writes, if that is not the terminal.
+pub(super) struct Streams {
+    pub from: Option<Box<dyn Read + Send>>,
+    pub to: Option<Box<dyn Write + Send>>,
+    pub errors: Option<Box<dyn Write + Send>>,
 }
 
 /// Runs one of the shell's own commands.
-pub(super) fn help_with(
+pub(super) fn run_part(part: Part, streams: Streams, interrupt: &AtomicBool) -> Result<(), Failed> {
+    let Some(mut errors) = streams.errors else {
+        return perform(part, streams.from, streams.to, interrupt);
+    };
+    let done = perform(part, streams.from, streams.to, interrupt);
+    done.map_err(|(message, status)| {
+        if !message.is_empty() {
+            // There is nowhere left to report a failure to write this.
+            let _ = writeln!(errors, "error: {message}");
+        }
+        (String::new(), status)
+    })
+}
+
+fn perform(
     part: Part,
-    input: Input,
-    out: Output,
+    input: Option<Box<dyn Read + Send>>,
+    out: Option<Box<dyn Write + Send>>,
     interrupt: &AtomicBool,
 ) -> Result<(), Failed> {
     let terminal = out.is_none() && io::IsTerminal::is_terminal(&io::stdout());

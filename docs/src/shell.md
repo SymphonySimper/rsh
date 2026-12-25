@@ -28,6 +28,17 @@ error: program `export` not found
 
 This only looks at names that the shell already has in memory, and starts nothing, so the message comes at once.
 
+## Output and errors
+
+| Write | To |
+| --- | --- |
+| `make > log.txt` | send the output to a file |
+| `make 2> log.txt` | send the errors to a file |
+| `make &> log.txt` | send both to a file |
+| `make \|& search warning` | send both through a pipe, where `\|` only takes the output |
+
+`>>`, `2>>` and `&>>` add to the end of the file. To see nothing of it, send it to `/dev/null`: `make 2>/dev/null` hides the errors. The shell knows this name itself, so it is the same on Windows. A script hides what a program writes with [`.output()`](programs.md), which keeps it instead.
+
 ## The prompt
 
 The first row is the current directory and the git branch. You type on the second row. The `>` is red if the last line failed, and `shell::status()` shows the exit status.

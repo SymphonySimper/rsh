@@ -41,7 +41,7 @@ mod words;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-pub use ast::Redirect;
+pub use ast::{Redirect, Stream};
 pub use bytecode::Program;
 pub use choose::{find, next_words};
 pub use commands::{

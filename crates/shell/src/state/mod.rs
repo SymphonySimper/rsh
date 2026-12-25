@@ -6,7 +6,7 @@ mod running;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io::{self, PipeReader, Read, Write};
+use std::io::{self, PipeReader};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
@@ -28,10 +28,8 @@ use crate::programs::Programs;
 use crate::project;
 use crate::tasks::Tasks;
 use help::{about_command, help, help_about};
-use running::{Part, Stage, help_with, resolve, run_plain};
+use running::{Part, Stage, Streams, resolve, run_part, run_plain};
 
-type Input = Option<Box<dyn Read + Send>>;
-type Output = Option<Box<dyn Write + Send>>;
 type Helper = JoinHandle<Result<(), Failed>>;
 
 pub struct State {
@@ -363,10 +361,14 @@ impl State {
         let mut input: Option<PipeReader> = None;
         for (i, (step, part)) in steps.iter().zip(parts).enumerate() {
             let from = input.take().filter(|_| !step.has_input());
-            let (mut to, mut kept) = (None, None);
+            let (mut to, mut errors, mut kept) = (None, None, None);
             if i + 1 < steps.len() {
                 let pipe = Pipe::new()?;
                 input = Some(pipe.reader);
+                if step.pipes_errors {
+                    let writer = pipe.writer.try_clone();
+                    errors = Some(writer.map_err(|e| (format!("cannot make a pipe: {e}"), 1))?);
+                }
                 // With output in a file, the next one gets an empty pipe.
                 if !step.to_file() {
                     (to, kept) = (Some(pipe.writer), pipe.kept);
@@ -379,23 +381,36 @@ impl State {
                 if let Some(to) = to {
                     command.stdout(to);
                 }
+                if let Some(errors) = errors {
+                    command.stderr(errors);
+                }
                 stages.push(Stage::Program(&step.program, command, kept));
                 continue;
             }
-            let mut from = from.map(|from| Box::new(from) as Box<dyn Read + Send>);
-            let mut to = to.map(|to| Box::new(to) as Box<dyn Write + Send>);
+            let mut streams = Streams {
+                from: from.map(|from| Box::new(from) as _),
+                to: to.map(|to| Box::new(to) as _),
+                errors: errors.map(|errors| Box::new(errors) as _),
+            };
             for (kind, path) in &step.redirects {
                 let file = rsh_core::open(*kind, path)?;
                 if kind.is_input() {
-                    from = Some(Box::new(file));
-                } else {
-                    to = Some(Box::new(file));
+                    streams.from = Some(Box::new(file));
+                    continue;
+                }
+                if kind.has_errors() {
+                    let file = file.try_clone();
+                    let file = file.map_err(|e| files::fail("open", path, &e))?;
+                    streams.errors = Some(Box::new(file));
+                }
+                if kind.has_output() {
+                    streams.to = Some(Box::new(file));
                 }
             }
             if alone {
-                return help_with(part, from, to, &self.interrupt).map(|()| None);
+                return run_part(part, streams, &self.interrupt).map(|()| None);
             }
-            stages.push(Stage::Own(part, from, to));
+            stages.push(Stage::Own(part, streams));
         }
         #[cfg(unix)]
         if self.attended && programs && !picks {

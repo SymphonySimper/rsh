@@ -30,6 +30,8 @@ pub struct Step {
     pub program: String,
     pub args: Vec<String>,
     pub redirects: Vec<(Redirect, String)>,
+    /// Whether its errors go into the pipe too.
+    pub pipes_errors: bool,
     /// Variables for this program only.
     pub env: Vec<(String, String)>,
     /// Where it runs, if that is not where the script does.
@@ -201,7 +203,13 @@ impl Step {
             let file = open(*kind, path)?;
             if kind.is_input() {
                 command.stdin(file);
-            } else {
+                continue;
+            }
+            if kind.has_errors() {
+                let file = file.try_clone();
+                command.stderr(file.map_err(|e| cannot_open(path, &e))?);
+            }
+            if kind.has_output() {
                 command.stdout(file);
             }
         }
@@ -214,7 +222,7 @@ impl Step {
 
     /// Whether its output goes to a file.
     pub fn to_file(&self) -> bool {
-        self.redirects.iter().any(|(kind, _)| !kind.is_input())
+        self.redirects.iter().any(|(kind, _)| kind.has_output())
     }
 
     /// Replaces what it reads, or where it writes.
@@ -234,15 +242,25 @@ impl Step {
     }
 }
 
+/// The file that forgets what is written to it. The name works on every system.
+const NOWHERE: &str = "/dev/null";
+/// What the system calls it.
+const NULL: &str = if cfg!(windows) { "NUL" } else { NOWHERE };
+
 /// Opens the file of a redirect, or the text of `<<<`.
 pub fn open(kind: Redirect, path: &str) -> Result<File, Failed> {
+    let file = if path == NOWHERE { NULL } else { path };
     let opened = match kind {
         Redirect::Text => return feed(path).map_err(|e| (format!("cannot pass text: {e}"), 1)),
-        Redirect::Read => File::open(path),
-        Redirect::Write => File::create(path),
-        Redirect::Append => OpenOptions::new().append(true).create(true).open(path),
+        Redirect::Read => File::open(file),
+        Redirect::Write(_) => File::create(file),
+        Redirect::Append(_) => OpenOptions::new().append(true).create(true).open(file),
     };
-    opened.map_err(|e| (format!("cannot open `{path}`: {}", reason(&e)), 1))
+    opened.map_err(|e| cannot_open(path, &e))
+}
+
+fn cannot_open(path: &str, error: &Error) -> Failed {
+    (format!("cannot open `{path}`: {}", reason(error)), 1)
 }
 
 /// A pipe with text in it.
@@ -406,10 +424,26 @@ fn is_program(path: &Path) -> bool {
     path.is_file()
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::Stream;
 
+    #[test]
+    fn forgets_on_every_system() {
+        for kind in [Redirect::Write, Redirect::Append] {
+            let file = open(kind(Stream::Both), NOWHERE);
+            file.expect("a file").write_all(b"x").expect("written");
+        }
+        let mut text = String::new();
+        let file = open(Redirect::Read, NOWHERE);
+        file.expect("a file")
+            .read_to_string(&mut text)
+            .expect("read");
+        assert_eq!(text, "");
+    }
+
+    #[cfg(windows)]
     #[test]
     fn finds_batch_files() {
         let dir = std::env::temp_dir().join(format!("rsh-batch-{}", std::process::id()));
@@ -420,6 +454,7 @@ mod tests {
             program: "greet".to_owned(),
             args: vec!["you".to_owned()],
             redirects: Vec::new(),
+            pipes_errors: false,
             env: Vec::new(),
             dir: None,
         };

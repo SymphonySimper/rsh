@@ -102,7 +102,10 @@ pub fn partial(line: &str) -> Partial {
             now.start = at + 1;
             continue;
         }
-        let ends = c.is_whitespace() || "|<>;".contains(c) || line[at..].starts_with("&&");
+        let ends = c.is_whitespace()
+            || "|<>;".contains(c)
+            || line[at..].starts_with("&&")
+            || line[at..].starts_with("&>");
         if !ends {
             any = true;
             match c {
@@ -117,16 +120,20 @@ pub fn partial(line: &str) -> Partial {
         }
         let word = std::mem::take(&mut now.word);
         // A file to read or write is not an argument.
-        if std::mem::take(&mut any) && !std::mem::take(&mut now.redirect) {
+        let errors = c == '>' && line[..at].ends_with('2') && word == "2";
+        if std::mem::take(&mut any) && !std::mem::take(&mut now.redirect) && !errors {
             now.words.push(word);
         }
         match c {
             '<' | '>' => now.redirect = true,
+            '&' if line[at..].starts_with("&>") => {
+                now.redirect = true;
+                chars.next();
+            }
             '|' | ';' | '&' => {
                 now = Partial::default();
-                if c == '&' {
-                    chars.next();
-                }
+                // The second character of `&&`, `||` and `|&`.
+                chars.next_if(|(_, next)| "&|".contains(*next));
             }
             _ => {}
         }

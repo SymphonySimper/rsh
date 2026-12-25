@@ -398,6 +398,7 @@ pub struct StagePlan {
     pub external: bool,
     pub words: Vec<PlanWord>,
     pub redirects: Vec<(Redirect, PlanWord)>,
+    pub pipes_errors: bool,
 }
 
 #[derive(Debug)]
