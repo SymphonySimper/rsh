@@ -24,9 +24,9 @@ type PResult<T> = Result<T, Diag>;
 /// script cannot overflow the stack.
 const MAX_DEPTH: u32 = 120;
 
-const KEYWORDS: [&str; 25] = [
+const KEYWORDS: [&str; 24] = [
     "use", "let", "mut", "fn", "struct", "enum", "if", "else", "match", "while", "loop", "for",
-    "in", "return", "break", "continue", "true", "false", "impl", "use", "pub", "trait", "const",
+    "in", "return", "break", "continue", "true", "false", "impl", "pub", "trait", "const",
     "static", "mod",
 ];
 

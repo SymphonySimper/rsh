@@ -115,8 +115,7 @@ impl<'s> Parser<'s> {
                     open -= 1;
                     false
                 }
-                ')' | '|' => true,
-                ';' => true,
+                ')' | '|' | ';' => true,
                 '&' => self.lexer.rest().starts_with("&&"),
                 _ => c.is_whitespace(),
             };

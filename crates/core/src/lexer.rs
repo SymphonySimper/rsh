@@ -29,11 +29,6 @@ pub struct Lexer<'s> {
     pub pos: usize,
 }
 
-const PUNCT3: [&str; 1] = ["..="];
-const PUNCT2: [&str; 14] = [
-    "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "::",
-];
-
 impl<'s> Lexer<'s> {
     pub fn new(src: &'s str) -> Self {
         let pos = if src.starts_with("#!") {
@@ -107,19 +102,16 @@ impl<'s> Lexer<'s> {
             self.pos += 1;
             return Ok(Tok::Quote);
         }
-        for len in [3, 2] {
-            let known: &[&str] = if len == 3 { &PUNCT3 } else { &PUNCT2 };
-            if rest.get(..len).is_some_and(|text| known.contains(&text)) {
-                self.pos += len;
-                return Ok(Tok::Punct);
-            }
-        }
-        if rest.starts_with("..") {
-            self.pos += 2;
-            return Ok(Tok::Punct);
-        }
-        if "+-*/%<>=!?.,;:|(){}[]#".contains(first) {
-            self.pos += 1;
+        let punct = match rest.as_bytes() {
+            [b'.', b'.', b'=', ..] => 3,
+            [b'.', b'.', ..] | [b':', b':', ..] | [b'&', b'&', ..] | [b'|', b'|', ..] => 2,
+            [b'-' | b'=', b'>', ..] => 2,
+            [sign, b'=', ..] if b"=!<>+-*/%".contains(sign) => 2,
+            _ if "+-*/%<>=!?.,;:|(){}[]#".contains(first) => 1,
+            _ => 0,
+        };
+        if punct > 0 {
+            self.pos += punct;
             return Ok(Tok::Punct);
         }
         let span = Span::new(start, start + first.len_utf8());
