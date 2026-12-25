@@ -8,16 +8,19 @@ use crossterm::queue;
 use crossterm::terminal::size;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::{Editor, HINT};
+use super::{Editor, HINT, Helper};
+use crate::highlight::Change;
 
 impl Editor<'_> {
-    pub(super) fn layout(&self, width: usize) -> Layout {
+    pub(super) fn layout<'a>(&self, width: usize, colours: &'a [Change]) -> Layout<'a> {
         let mut layout = Layout {
             text: String::new(),
             row: self.prompt.above(),
             col: self.prompt.mark().1,
             cursor: (0, 0),
             width,
+            colours,
+            at: 0,
         };
         layout.push(&self.line[..self.at]);
         layout.cursor = (layout.row, layout.col);
@@ -25,9 +28,13 @@ impl Editor<'_> {
         layout
     }
 
-    pub(super) fn draw(&mut self) -> io::Result<()> {
+    pub(super) fn draw(&mut self, helper: &dyn Helper) -> io::Result<()> {
         let (width, height) = size_now();
-        let mut layout = self.layout(width);
+        let colours = helper.colours(&self.line, !self.suggest);
+        let mut layout = self.layout(width, &colours);
+        if !colours.is_empty() {
+            layout.text.push_str("\x1b[0m");
+        }
         let suggestion = self.suggestion();
         if !suggestion.is_empty() {
             layout.text.push_str(HINT);
@@ -72,17 +79,29 @@ impl Editor<'_> {
 }
 
 /// Text broken into rows the way the terminal shows it.
-pub(super) struct Layout {
+pub(super) struct Layout<'a> {
     text: String,
     row: usize,
     col: usize,
     pub(super) cursor: (usize, usize),
     width: usize,
+    /// Those that are still to come.
+    colours: &'a [Change],
+    /// How much of the line is in `text`.
+    at: usize,
 }
 
-impl Layout {
+impl Layout<'_> {
     fn push(&mut self, text: &str) {
         for c in text.chars() {
+            while let Some(((from, style), rest)) = self.colours.split_first()
+                && *from <= self.at
+            {
+                self.text.push_str("\x1b[0m");
+                self.text.push_str(style);
+                self.colours = rest;
+            }
+            self.at += c.len_utf8();
             if c == '\n' {
                 self.text.push_str("\x1b[K\r\n  ");
                 self.row += 1;
@@ -148,9 +167,12 @@ mod tests {
             col: 2,
             cursor: (0, 0),
             width: 5,
+            colours: &[(1, "\x1b[31m"), (3, "")],
+            at: 0,
         };
         layout.push("abc");
         assert_eq!((layout.row, layout.col), (1, 0));
+        assert_eq!(layout.text, "a\x1b[0m\x1b[31mbc\x1b[K\r\n");
         layout.push("abcd漢");
         assert_eq!((layout.row, layout.col), (2, 2));
         layout.push("\nx");

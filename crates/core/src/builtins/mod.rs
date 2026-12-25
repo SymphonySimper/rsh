@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::{LazyLock, atomic};
 use std::time::{Duration, Instant};
 
+use crate::facts;
 use crate::ids::Builtin as B;
 use crate::prompt::{self, Painter, Part};
 use crate::tasks;
@@ -335,9 +336,8 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
 
 fn colour(text: &str, code: &str) -> Value {
     /// Escape codes only help a person who looks at a terminal.
-    static SHOWN: LazyLock<bool> = LazyLock::new(|| {
-        std::env::var_os("NO_COLOR").is_none_or(|set| set.is_empty()) && io::stdout().is_terminal()
-    });
+    static SHOWN: LazyLock<bool> =
+        LazyLock::new(|| facts::wants_colour() && io::stdout().is_terminal());
     if *SHOWN && !text.is_empty() {
         return Value::str(format!("\x1b[{code}m{text}\x1b[0m"));
     }

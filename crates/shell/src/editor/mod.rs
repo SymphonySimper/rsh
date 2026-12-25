@@ -17,6 +17,7 @@ use crossterm::queue;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 
 use crate::complete::Completions;
+use crate::highlight::Change;
 use crate::history::History;
 use crate::prompt::Prompt;
 use crate::{finder, items, line};
@@ -51,6 +52,8 @@ pub trait Helper {
     fn is_incomplete(&self, line: &str) -> bool;
     /// Called for each character typed, to get ready for what comes next.
     fn typed(&mut self, line: &str);
+    /// The colours of a line. `ended` if nothing more will be typed.
+    fn colours(&self, line: &str, ended: bool) -> Vec<Change>;
     /// Lets the user change the line in their editor.
     fn edit(&mut self, line: &str) -> Result<String, String>;
 }
@@ -112,12 +115,12 @@ enum Done {
 
 impl Editor<'_> {
     fn run(&mut self, helper: &mut dyn Helper) -> io::Result<Read> {
-        self.draw()?;
+        self.draw(helper)?;
         let mut changed = false;
         loop {
             // Draw once for keys that arrive together.
             if changed && !event::poll(Duration::ZERO)? {
-                self.draw()?;
+                self.draw(helper)?;
                 changed = false;
             }
             // Only look for these while there is one to wait for.
@@ -143,7 +146,7 @@ impl Editor<'_> {
                 }
                 Event::Resize(..) => {
                     // The terminal has moved the text, so find the cursor.
-                    self.row = self.layout(size_now().0).cursor.0;
+                    self.row = self.layout(size_now().0, &[]).cursor.0;
                     Done::No
                 }
                 // Windows also reports when a key is let go.
@@ -168,7 +171,7 @@ impl Editor<'_> {
             self.list = None;
             self.suggest = false;
             self.at = self.line.len();
-            self.draw()?;
+            self.draw(helper)?;
             let mut out = io::stdout();
             if matches!(read, Read::Cancelled) {
                 out.write_all(b"^C")?;

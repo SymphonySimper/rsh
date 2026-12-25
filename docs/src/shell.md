@@ -78,6 +78,12 @@ Tab completes programs, files, options, `git` branches, variables and methods. I
 
 Earlier lines appear faint and in italics while you type, and Right takes them. Lines that start with a space are not kept in the history.
 
+## Colours
+
+The name of a command is green, and red if there is no such command. While it could still become one, it has no colour. Text in quotes, values in `{...}` and signs such as `|` have colours of their own, and so do the parts of code.
+
+These are the colours of your terminal's theme. Set the variable `NO_COLOR` before the shell starts to have none.
+
 ## Finding things
 
 Type parts of what you are looking for, in order: `smrs` finds `src/main.rs`.

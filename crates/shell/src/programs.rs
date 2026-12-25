@@ -7,12 +7,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::ops::Bound;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use rsh_core::{SCRIPT, facts};
+
+use crate::highlight::Known;
 
 pub type Names = Arc<BTreeSet<String>>;
 
@@ -42,6 +45,32 @@ impl Programs {
     pub fn known(&self) -> Option<Names> {
         let known = lock(&self.0.known);
         known.as_ref().map(|(_, names)| Arc::clone(names))
+    }
+
+    /// Whether there was one with this name, the last time.
+    pub fn knows(&self, name: &str) -> Known {
+        let Some(names) = self.known() else {
+            return Known::Unsure;
+        };
+        if facts::os() == "windows" {
+            // `Git.EXE` is `git` there, so the order does not help.
+            let start = |other: &&String| {
+                let start = other.get(..name.len());
+                start.is_some_and(|start| start.eq_ignore_ascii_case(name))
+            };
+            return match names.iter().filter(start).map(String::len).min() {
+                Some(len) if len == name.len() => Known::Yes,
+                Some(_) => Known::Start,
+                None if name.contains('.') => Known::Unsure,
+                None => Known::No,
+            };
+        }
+        let from = (Bound::Included(name), Bound::Unbounded);
+        match names.range::<str, _>(from).next() {
+            Some(next) if next == name => Known::Yes,
+            Some(next) if next.starts_with(name) => Known::Start,
+            _ => Known::No,
+        }
     }
 
     /// Looks again in a thread, unless one is still at it.
@@ -143,6 +172,9 @@ mod tests {
         // Nothing has changed, so nothing is put together again.
         assert!(Arc::ptr_eq(&all, &programs.read(&both)));
         assert!(Arc::ptr_eq(&all, &programs.known().expect("a list")));
+        let knows = |name: &str| programs.knows(name);
+        assert_eq!(knows("other"), Known::Yes);
+        assert_eq!((knows("oth"), knows("othr")), (Known::Start, Known::No));
         fs::remove_dir_all(&dir).expect("removed");
     }
 }

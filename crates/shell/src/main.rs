@@ -9,6 +9,7 @@ mod files;
 mod finder;
 mod foreground;
 mod git;
+mod highlight;
 mod hints;
 mod history;
 mod items;
@@ -24,6 +25,7 @@ mod state;
 mod store;
 mod tasks;
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -36,8 +38,10 @@ use rsh_core::{
     Diag, Failed, Link, NOT_VALID, Outcome, Rejected, Session, Sources, facts, next_words,
 };
 
+use commands::{COMMANDS, FILES};
 use complete::{Completer, Completions};
 use editor::Read;
+use highlight::{Change, Known};
 use history::History;
 use prompt::Prompt;
 use state::State;
@@ -53,6 +57,8 @@ struct Shell {
     state: State,
     completer: Completer,
     status: i32,
+    /// The functions that are commands, once something has asked.
+    own: OnceCell<Vec<String>>,
     /// How many rows the last prompt had above the text.
     rows: usize,
 }
@@ -227,6 +233,7 @@ impl Shell {
             state,
             completer: Completer::default(),
             status: 0,
+            own: OnceCell::new(),
             // As in the usual one.
             rows: 1,
         }
@@ -248,6 +255,7 @@ impl Shell {
     fn run_line(&mut self, line: &str, used: &[String]) {
         self.state.interrupt.store(false, Ordering::Relaxed);
         self.state.missing.take();
+        self.own.take();
         self.session.shell = Some(prompt::facts(self.status));
         if let Some(line) = line::in_background(line) {
             self.status = self.start_task(line);
@@ -394,11 +402,33 @@ impl Shell {
         let Some((name, args)) = self.state.missing.take() else {
             return;
         };
-        let commands = self.session.commands();
-        let own = next_words(&commands, &[]).into_iter();
-        let own: Vec<String> = own.map(|(name, _)| name.to_owned()).collect();
-        if let Some(hint) = hints::hint(&name, &args, used, &own, &self.state.programs) {
+        if let Some(hint) = hints::hint(&name, &args, used, self.own(), &self.state.programs) {
             eprintln!("  = help: {hint}");
+        }
+    }
+
+    fn own(&self) -> &[String] {
+        self.own.get_or_init(|| {
+            let commands = self.session.commands();
+            let own = next_words(&commands, &[]).into_iter();
+            own.map(|(name, _)| name.to_owned()).collect()
+        })
+    }
+
+    /// Whether there is a command with this name, as far as is known.
+    fn knows(&self, name: &str, external: bool) -> Known {
+        let known = self.state.programs.knows(name);
+        if external || known == Known::Yes {
+            return known;
+        }
+        let shell = COMMANDS.iter().chain(&FILES).map(|(own, ..)| *own);
+        let shell = shell.filter(|own| !self.state.disabled.iter().any(|off| off == own));
+        let all = shell.chain(self.own().iter().map(String::as_str));
+        let starts = all.filter(|own| own.starts_with(name));
+        match starts.map(str::len).min() {
+            Some(len) if len == name.len() => Known::Yes,
+            Some(_) => Known::Start,
+            None => known,
         }
     }
 
@@ -487,6 +517,16 @@ impl editor::Helper for Shell {
             self.completer
                 .prepare(line, &self.state, self.session.env());
         }
+    }
+
+    fn colours(&self, line: &str, ended: bool) -> Vec<Change> {
+        if !facts::wants_colour() {
+            return Vec::new();
+        }
+        if line::is_code(line, |name| self.session.is_variable(name)) {
+            return highlight::code(line);
+        }
+        highlight::commands(line, ended, |name, external| self.knows(name, external))
     }
 
     fn edit(&mut self, line: &str) -> Result<String, String> {

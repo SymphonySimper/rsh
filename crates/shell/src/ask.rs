@@ -12,6 +12,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::complete::Completions;
 use crate::editor::{self, Read};
 use crate::finder::{self, Choice};
+use crate::highlight::Change;
 use crate::history::History;
 use crate::items;
 use crate::prompt::Prompt;
@@ -32,6 +33,10 @@ impl editor::Helper for Text {
     }
 
     fn typed(&mut self, _line: &str) {}
+
+    fn colours(&self, _line: &str, _ended: bool) -> Vec<Change> {
+        Vec::new()
+    }
 
     fn edit(&mut self, _line: &str) -> Result<String, String> {
         Err("an answer has only one line".to_owned())

@@ -76,6 +76,7 @@ impl Terminal {
         // Stands in for an editor: it changes the file and ends.
         command.env("EDITOR", "sed -i s/draft/final/");
         command.env_remove("VISUAL");
+        command.env_remove("NO_COLOR");
         command.env_remove("XDG_CONFIG_HOME");
         let child = pair.slave.spawn_command(command).expect("the shell");
         let mut output = pair.master.try_clone_reader().expect("output");
@@ -295,6 +296,38 @@ fn completes() {
     t.wait("base.to_float(");
     t.send("\x03");
     assert_eq!(t.run("echo {ba\t}"), "21");
+}
+
+#[test]
+fn colours_the_line() {
+    let t = Terminal::new("colours");
+    t.program("frobnicate", "");
+    let colour = |line: &str, col: u16, wanted: u8| {
+        t.send("\x15");
+        t.until("an empty line", |s| s.ends_with("\n>"));
+        t.send(line);
+        let start = Instant::now();
+        loop {
+            let found = {
+                let screen = t.screen.lock().expect("screen");
+                let row = screen.screen().cursor_position().0;
+                let cell = screen.screen().cell(row, col);
+                cell.map(|cell| cell.fgcolor())
+            };
+            if found == Some(vt100::Color::Idx(wanted)) {
+                return;
+            }
+            assert!(start.elapsed() < TIMEOUT, "{line}: {found:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let (red, green, yellow, purple) = (1, 2, 3, 5);
+    colour("cd x", 2, green);
+    colour("frobnicate x", 2, green);
+    colour("frobnicat x", 2, red);
+    colour("xyzzy", 6, red);
+    colour("cat 'x'", 6, yellow);
+    colour("let x", 2, purple);
 }
 
 #[test]

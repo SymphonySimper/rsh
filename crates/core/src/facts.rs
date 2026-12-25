@@ -85,6 +85,11 @@ pub fn config_dir() -> Option<PathBuf> {
         .or_else(|| Some(std::env::home_dir()?.join(".config")))
 }
 
+/// Whether the user has not turned off colours, as <https://no-color.org> says.
+pub fn wants_colour() -> bool {
+    variable("NO_COLOR").is_none()
+}
+
 fn variable(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }

@@ -79,8 +79,8 @@ struct Cache {
 /// How many threads may look for something at the same time.
 const LOOKUPS: usize = 16;
 /// Programs that run the one named after them.
-const WRAPPERS: [&str; 7] = ["sudo", "doas", "env", "time", "nohup", "nice", "exec"];
-const KEYWORDS: [&str; 21] = [
+pub const WRAPPERS: [&str; 7] = ["sudo", "doas", "env", "time", "nohup", "nice", "exec"];
+pub const KEYWORDS: [&str; 21] = [
     "use", "pub", "mod", "static", "let", "mut", "fn", "struct", "enum", "if", "else", "match",
     "for", "in", "while", "loop", "break", "continue", "return", "true", "false",
 ];
