@@ -1,5 +1,5 @@
 //! Writes the reference pages of the documentation, from the comments in
-//! `core/src/reference.rs` and the command tables of the shell.
+//! `core/src/reference/` and the command tables of the shell.
 
 use std::fmt::Write;
 use std::fs;

@@ -417,7 +417,6 @@ pub enum PlanPart {
     Splice(u16),
 }
 
-/// A script that passed every check.
 /// What threads running the same script share.
 #[derive(Debug)]
 pub struct Code {
@@ -457,6 +456,7 @@ impl Code {
     }
 }
 
+/// A script that passed every check.
 #[derive(Debug)]
 pub struct Program {
     pub code: Arc<Code>,

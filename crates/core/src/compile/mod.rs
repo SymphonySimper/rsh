@@ -78,7 +78,6 @@ pub fn compile_line<'s>(
 struct Signature {
     index: u16,
     params: Vec<Type>,
-    /// For the last parameters.
     ret: Type,
     public: bool,
     /// Where there is one of this name.
@@ -164,7 +163,8 @@ struct Compiler<'s> {
     structs: Vec<StructInfo<'s>>,
     enums: Vec<EnumInfo<'s>>,
     frames: Vec<Frame<'s>>,
-    /// Types that must turn out to be printable, or not nested.
+    /// Types that are only known at the end, and must then be printable, not
+    /// nested, comparable or a key.
     show_later: Vec<(Span, Type)>,
     nest_later: Vec<(Span, Type)>,
     compare_later: Vec<(Span, Type)>,
