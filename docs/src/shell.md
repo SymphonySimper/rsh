@@ -39,6 +39,18 @@ This only looks at names that the shell already has in memory, and starts nothin
 
 `>>`, `2>>` and `&>>` add to the end of the file. To see nothing of it, send it to `/dev/null`: `make 2>/dev/null` hides the errors. The shell knows this name itself, so it is the same on Windows. A script hides what a program writes with [`.output()`](programs.md), which keeps it instead.
 
+## How long it takes
+
+`time` in front of a command shows how long it took, also for a whole pipe:
+
+```text
+> time cargo build --release
+    Finished `release` profile [optimized] target(s) in 41.20s
+took 41s
+```
+
+It writes this to the errors, so the output of the command stays as it is. With an option, as in `time -v make`, the program called `time` runs instead. A script [measures with `Instant::now()`](programs.md#how-long-it-took).
+
 ## The prompt
 
 The first row is the current directory and the git branch. You type on the second row. The `>` is red if the last line failed, and `shell::status()` shows the exit status.

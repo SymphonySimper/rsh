@@ -33,9 +33,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
+use std::time::Instant;
 
 use rsh_core::{
-    Diag, Failed, Link, NOT_VALID, Outcome, Rejected, Session, Sources, facts, next_words,
+    Diag, Failed, Link, NOT_VALID, Outcome, Rejected, Session, Sources, duration, facts, next_words,
 };
 
 use commands::{COMMANDS, FILES};
@@ -380,8 +381,11 @@ impl Shell {
             if !wanted {
                 continue;
             }
+            let command = line::timed(line, start).filter(|_| self.has_own("time"));
+            let begin = Instant::now();
             let out = Box::new(io::stdout());
             let interrupt = Arc::clone(&self.state.interrupt);
+            let start = command.unwrap_or(start);
             let result = self
                 .session
                 .command(line, start, out, &mut self.state, &interrupt);
@@ -391,6 +395,9 @@ impl Shell {
                 Err(rejected) => reject(&rejected, &Sources::single("input", line)),
             };
             self.hint(used);
+            if command.is_some() {
+                eprintln!("took {}", duration::show(begin.elapsed()));
+            }
             if self.state.interrupted() || self.state.exit.is_some() {
                 break;
             }
@@ -405,6 +412,12 @@ impl Shell {
         if let Some(hint) = hints::hint(&name, &args, used, self.own(), &self.state.programs) {
             eprintln!("  = help: {hint}");
         }
+    }
+
+    /// Whether this is still the command of the shell.
+    fn has_own(&self, name: &str) -> bool {
+        let is_it = |other: &String| other == name;
+        !self.state.disabled.iter().any(is_it) && !self.own().iter().any(is_it)
     }
 
     fn own(&self) -> &[String] {

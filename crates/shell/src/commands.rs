@@ -2,7 +2,7 @@
 //! documentation.
 
 /// Name, usage and description of commands that act on the shell itself.
-pub const COMMANDS: [(&str, &str, &str); 10] = [
+pub const COMMANDS: [(&str, &str, &str); 11] = [
     (
         "cd",
         "[dir]",
@@ -17,6 +17,11 @@ pub const COMMANDS: [(&str, &str, &str); 10] = [
         "run",
         "[command] [arguments]",
         "Run a command of this project, from `run.rsh` here or in a directory above, or list them",
+    ),
+    (
+        "time",
+        "<command>",
+        "Run a command, or a whole pipe, and show how long it took",
     ),
     (
         "tasks",
@@ -98,8 +103,8 @@ mod tests {
 
     /// Commands that make no sense in a script. Any other is short for a
     /// function, which `signatures/mod.rs` in `core` names.
-    const ONLY_HERE: [&str; 12] = [
-        "z", "run", "tasks", "learn", "pick", "which", "history", "help", "exit", "search",
+    const ONLY_HERE: [&str; 13] = [
+        "z", "run", "time", "tasks", "learn", "pick", "which", "history", "help", "exit", "search",
         "replace", "clear",
     ];
 

@@ -68,7 +68,7 @@ The same things in three shells. In rsh, most of what can fail gives a `Result`,
 | Pipe | `git log \| wc -l` | `git log \| wc -l` | `cmd!("git log").pipe(cmd!("wc -l"))` |
 | Pass text to a program | `tr a-z A-Z <<< "$text"` | `echo $text \| tr a-z A-Z` | `cmd!("tr a-z A-Z").input(text)` |
 | Write output to a file | `date > "$file"` | `date > $file` | `cmd!("date").write(file)` |
-| How long it takes | `time make` | `time make` | `cmd!("make").output()?.elapsed` |
+| Measure how long it takes | `time make` | `time make` | `cmd!("make").output()?.elapsed` |
 | Is it installed | `command -v git` | `type -q git` | `program::has("git")` |
 | Run in the background | `make &` | `make &` | `let _t = task::spawn(\|\| cmd!("make").status());` |
 | Wait for it | `wait` | `wait` | `task::spawn(\|\| cmd!("make").status()).wait()?.exit_ok()?;` |
@@ -113,6 +113,7 @@ Here you type commands as they are, as in the others.
 | Hide errors | `make 2>/dev/null` | `make 2>/dev/null` | `make 2>/dev/null` |
 | Search in errors too | `make 2>&1 \| grep warn` | `make &\| grep warn` | `make \|& search warn` |
 | Everything to a file | `make &> log.txt` | `make &> log.txt` | `make &> log.txt` |
+| How long it takes | `time make` | `time make` | `time make` |
 | Go back | `cd -` | `cd -` | `cd -` |
 | Jump to a directory | with zoxide: `z api` | with zoxide: `z api` | `z api` |
 | Search in files | `grep -rn text .` | `grep -rn text .` | `search text .` |

@@ -235,6 +235,24 @@ fn says_what_was_meant() {
 }
 
 #[test]
+fn times_commands() {
+    let t = Terminal::new("time");
+    t.program("slow", "sleep 0.3; echo out; exit 3");
+    assert!(t.run("time slow").starts_with("out\ntook "));
+    assert_eq!(t.run("shell::status()"), "3");
+    // All of the pipe, and only that command of the line.
+    assert!(
+        t.run("time slow | tr a-z A-Z; print(1)")
+            .starts_with("OUT\ntook ")
+    );
+    assert!(t.run("time ls 2>/dev/null >/dev/null").starts_with("took "));
+    assert_eq!(t.run("time"), "error: usage: time <command>");
+    assert!(t.run("time --help").contains("how long it took"));
+    t.program("time", "echo program $1");
+    assert_eq!(t.run("time -p"), "program -p");
+}
+
+#[test]
 fn redirects_errors() {
     let t = Terminal::new("errors");
     t.program("both", "echo out; echo bad >&2");

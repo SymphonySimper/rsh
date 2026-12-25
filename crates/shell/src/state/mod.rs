@@ -182,6 +182,7 @@ impl State {
                 }
                 _ => bad("usage: tasks [[-k] number]".to_owned()),
             },
+            "time" => bad("usage: time <command>".to_owned()),
             "run" => project::run(args, env, Some(self)),
             "learn" => self.learn(args, env),
             "exit" => {
@@ -425,7 +426,10 @@ impl Host for State {
     fn line(&mut self, steps: &[Step], env: &BTreeMap<String, String>) -> Result<(), Failed> {
         let mut steps = steps.to_vec();
         for step in &mut steps {
-            step.external |= self.disabled.contains(&step.program);
+            let option = step.args.first().is_some_and(|arg| arg.starts_with('-'));
+            // Programs called `time` have options, which this one has not.
+            let other = step.program == "time" && option && !wants_help(&step.args);
+            step.external |= other || self.disabled.contains(&step.program);
         }
         if let [step] = steps.as_slice()
             && step.redirects.is_empty()

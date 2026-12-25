@@ -151,6 +151,15 @@ pub fn in_background(line: &str) -> Option<&str> {
     (real && !command.is_empty()).then_some(command)
 }
 
+/// Where the command after `time` starts, if one starts at `start`. An option
+/// is for the program of that name.
+pub fn timed(line: &str, start: usize) -> Option<usize> {
+    let rest = line[start..].trim_start().strip_prefix("time")?;
+    let command = rest.trim_start();
+    let real = command.len() < rest.len() && !command.starts_with(['-', '|', '&', ';', '<', '>']);
+    (real && !command.is_empty()).then_some(line.len() - command.len())
+}
+
 /// Characters that need a `\` before them outside quotes.
 fn is_special(c: char) -> bool {
     c.is_whitespace() || "\"'{}()|<>*$&;`~".contains(c)
@@ -176,6 +185,15 @@ pub fn escape(text: &str, quote: Option<char>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_what_to_time() {
+        assert_eq!(timed("time  make", 0), Some(6));
+        assert_eq!(timed("a; time b", 2), Some(8));
+        for line in ["time", "time ", "time -p a", "time | a", "timer a", "make"] {
+            assert_eq!(timed(line, 0), None, "{line}");
+        }
+    }
 
     #[test]
     fn tells_code_from_commands() {
