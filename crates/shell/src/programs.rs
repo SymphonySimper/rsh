@@ -10,10 +10,10 @@ use std::fs;
 use std::ops::Bound;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use rsh_core::{SCRIPT, facts};
+use rsh_core::{SCRIPT, facts, lock};
 
 use crate::highlight::Known;
 
@@ -137,11 +137,6 @@ fn programs_in(dir: &PathBuf, extensions: &str) -> Vec<String> {
         runs.then(|| stem.to_owned())
     });
     names.collect()
-}
-
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
-    // A panic elsewhere at worst left something out.
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

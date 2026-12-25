@@ -136,8 +136,9 @@ pub struct Task {
     seen: AtomicBool,
 }
 
+/// Also if another thread has crashed while holding it.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // Whoever crashed while holding it has already been reported.
+    // That has been reported, and at worst left something out.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

@@ -57,6 +57,7 @@ pub use parser::Link;
 pub use pipes::{Pipe, Worker, wait};
 pub use session::{Rejected, Session};
 pub use sources::Sources;
+pub use tasks::lock;
 
 use compile::Form;
 use value::Value;

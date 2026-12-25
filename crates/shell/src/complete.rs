@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
-use rsh_core::{Session, next_words, reference};
+use rsh_core::{Session, lock, next_words, reference};
 
 use crate::commands::{COMMANDS, FILES};
 use crate::dirs::{Dirs, matching};
@@ -416,13 +416,6 @@ impl Cache {
         let known = self.pages.entry(page.to_owned());
         known.or_insert_with(|| man::flags(page, dir))
     }
-}
-
-fn lock(cache: &Mutex<Cache>) -> MutexGuard<'_, Cache> {
-    // A panic elsewhere at worst left something out.
-    cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// As they have to be typed.

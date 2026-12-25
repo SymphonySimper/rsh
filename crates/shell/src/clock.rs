@@ -5,10 +5,10 @@
 //! no clock on Earth changes at another moment.
 
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rsh_core::facts;
+use rsh_core::{facts, lock};
 
 use crate::tasks::apart;
 
@@ -58,7 +58,7 @@ pub fn is_coming() -> bool {
 }
 
 fn zone() -> MutexGuard<'static, Zone> {
-    ZONE.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&ZONE)
 }
 
 #[expect(clippy::disallowed_methods, reason = "only called in a thread")]

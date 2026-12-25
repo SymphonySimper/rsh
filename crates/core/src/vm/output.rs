@@ -2,6 +2,7 @@
 
 use std::io::Write;
 
+use crate::tasks::lock;
 use crate::value::Value;
 
 use super::{Halt, Run, Vm};
@@ -28,7 +29,7 @@ impl<'p> Vm<'p> {
         if self.lines.is_empty() {
             return Ok(());
         }
-        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = lock(&self.out);
         let written = out.write_all(&self.lines).and_then(|()| out.flush());
         drop(out);
         self.lines.clear();

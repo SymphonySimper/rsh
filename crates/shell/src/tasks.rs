@@ -10,10 +10,10 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rsh_core::duration;
+use rsh_core::{duration, lock};
 
 /// Tells the program that it is such a shell.
 pub const FLAG: &str = "--task";
@@ -47,10 +47,6 @@ struct Task {
 pub struct Tasks {
     all: Vec<Task>,
     last: usize,
-}
-
-fn lock(progress: &Mutex<Progress>) -> MutexGuard<'_, Progress> {
-    progress.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Tasks {

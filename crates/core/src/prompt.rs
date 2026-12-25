@@ -6,10 +6,10 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::tasks::{Plain, STACK, Seed};
+use crate::tasks::{Plain, STACK, Seed, lock};
 use crate::value::Value;
 use crate::vm::{Halt, Vm, typed};
 
@@ -61,19 +61,15 @@ pub struct Canvas {
 
 impl Canvas {
     fn change(&self, change: impl FnOnce(&mut State)) {
-        change(&mut self.lock());
+        change(&mut lock(&self.state));
         self.changed.notify_all();
-    }
-
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Waits until all is there, or for `whole` until the function has
     /// returned, and for `slow` until the slow parts are there.
     pub fn wait(&self, whole: Duration, slow: Duration) {
         let start = Instant::now();
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         loop {
             let limit = match state.ended {
                 true if !state.parts.contains(&Part::Slow(None)) => return,
@@ -89,22 +85,22 @@ impl Canvas {
     }
 
     pub fn parts(&self) -> Vec<Part> {
-        self.lock().parts.clone()
+        lock(&self.state).parts.clone()
     }
 
     /// Whether nothing will change any more.
     pub fn is_done(&self) -> bool {
-        let state = self.lock();
+        let state = lock(&self.state);
         state.ended && !state.parts.contains(&Part::Slow(None))
     }
 
     pub fn has_ended(&self) -> bool {
-        self.lock().ended
+        lock(&self.state).ended
     }
 
     /// What went wrong in the function.
     pub fn failure(&self) -> Option<String> {
-        self.lock().failed.clone()
+        lock(&self.state).failed.clone()
     }
 
     pub fn stop(&self) {
@@ -248,7 +244,7 @@ pub fn add_slow(vm: &Vm, work: &Value) -> Result<Value, Halt> {
     let Some(canvas) = &vm.canvas else {
         return Ok(Value::Unit);
     };
-    let at = canvas.lock().parts.len() - 1;
+    let at = lock(&canvas.state).parts.len() - 1;
     let (seed, work) = (Seed::new(vm), Plain::from(work));
     let started = canvas.thread(SLOW_LIMIT, move |canvas| {
         let program = seed.program();
