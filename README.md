@@ -66,7 +66,9 @@ rsh-run -c 'print(1 + 1);'
 - **Completion**: Tab completes programs, files, options with descriptions from man pages, `git` branches, variables and methods. Without man pages, as on Windows, `learn cargo build` reads the options from `cargo build --help`.
 - **Finding**: Ctrl+R finds an earlier line, Ctrl+T a file and Alt+C a directory, by typing parts of it. `pick` does the same for any pipe: `history | pick`. Files that git ignores are left out.
 - **Editor**: Alt+E opens the line in `$VISUAL` or `$EDITOR`, and brings it back when you close it.
-- **Prompt**: the path and the git branch, in your terminal's own colours, and `>` on the next row, which is red after a failure. You can draw it with a function of your own. It never waits for git: in a slow repository, the branch appears at the end of its row a moment later, without moving anything.
+- **Colours while typing**: the name of a command is red if there is no such command, before you press Enter.
+- **Errors**: `make 2>/dev/null` hides them, `make |& search warning` looks through them, also on Windows. `time make` shows how long it took.
+- **Prompt**: the path and the git branch, in your terminal's own colours, and `>` on the next row, which is red after a failure. At the right are the time, and how long the last command took. You can draw it with a function of your own. It never waits for git: in a slow repository, the branch appears at the end of its row a moment later, without moving anything.
 - **Suggestions**: earlier lines appear faint and in italics as you type; Right takes them. Lines that start with a space are not kept.
 - **`z`**: `cd` remembers where you go, and `z proj api` goes back by parts of the name. `z --list` shows them, and `z -d` forgets one.
 - **Built in**, so that no program has to start: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `search`, `replace` and more. `help` lists them.
