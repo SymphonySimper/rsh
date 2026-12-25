@@ -203,6 +203,8 @@ pub const GROUPS: &[Group] = reference! {
         ///
         /// Like everything in this module, it is only there at the prompt and in `config.rsh`.
         status();
+        /// How long the last line took.
+        duration();
         /// The current directory, with `~` for your home directory.
         path();
         /// The git branch, or the start of the commit's name. `None` outside a repository.
@@ -222,6 +224,17 @@ pub const GROUPS: &[Group] = reference! {
         /// });
         /// ```
         set_prompt(draw);
+        /// Draws what comes after the output of each line, before the next prompt.
+        ///
+        /// The usual one is an empty row. There is none at the top of an empty screen, as when the shell opens.
+        ///
+        /// ```rsh
+        /// shell::set_footer(|p| {
+        ///     p.add(style::grey("exit status {shell::status()}"));
+        ///     p.new_line();
+        /// });
+        /// ```
+        set_footer(draw);
         /// Turns off a command of the shell, so that its name is free for a program or for a `pub fn` of yours.
         ///
         /// Without `z`, the shell also stops remembering directories.

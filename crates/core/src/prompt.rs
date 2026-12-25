@@ -21,8 +21,9 @@ const SLOW_LIMIT: usize = 4;
 /// What the shell knows, for the functions in `shell`.
 #[derive(Clone, Copy)]
 pub struct Shell {
-    /// How the last line ended.
+    /// How the last line ended, and how long it took.
     pub status: i32,
+    pub duration: Duration,
     pub path: fn() -> String,
     pub branch: fn() -> Option<String>,
 }
@@ -32,6 +33,12 @@ pub enum Part {
     Text(String),
     /// `None` until it is known.
     Slow(Option<String>),
+    /// The time of day, which the shell fills in.
+    Clock,
+    /// What follows in this row goes to its end.
+    AlignRight,
+    /// The footer is before this, and the prompt after it.
+    Start,
     NewLine,
 }
 
@@ -156,32 +163,74 @@ impl Painter {
         })
     }
 
-    /// Starts to draw.
-    pub fn paint(self: &Arc<Self>, shell: Shell, env: &BTreeMap<String, String>) -> Arc<Canvas> {
+    fn draw(&self, shell: Shell, env: BTreeMap<String, String>, canvas: &Arc<Canvas>) {
+        let program = self.seed.program();
+        let mut vm = self.seed.vm(&program);
+        vm.env = env;
+        vm.shell = Some(shell);
+        vm.canvas = Some(Arc::clone(canvas));
+        vm.interrupt = Arc::clone(&canvas.interrupt);
+        let work = Value::from(&self.work);
+        // The closure gets the canvas, which is always the one of the machine
+        // it runs in.
+        if let Err(halt) = vm.call(typed!(&work, Fn), Some(Value::Unit), 0) {
+            canvas.fail(halt);
+        }
+    }
+}
+
+/// What the user has set, or nothing where they have not.
+#[derive(Clone, Default)]
+pub struct Painters {
+    pub prompt: Option<Arc<Painter>>,
+    /// Draws what follows the output of a line.
+    pub footer: Option<Arc<Painter>>,
+}
+
+impl Painters {
+    /// Takes over what others have.
+    pub fn update(&mut self, others: Self) {
+        self.prompt = others.prompt.or(self.prompt.take());
+        self.footer = others.footer.or(self.footer.take());
+    }
+
+    /// Starts to draw the prompt, and before it the footer, if there is
+    /// something for it to follow.
+    pub fn paint(
+        &self,
+        shell: Shell,
+        env: &BTreeMap<String, String>,
+        follows: bool,
+    ) -> Option<Arc<Canvas>> {
+        let prompt = Arc::clone(self.prompt.as_ref()?);
+        let footer = self.footer.clone().filter(|_| follows);
         let canvas = Arc::new(Canvas {
-            running: Arc::clone(&self.running),
+            running: Arc::clone(&prompt.running),
             ..Canvas::default()
         });
-        let (painter, env) = (Arc::clone(self), env.clone());
+        let env = env.clone();
         let started = canvas.thread(LIMIT, move |canvas| {
-            let program = painter.seed.program();
-            let mut vm = painter.seed.vm(&program);
-            vm.env = env;
-            vm.shell = Some(shell);
-            vm.canvas = Some(Arc::clone(canvas));
-            vm.interrupt = Arc::clone(&canvas.interrupt);
-            let work = Value::from(&painter.work);
-            // The closure gets the canvas, which is always the one of the
-            // machine it runs in.
-            if let Err(halt) = vm.call(typed!(&work, Fn), Some(Value::Unit), 0) {
-                canvas.fail(halt);
+            if let Some(footer) = footer {
+                footer.draw(shell, env.clone(), canvas);
+                // The prompt starts in a row of its own.
+                canvas.change(|state| {
+                    if state
+                        .parts
+                        .last()
+                        .is_some_and(|last| *last != Part::NewLine)
+                    {
+                        state.parts.push(Part::NewLine);
+                    }
+                    state.parts.push(Part::Start);
+                });
             }
+            prompt.draw(shell, env, canvas);
             canvas.change(|state| state.ended = true);
         });
         if !started {
             canvas.change(|state| state.ended = true);
         }
-        canvas
+        Some(canvas)
     }
 }
 

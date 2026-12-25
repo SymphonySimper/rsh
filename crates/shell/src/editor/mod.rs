@@ -21,7 +21,6 @@ use crate::highlight::Change;
 use crate::history::History;
 use crate::prompt::Prompt;
 use crate::{finder, items, line};
-use drawing::size_now;
 use listing::List;
 
 /// The most rows of a list to show at once.
@@ -72,6 +71,10 @@ pub struct Editor<'a> {
     killed: String,
     /// The cursor's row on screen, counted from the title.
     row: usize,
+    /// The widths of the rows above it, as they were drawn.
+    titles: Vec<usize>,
+    /// Whether the terminal has moved the text since then.
+    moved: bool,
     /// Off for the last drawing, which stays on screen.
     suggest: bool,
 }
@@ -93,6 +96,8 @@ pub fn read(
         past: None,
         killed: String::new(),
         row: 0,
+        titles: Vec::new(),
+        moved: false,
         suggest: true,
     };
     enable_raw_mode()?;
@@ -145,8 +150,7 @@ impl Editor<'_> {
                     Done::No
                 }
                 Event::Resize(..) => {
-                    // The terminal has moved the text, so find the cursor.
-                    self.row = self.layout(size_now().0, &[]).cursor.0;
+                    self.find_row();
                     Done::No
                 }
                 // Windows also reports when a key is let go.
@@ -171,6 +175,7 @@ impl Editor<'_> {
             self.list = None;
             self.suggest = false;
             self.at = self.line.len();
+            self.prompt.accept();
             self.draw(helper)?;
             let mut out = io::stdout();
             if matches!(read, Read::Cancelled) {

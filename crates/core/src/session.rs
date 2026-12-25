@@ -14,7 +14,7 @@ use crate::diag::{Diag, Span};
 use crate::entry::Entry;
 use crate::map::{Key, Keyed};
 use crate::parser::{Link, parse, parse_line};
-use crate::prompt::{Canvas, Painter, Shell};
+use crate::prompt::{Canvas, Painters, Shell};
 use crate::reference;
 use crate::systems::Systems;
 use crate::tasks::Task;
@@ -63,7 +63,7 @@ pub struct Session {
     tasks: Vec<Arc<Task>>,
     /// For the functions in `shell`.
     pub shell: Option<Shell>,
-    painter: Option<Arc<Painter>>,
+    painters: Painters,
 }
 
 /// A line that did not pass its checks.
@@ -88,10 +88,10 @@ impl Session {
         &self.env
     }
 
-    /// Starts to draw the prompt, if a function for it was set.
-    pub fn paint(&self) -> Option<Arc<Canvas>> {
-        let painter = self.painter.as_ref()?;
-        Some(painter.paint(self.shell?, &self.env))
+    /// Starts to draw the prompt, if a function for it was set. If it `follows`
+    /// the output of a line, the footer comes first.
+    pub fn paint(&self, follows: bool) -> Option<Arc<Canvas>> {
+        self.painters.paint(self.shell?, &self.env, follows)
     }
 
     /// Failures of tasks that have ended, and that nobody waited for.
@@ -328,7 +328,7 @@ impl Session {
             }
         }
         self.tasks.append(&mut vm.tasks);
-        self.painter = vm.painter.take().or(self.painter.take());
+        self.painters.update(std::mem::take(&mut vm.painters));
 
         // After an early end some variables were never set, so keep the old.
         if matches!(result, Ok(ref value) if !matches!(value, Value::Err(_))) {

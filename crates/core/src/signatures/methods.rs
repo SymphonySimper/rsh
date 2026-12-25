@@ -113,7 +113,7 @@ pub fn method_names(ty: &Type) -> &'static [&'static str] {
         Type::Duration => &["as_millis", "as_secs_f64"],
         Type::Instant => &["elapsed"],
         ty if *ty == OUTPUT => &["exit_ok"],
-        Type::Prompt => &["add", "new_line", "slow"],
+        Type::Prompt => &["add", "align_right", "clock", "new_line", "slow"],
         Type::Int => &["abs", "gb", "kb", "max", "mb", "min", "to_float"],
         Type::Float => &["abs", "floor", "round", "to_int"],
         _ => &[],
@@ -310,6 +310,8 @@ pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature>
             "add" => (vec![Str], Type::Unit, B::PromptAdd),
             "slow" => (vec![Type::func(vec![], Str)], Type::Unit, B::PromptSlow),
             "new_line" => (vec![], Type::Unit, B::PromptNewLine),
+            "align_right" => (vec![], Type::Unit, B::PromptAlignRight),
+            "clock" => (vec![], Type::Unit, B::PromptClock),
             _ => return None,
         },
         Type::Task(item) => match name {

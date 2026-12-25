@@ -10,6 +10,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{Editor, HINT, Helper};
 use crate::highlight::Change;
+use crate::prompt;
 
 impl Editor<'_> {
     pub(super) fn layout<'a>(&self, width: usize, colours: &'a [Change]) -> Layout<'a> {
@@ -26,6 +27,19 @@ impl Editor<'_> {
         layout.cursor = (layout.row, layout.col);
         layout.push(&self.line[self.at..]);
         layout
+    }
+
+    /// Finds the cursor's row after the terminal has changed its width, and so
+    /// moved the text.
+    pub(super) fn find_row(&mut self) {
+        let (width, _) = size_now();
+        let titles = self.titles.iter();
+        // A title that no longer fits goes on in further rows.
+        let more: usize = titles
+            .map(|title| title.saturating_sub(1) / (width + 1))
+            .sum();
+        self.row = self.layout(width, &[]).cursor.0 + more;
+        self.moved = true;
     }
 
     pub(super) fn draw(&mut self, helper: &dyn Helper) -> io::Result<()> {
@@ -52,7 +66,14 @@ impl Editor<'_> {
             queue!(out, MoveUp(self.row as u16))?;
         }
         write!(out, "\r")?;
+        if std::mem::take(&mut self.moved) {
+            // Or terminals remember that a row went on in the next one, and
+            // join the two when the width changes again.
+            write!(out, "\x1b[J")?;
+        }
+        self.titles.clear();
         for title in self.prompt.titles(width) {
+            self.titles.push(prompt::width(&title));
             write!(out, "{title}\x1b[K\r\n")?;
         }
         write!(out, "{}{}", self.prompt.mark().0, layout.text)?;

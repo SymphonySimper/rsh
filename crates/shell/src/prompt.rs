@@ -8,8 +8,11 @@ use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use rsh_core::facts;
 use rsh_core::prompt::{Canvas, Part, Shell};
 use unicode_width::UnicodeWidthChar;
+
+use crate::clock;
 
 /// The usual prompt.
 pub const USUAL: &str = include_str!("prompt.rsh");
@@ -19,9 +22,10 @@ const WHOLE: Duration = Duration::from_millis(50);
 const SLOW: Duration = Duration::from_millis(3);
 
 /// What the functions in `shell` tell.
-pub fn facts(status: i32) -> Shell {
+pub fn facts(status: i32, duration: Duration) -> Shell {
     Shell {
         status,
+        duration,
         path: || shorten_home(&std::env::current_dir().unwrap_or_default()),
         branch,
     }
@@ -37,21 +41,31 @@ pub struct Prompt {
     mark: String,
     mark_width: usize,
     waiting: bool,
+    /// Whether the footer is shown.
+    follows: bool,
+    /// When it was drawn, and how clocks showed that.
+    time: u64,
+    clock: Option<String>,
 }
 
 impl Prompt {
     /// If the function is late, `expected` rows are kept free above the text.
-    pub fn new(canvas: Arc<Canvas>, expected: usize) -> Self {
+    /// It `follows` something if there is a footer.
+    pub fn new(canvas: Arc<Canvas>, expected: usize, follows: bool) -> Self {
         canvas.wait(WHOLE, SLOW);
         let mut prompt = Self {
             canvas,
+            follows,
+            time: clock::now(),
             ..Self::default()
         };
         prompt.update();
         let rows: Vec<&[Part]> = prompt.rows().collect();
         // Without a last row, there must still be something to type after.
         let (above, last) = match rows.split_last() {
-            Some((last, above)) if prompt.canvas.has_ended() => (above.len(), row(last, None)),
+            Some((last, above)) if prompt.canvas.has_ended() => {
+                (above.len(), prompt.row(last, None))
+            }
             _ => {
                 let known = rows.iter().filter(|row| !row.is_empty()).count();
                 (known.max(expected), String::new())
@@ -74,7 +88,26 @@ impl Prompt {
     }
 
     fn rows(&self) -> impl Iterator<Item = &[Part]> {
-        self.parts.split(|part| *part == Part::NewLine)
+        let start = self.parts.iter().position(|part| *part == Part::Start);
+        let hidden = start.filter(|_| !self.follows).unwrap_or(0);
+        self.parts[hidden..].split(|part| *part == Part::NewLine)
+    }
+
+    /// The screen is empty now, so there is nothing left to follow.
+    pub fn stand_alone(&mut self) {
+        let before = self.rows().count();
+        self.follows = false;
+        self.above -= before - self.rows().count();
+    }
+
+    pub fn follows(&self) -> bool {
+        self.follows
+    }
+
+    /// The line starts now, which is what the clock then shows.
+    pub fn accept(&mut self) {
+        self.time = clock::now();
+        self.update();
     }
 
     pub fn is_waiting(&self) -> bool {
@@ -86,8 +119,16 @@ impl Prompt {
         // In this order, or the last part could be missed.
         self.waiting = !self.canvas.is_done();
         let parts = self.canvas.parts();
-        let changed = parts != self.parts;
+        let mut changed = parts != self.parts;
         self.parts = parts;
+        if self.parts.contains(&Part::Clock) {
+            self.waiting |= clock::is_coming();
+            let clock = clock::show(self.time);
+            changed |= clock != self.clock;
+            self.clock = clock;
+            // The first time, only this call has asked.
+            self.waiting |= clock::is_coming();
+        }
         changed
     }
 
@@ -120,14 +161,40 @@ impl Prompt {
         };
         let rows = self.rows().take(known).chain(std::iter::repeat(&[][..]));
         rows.take(self.above)
-            .map(move |parts| row(parts, Some(width)))
+            .map(move |parts| self.row(parts, Some(width)))
+    }
+
+    /// One row, with its right side if there is room for it.
+    fn row(&self, parts: &[Part], limit: Option<usize>) -> String {
+        let clock = match &self.clock {
+            Some(clock) if facts::wants_colour() => format!("\x1b[90m{clock}"),
+            Some(clock) => clock.clone(),
+            // Nothing may move when it is known.
+            None => " ".repeat(5),
+        };
+        let with_clock = parts.iter().map(|part| match part {
+            Part::Clock => Part::Text(clock.clone()),
+            other => other.clone(),
+        });
+        let parts: Vec<Part> = with_clock.collect();
+        let mut sides = parts.split(|part| *part == Part::AlignRight);
+        let mut out = side(sides.next().unwrap_or_default(), limit);
+        let right = side(sides.next().unwrap_or_default(), None);
+        // On the row that the user types on, there is no limit.
+        let free = limit.and_then(|limit| limit.checked_sub(width(&out) + width(&right)));
+        if let Some(free @ 2..) = free
+            && !right.is_empty()
+        {
+            out += &(" ".repeat(free) + &right);
+        }
+        out
     }
 }
 
 /// Puts a space between the parts. If they do not fit, the longest loses its
 /// start, as the end of a path says the most. A slow part that does not fit is
 /// left out, so that nothing changes for it.
-fn row(parts: &[Part], limit: Option<usize>) -> String {
+fn side(parts: &[Part], limit: Option<usize>) -> String {
     let sure = parts.iter().filter_map(|part| match part {
         Part::Text(text) => Some(width(text)).filter(|width| *width > 0),
         _ => None,
@@ -184,7 +251,7 @@ fn clean(text: &str) -> String {
     pieces(text).map(|(piece, _)| piece).collect()
 }
 
-fn width(text: &str) -> usize {
+pub fn width(text: &str) -> usize {
     pieces(text).map(|(_, width)| width).sum()
 }
 
@@ -258,7 +325,7 @@ mod tests {
 
     #[test]
     fn fits_the_row() {
-        let plain = |parts: &[Part], width| row(parts, Some(width)).replace("\x1b[0m", "");
+        let plain = |parts: &[Part], width| side(parts, Some(width)).replace("\x1b[0m", "");
         let mut parts = vec![
             text("~/projects/alpha"),
             text(""),
@@ -272,6 +339,53 @@ mod tests {
         assert_eq!(plain(&parts, 23), "~/projects/alpha main x");
         assert_eq!(plain(&parts, 22), "~/projects/alpha x");
         assert_eq!(plain(&parts, 9), "…/alpha x");
+    }
+
+    #[test]
+    fn has_a_right_side() {
+        let parts = [
+            text("~/a"),
+            Part::AlignRight,
+            text("took 2.5s"),
+            Part::Clock,
+        ];
+        let mut prompt = Prompt::default();
+        let plain = |prompt: &Prompt, width| {
+            let row = prompt.row(&parts, width);
+            pieces(&row)
+                .filter(|(_, width)| *width > 0)
+                .map(|(piece, _)| piece)
+                .collect()
+        };
+        let show = |prompt: &Prompt, width| -> String { plain(prompt, width) };
+        assert_eq!(show(&prompt, Some(22)), "~/a    took 2.5s      ");
+        prompt.clock = Some("09:05".to_owned());
+        assert_eq!(show(&prompt, Some(22)), "~/a    took 2.5s 09:05");
+        assert_eq!(show(&prompt, Some(20)), "~/a  took 2.5s 09:05");
+        assert_eq!(show(&prompt, Some(19)), "~/a");
+        assert_eq!(show(&prompt, None), "~/a");
+    }
+
+    #[test]
+    fn hides_the_footer() {
+        let parts = vec![
+            Part::NewLine,
+            Part::Start,
+            text("~"),
+            Part::NewLine,
+            text(">"),
+        ];
+        let mut prompt = Prompt {
+            parts,
+            above: 2,
+            follows: true,
+            ..Prompt::default()
+        };
+        assert_eq!(prompt.rows().count(), 3);
+        prompt.stand_alone();
+        assert_eq!((prompt.rows().count(), prompt.above), (2, 1));
+        prompt.stand_alone();
+        assert_eq!(prompt.above, 1);
     }
 
     #[test]

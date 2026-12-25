@@ -169,12 +169,14 @@ pub enum Builtin {
     Spawn,
 
     ShellStatus,
+    ShellDuration,
 
     ShellPath,
 
     ShellBranch,
 
     SetPrompt,
+    SetFooter,
     Disable,
 
     PromptAdd,
@@ -182,6 +184,8 @@ pub enum Builtin {
     PromptSlow,
 
     PromptNewLine,
+    PromptAlignRight,
+    PromptClock,
     ParMap,
     TaskWait,
     TaskIsDone,

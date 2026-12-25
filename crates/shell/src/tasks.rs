@@ -246,12 +246,12 @@ pub fn this_program() -> io::Result<PathBuf> {
 
 /// Ctrl+C at the prompt must not reach it, and it must not read the keyboard.
 #[cfg(unix)]
-fn apart(command: &mut Command) {
+pub fn apart(command: &mut Command) {
     std::os::unix::process::CommandExt::process_group(command, 0);
 }
 
 #[cfg(windows)]
-fn apart(command: &mut Command) {
+pub fn apart(command: &mut Command) {
     /// A console of its own that nobody sees.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);

@@ -66,6 +66,7 @@ impl Editor<'_> {
             KeyCode::Char('l') if ctrl => {
                 let _ = io::stdout().write_all(b"\x1b[H\x1b[2J");
                 self.row = 0;
+                self.prompt.stand_alone();
             }
             KeyCode::Char(c)
                 if !ctrl && (!alt || key.modifiers.contains(KeyModifiers::CONTROL)) =>

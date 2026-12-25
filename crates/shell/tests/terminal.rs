@@ -114,7 +114,17 @@ impl Terminal {
         input.flush().expect("typed");
     }
 
+    /// What is on the screen, without the times at the right.
     fn text(&self) -> String {
+        let all = self.all();
+        let rows = all.lines().map(|row| match row.rsplit_once("  ") {
+            Some((left, right)) if is_time(right) => left.trim_end(),
+            _ => row,
+        });
+        rows.collect::<Vec<_>>().join("\n")
+    }
+
+    fn all(&self) -> String {
         let screen = self.screen.lock().expect("screen");
         let rows: Vec<String> = screen
             .screen()
@@ -184,6 +194,12 @@ impl Terminal {
         // Each prompt has two rows.
         lines[2..lines.len() - 2].join("\n").trim_end().to_owned()
     }
+}
+
+/// Whether this ends like `took 2.5s 14:05`.
+fn is_time(text: &str) -> bool {
+    let clock = text.get(text.len().saturating_sub(5)..).unwrap_or_default();
+    clock.replace(|c: char| c.is_ascii_digit(), "0") == "00:00"
 }
 
 impl Drop for Terminal {
@@ -655,7 +671,7 @@ fn never_waits_for_a_drive() {
     t.send("\x15\x0cgit checkout \t");
     std::thread::sleep(Duration::from_millis(100));
     t.send("\t\x15echo two\r");
-    t.until("the output", |s| s.ends_with("\ntwo\n~/projects\n>"));
+    t.until("the output", |s| s.ends_with("\ntwo\n\n~/projects\n>"));
     assert!(start.elapsed() < Duration::from_secs(2));
 }
 
@@ -768,7 +784,7 @@ fn asks_questions() {
         s.contains(" Project ") && s.contains("docs")
     });
     t.send("we\r");
-    t.until("the choice", |s| s.ends_with("\nweb\n~\n>"));
+    t.until("the choice", |s| s.ends_with("\nweb\n\n~\n>"));
 
     // Ctrl+C stops all of it.
     t.send("\x0cfor i in 0..3 { print(io::input(\"More?\").is_err()); }\r");
@@ -796,6 +812,37 @@ fn asks_questions() {
 }
 
 #[test]
+fn spaces_prompts_and_shows_times() {
+    let t = Terminal::new("times");
+    // Nothing is above the first prompt, and the time is at the right.
+    let first = t.until("the time", |_| t.all().lines().next().is_some_and(is_time));
+    assert_eq!(first, "~\n>");
+    let all = t.all();
+    let row = all.lines().next().expect("a row");
+    assert_eq!((row.len(), row.starts_with("~  ")), (79, true), "{row}");
+    assert!(!row.contains("took"));
+
+    t.send("sleep 1.1\r");
+    t.until("the prompt", |s| s.ends_with("> sleep 1.1\n\n~\n>"));
+    let all = t.all();
+    let row = all.lines().nth(3).expect("a row");
+    let took = row.trim_start_matches(['~', ' ']);
+    assert!(took.starts_with("took 1."), "{row}");
+    // Also after an empty line, but not on an empty screen.
+    t.send("\r");
+    t.until("the prompt", |s| s.ends_with("\n\n~\n> \n\n~\n>"));
+    t.send("\x0c");
+    t.until("an empty screen", |s| s == "~\n>");
+    t.send("ls; clear\r");
+    t.until("an empty screen", |s| s == "~\n>");
+    t.send("clear; ls\r");
+    t.until("the files", |s| s.ends_with("projects\n\n~\n>"));
+
+    t.send("\x0cshell::set_footer(|p| p.add(\"-- {shell::status()}\"));\r");
+    t.until("the footer", |s| s.ends_with(";\n-- 0\n~\n>"));
+}
+
+#[test]
 fn draws_the_prompt_with_a_function() {
     // The configuration knows the shell too, and runs its `main`.
     let main = "fn main() { env::set_var(\"START\", shell::path()); }";
@@ -809,7 +856,7 @@ fn draws_the_prompt_with_a_function() {
     set("p.add(shell::path()); p.add(\"{shell::status()}$\");");
     t.until("one row", |s| s.ends_with("\n~ 0$"));
     t.send("\x0cfalse\r");
-    t.until("the status", |s| s == "~ 0$ false\n~ 1$");
+    t.until("the status", |s| s == "~ 0$ false\n\n~ 1$");
     t.send("abc\x1b[D\x1b[DX");
     t.until("the text", |s| s.ends_with("~ 1$ aXbc"));
 
@@ -823,7 +870,7 @@ fn draws_the_prompt_with_a_function() {
 
     // All of it can be late, and has its place.
     set("time::sleep(0.4); p.add(\"slow\"); p.new_line(); p.add(\"$\");");
-    t.until("something to type on", |s| s.ends_with(";\n\n>"));
+    t.until("something to type on", |s| s.ends_with(";\n\n\n>"));
     t.send("typed");
     t.until("the late row", |s| s.ends_with("\nslow\n> typed"));
 
@@ -883,7 +930,7 @@ fn picks_in_pipes() {
         t.send("gre");
         t.wait("1/3");
         t.send("\r");
-        t.until("the choice", |s| s.ends_with("\ngreen\n~\n>"));
+        t.until("the choice", |s| s.ends_with("\ngreen\n\n~\n>"));
     }
 }
 
@@ -893,7 +940,9 @@ fn edits_in_an_editor() {
     t.send("\x15\x0cecho a draft\x1be");
     t.wait("> echo a final");
     t.send("; echo b\r");
-    t.until("its output", |s| s.ends_with("; echo b\na final\nb\n~\n>"));
+    t.until("its output", |s| {
+        s.ends_with("; echo b\na final\nb\n\n~\n>")
+    });
     let left = fs::read_dir(t.dir.join("data"))
         .expect("directory")
         .flatten();

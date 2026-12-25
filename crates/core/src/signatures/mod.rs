@@ -89,7 +89,15 @@ pub const MODULES: &[(&str, &[&str])] = &[
     ("program", &["has"]),
     (
         SHELL,
-        &["status", "path", "branch", "set_prompt", "disable"],
+        &[
+            "status",
+            "duration",
+            "path",
+            "branch",
+            "set_prompt",
+            "set_footer",
+            "disable",
+        ],
     ),
     (
         "style",
@@ -195,12 +203,19 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
         ("os", "open") => (vec![Str], done(), B::Open),
         ("program", "has") => (vec![Str], Bool, B::Has),
         (SHELL, "status") => (vec![], Int, B::ShellStatus),
+        (SHELL, "duration") => (vec![], Type::Duration, B::ShellDuration),
         (SHELL, "path") => (vec![], Str, B::ShellPath),
         (SHELL, "branch") => (vec![], Type::option(Str), B::ShellBranch),
         (SHELL, "disable") => (vec![Str], Unit, B::Disable),
-        (SHELL, "set_prompt") => {
+        (SHELL, "set_prompt" | "set_footer") => {
             let draw = Type::func(vec![Type::Prompt], Unit);
-            (vec![draw], Unit, B::SetPrompt)
+            let is_footer = name == "set_footer";
+            let id = if is_footer {
+                B::SetFooter
+            } else {
+                B::SetPrompt
+            };
+            (vec![draw], Unit, id)
         }
         ("style", "red") => (vec![Str], Str, B::Red),
         ("style", "green") => (vec![Str], Str, B::Green),

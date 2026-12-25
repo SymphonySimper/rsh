@@ -1,6 +1,7 @@
 //! The interactive shell.
 
 mod ask;
+mod clock;
 mod commands;
 mod complete;
 mod dirs;
@@ -33,7 +34,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rsh_core::{
     Diag, Failed, Link, NOT_VALID, Outcome, Rejected, Session, Sources, duration, facts, next_words,
@@ -58,10 +59,15 @@ struct Shell {
     state: State,
     completer: Completer,
     status: i32,
+    /// How long the last line took.
+    duration: Duration,
+    /// Whether there is something above the next prompt.
+    follows: bool,
     /// The functions that are commands, once something has asked.
     own: OnceCell<Vec<String>>,
-    /// How many rows the last prompt had above the text.
-    rows: usize,
+    /// How many rows the last prompt had above the text, without a footer and
+    /// with one.
+    rows: [usize; 2],
 }
 
 #[expect(clippy::disallowed_methods, reason = "the end of the shell")]
@@ -174,25 +180,20 @@ fn run() -> io::Result<i32> {
             shell.state.later.finish();
             return Ok(status);
         }
-        if let Some(problem) = shell.state.later.problem() {
-            eprintln!("error: {problem}");
-        }
-        for message in shell.session.failed_tasks() {
-            eprintln!("error: in a task: {message}");
-        }
-        for message in shell.state.tasks.news() {
-            println!("{message}");
-        }
-        fresh_row()?;
+        fresh_row("\x1b[90m¬\x1b[0m")?;
+        shell.show_news();
         let mut prompt = shell.prompt();
         let start = std::mem::take(&mut line);
         let read = editor::read(&mut prompt, &mut history, &mut shell, start)?;
         prompt.stop();
+        (shell.follows, shell.duration) = (true, Duration::ZERO);
         match read {
             Read::End => shell.run_line("exit", &[]),
             Read::Cancelled => shell.status = 130,
             Read::Go(dir, rest) => {
                 shell.run_line(&format!("cd {}", line::escape(&dir, None)), &[]);
+                // The next prompt takes the place of this one.
+                shell.follows = prompt.follows() || shell.status != 0;
                 line = rest;
             }
             Read::Line(line) if line.trim().is_empty() => {}
@@ -204,12 +205,13 @@ fn run() -> io::Result<i32> {
     }
 }
 
-/// Starts a new row if the last program did not, and shows that it did not.
-fn fresh_row() -> io::Result<()> {
+/// Starts a new row if the last program did not, and shows that with a mark,
+/// which takes one column.
+fn fresh_row(mark: &str) -> io::Result<()> {
     if cfg!(windows) {
         // Asking is cheap there, and consoles differ in how they wrap.
         if crossterm::cursor::position()?.0 > 0 {
-            println!("\x1b[90m¬\x1b[0m");
+            println!("{mark}");
         }
         return Ok(());
     }
@@ -217,7 +219,7 @@ fn fresh_row() -> io::Result<()> {
     // The spaces only reach the next row if the cursor was not at the start.
     let spaces = " ".repeat(width.saturating_sub(1));
     let mut out = io::stdout();
-    write!(out, "\x1b[90m¬\x1b[0m{spaces}\r\x1b[K")?;
+    write!(out, "{mark}{spaces}\r\x1b[K")?;
     out.flush()
 }
 
@@ -228,15 +230,17 @@ fn config_file() -> Option<PathBuf> {
 impl Shell {
     fn new(state: State) -> Self {
         let mut session = Session::default();
-        session.shell = Some(prompt::facts(0));
+        session.shell = Some(prompt::facts(0, Duration::ZERO));
         Self {
             session,
             state,
             completer: Completer::default(),
             status: 0,
+            duration: Duration::ZERO,
+            follows: false,
             own: OnceCell::new(),
             // As in the usual one.
-            rows: 1,
+            rows: [1, 2],
         }
     }
 
@@ -257,7 +261,9 @@ impl Shell {
         self.state.interrupt.store(false, Ordering::Relaxed);
         self.state.missing.take();
         self.own.take();
-        self.session.shell = Some(prompt::facts(self.status));
+        self.state.cleared = false;
+        let start = Instant::now();
+        self.session.shell = Some(prompt::facts(self.status, self.duration));
         if let Some(line) = line::in_background(line) {
             self.status = self.start_task(line);
             return;
@@ -268,9 +274,27 @@ impl Shell {
         } else {
             self.run_commands(line, used);
         }
+        self.duration = start.elapsed();
+        self.follows = !self.state.cleared;
         self.state.moved(before);
         if line.trim_start().starts_with("learn") {
             self.completer.forget();
+        }
+    }
+
+    /// Says what has happened elsewhere since the last prompt.
+    fn show_news(&mut self) {
+        let problem = self.state.later.problem();
+        let problem = problem.map(|problem| format!("error: {problem}"));
+        let failed = self.session.failed_tasks().into_iter();
+        let failed = failed.map(|message| format!("error: in a task: {message}"));
+        for message in problem.into_iter().chain(failed) {
+            eprintln!("{message}");
+            self.follows = true;
+        }
+        for message in self.state.tasks.news() {
+            println!("{message}");
+            self.follows = true;
         }
     }
 
@@ -281,11 +305,13 @@ impl Shell {
     /// Starts the next prompt. Falls back to the usual one if that of the user
     /// fails.
     fn prompt(&mut self) -> Prompt {
-        self.session.shell = Some(prompt::facts(self.status));
+        self.session.shell = Some(prompt::facts(self.status, self.duration));
         let paint = |shell: &mut Self| {
-            let canvas = shell.session.paint().unwrap_or_default();
-            let prompt = Prompt::new(canvas, shell.rows);
-            shell.rows = prompt.above();
+            let follows = shell.follows;
+            let canvas = shell.session.paint(follows).unwrap_or_default();
+            let rows = &mut shell.rows[usize::from(follows)];
+            let prompt = Prompt::new(canvas, *rows, follows);
+            *rows = prompt.above();
             prompt
         };
         let prompt = paint(self);
@@ -451,7 +477,8 @@ impl Shell {
             Outcome::Done => 0,
             Outcome::Exit(status) => {
                 if self.state.interrupted() {
-                    println!();
+                    // Leaves the `^C`, unless a question has done so.
+                    let _ = fresh_row(" ");
                 } else {
                     self.state.exit = Some(status);
                 }

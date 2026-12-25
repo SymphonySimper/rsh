@@ -45,6 +45,8 @@ pub struct State {
     pub programs: Programs,
     /// The command that was not found, and its arguments.
     pub missing: RefCell<Option<(String, Vec<String>)>>,
+    /// Whether the last command has left an empty screen.
+    pub cleared: bool,
     /// Commands that the user does not want.
     pub disabled: Vec<String>,
     warned: bool,
@@ -64,6 +66,7 @@ impl State {
             tasks: Tasks::default(),
             programs: Programs::default(),
             missing: RefCell::default(),
+            cleared: false,
             disabled: Vec::new(),
             warned: false,
             attended: true,
@@ -425,6 +428,8 @@ impl State {
 impl Host for State {
     fn line(&mut self, steps: &[Step], env: &BTreeMap<String, String>) -> Result<(), Failed> {
         let mut steps = steps.to_vec();
+        let last = steps.last().map(|step| step.program.as_str());
+        self.cleared = matches!(last, Some("clear" | "reset"));
         for step in &mut steps {
             let option = step.args.first().is_some_and(|arg| arg.starts_with('-'));
             // Programs called `time` have options, which this one has not.

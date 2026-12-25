@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::bytecode::{Op, Program};
 use crate::commands::Host;
 use crate::ids::Builtin;
-use crate::prompt::{Canvas, Painter, Shell};
+use crate::prompt::{Canvas, Painters, Shell};
 use crate::tasks::{Output, Task};
 use crate::value::{Closure, Data, Failure, Value};
 pub use statics::{Shared, Statics};
@@ -66,8 +66,7 @@ pub struct Vm<'p> {
     pub shell: Option<Shell>,
     /// The prompt that this draws.
     pub canvas: Option<Arc<Canvas>>,
-    /// What `shell::set_prompt` was given.
-    pub painter: Option<Arc<Painter>>,
+    pub painters: Painters,
     pub statics: Statics,
     /// Tasks started from here.
     pub tasks: Vec<Arc<Task>>,
@@ -105,7 +104,7 @@ impl<'p> Vm<'p> {
             in_task: false,
             shell: None,
             canvas: None,
-            painter: None,
+            painters: Painters::default(),
             statics: Statics::new(program.code.statics.len()),
             tasks: Vec::new(),
         }

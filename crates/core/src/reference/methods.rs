@@ -460,6 +460,14 @@ pub const GROUPS: &[Group] = reference! {
         /// });
         /// ```
         slow(find);
+        /// The time of day in grey, such as `14:05`.
+        ///
+        /// It is when the prompt appeared, and once you press Enter, when the line started.
+        clock();
+        /// Puts what follows in this row at its right end.
+        ///
+        /// It is left out if there is no room for it, and on the row that you type on.
+        align_right();
         /// Goes on in a new row. You type on the last one.
         new_line();
     }

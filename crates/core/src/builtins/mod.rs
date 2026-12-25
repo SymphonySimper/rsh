@@ -55,6 +55,10 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             tasks::spawn(vm, &work)?
         }
         B::ShellStatus => Value::Int(vm.shell.map_or(0, |shell| shell.status).into()),
+        B::ShellDuration => {
+            let duration = vm.shell.map(|shell| shell.duration);
+            Other::Duration(duration.unwrap_or_default()).into()
+        }
         B::ShellPath => Value::str(vm.shell.map(|shell| (shell.path)()).unwrap_or_default()),
         B::ShellBranch => option(vm.shell.and_then(|shell| (shell.branch)()).map(Value::str)),
         B::Disable => {
@@ -66,7 +70,12 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
         }
         B::SetPrompt => {
             let work = vm.take(base);
-            vm.painter = Some(Painter::new(vm, &work));
+            vm.painters.prompt = Some(Painter::new(vm, &work));
+            Value::Unit
+        }
+        B::SetFooter => {
+            let work = vm.take(base);
+            vm.painters.footer = Some(Painter::new(vm, &work));
             Value::Unit
         }
         B::PromptAdd => {
@@ -74,6 +83,8 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             prompt::add(vm, Part::Text(text))?
         }
         B::PromptNewLine => prompt::add(vm, Part::NewLine)?,
+        B::PromptAlignRight => prompt::add(vm, Part::AlignRight)?,
+        B::PromptClock => prompt::add(vm, Part::Clock)?,
         B::PromptSlow => {
             let work = vm.take(base + 1);
             prompt::add_slow(vm, &work)?

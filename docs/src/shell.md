@@ -55,6 +55,19 @@ It writes this to the errors, so the output of the command stays as it is. With 
 
 The first row is the current directory and the git branch. You type on the second row. The `>` is red if the last line failed, and `shell::status()` shows the exit status.
 
+At the right end of the first row is the time, in grey. It is when the prompt appeared, and once you press Enter, it is when the line started. If the line took a second or longer, the next prompt says how long:
+
+```text
+~/projects/api main                                            12:20
+> cargo build --release
+    Finished `release` profile [optimized] target(s)
+
+~/projects/api main                                took 20m 5s 12:40
+>
+```
+
+An empty row follows each line's output. There is none at the top of an empty screen, as when the shell opens.
+
 You can draw it with a function of your own. Put it in your [configuration](#configuration), or try it at the prompt first. This is the usual one:
 
 ```rsh
@@ -64,18 +77,29 @@ fn main() {
     shell::set_prompt(|p| {
         p.add(style::bold(style::blue(shell::path())));
         p.slow(|| style::purple(shell::branch().unwrap_or("")));
+        p.align_right();
+        let took = shell::duration();
+        if took.as_secs_f64() >= 1.0 {
+            p.add(style::grey("took {took}"));
+        }
+        p.clock();
         p.new_line();
         let mark = if shell::status() == 0 { style::blue(">") } else { style::red(">") };
         p.add(style::bold(mark));
     });
+    shell::set_footer(|p| p.new_line());
 }
 ```
 
 - `p.add(text)` shows text at once.
 - `p.slow(|| ...)` is for what takes time, such as reading a file or running a program. It runs in the background, and is filled in when it is there.
 - `p.new_line()` goes on in a new row. You type on the last one.
+- `p.align_right()` puts the rest of the row at its right end. If the terminal is too narrow for both sides, only the left one is there.
+- `p.clock()` is the time, as above.
 
-There is a space between parts, and an empty one is left out. [`style`](functions.md#style-red) has the colours and bold text, and [`shell`](functions.md#shell-status) knows the path, the branch and the status. You can use everything else too:
+`shell::set_footer` is for what comes after the output of a line, before the next prompt. It works the same way, and the usual one is only an empty row.
+
+There is a space between parts, and an empty one is left out. [`style`](functions.md#style-red) has the colours and bold text, and [`shell`](functions.md#shell-status) knows the path, the branch, the status and how long the last line took. You can use everything else too:
 
 ```rsh
 fn cluster() -> str {
