@@ -24,11 +24,13 @@ type PResult<T> = Result<T, Diag>;
 /// script cannot overflow the stack.
 const MAX_DEPTH: u32 = 120;
 
-const KEYWORDS: [&str; 24] = [
-    "use", "let", "mut", "fn", "struct", "enum", "if", "else", "match", "while", "loop", "for",
-    "in", "return", "break", "continue", "true", "false", "impl", "pub", "trait", "const",
-    "static", "mod",
+/// The words of the language, which cannot be names.
+pub const KEYWORDS: [&str; 21] = [
+    "use", "pub", "mod", "static", "let", "mut", "fn", "struct", "enum", "if", "else", "match",
+    "for", "in", "while", "loop", "break", "continue", "return", "true", "false",
 ];
+/// These cannot be names either, although they have no meaning yet.
+const RESERVED: [&str; 3] = ["impl", "trait", "const"];
 
 pub fn parse(src: &str) -> PResult<Script<'_>> {
     let mut lexer = Lexer::new(src);
@@ -137,7 +139,7 @@ impl<'s> Parser<'s> {
         if self.token.tok != Tok::Word {
             return Err(self.unexpected(what));
         }
-        if KEYWORDS.contains(&text) {
+        if KEYWORDS.contains(&text) || RESERVED.contains(&text) {
             return Err(self
                 .unexpected(what)
                 .help(format!("`{text}` is a reserved word")));

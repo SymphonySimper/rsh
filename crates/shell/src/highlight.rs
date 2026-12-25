@@ -4,7 +4,9 @@
 //! are in memory. What it cannot know, such as whether a file is there, has
 //! no colour.
 
-use crate::complete::{KEYWORDS, WRAPPERS};
+use rsh_core::KEYWORDS;
+
+use crate::complete::WRAPPERS;
 
 /// The style of the text from this place on.
 pub type Change = (usize, &'static str);

@@ -8,7 +8,7 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
-use rsh_core::{Session, lock, next_words, reference};
+use rsh_core::{KEYWORDS, Session, lock, next_words, reference};
 
 use crate::commands::{COMMANDS, FILES};
 use crate::dirs::{Dirs, matching};
@@ -80,10 +80,6 @@ struct Cache {
 const LOOKUPS: usize = 16;
 /// Programs that run the one named after them.
 pub const WRAPPERS: [&str; 7] = ["sudo", "doas", "env", "time", "nohup", "nice", "exec"];
-pub const KEYWORDS: [&str; 21] = [
-    "use", "pub", "mod", "static", "let", "mut", "fn", "struct", "enum", "if", "else", "match",
-    "for", "in", "while", "loop", "break", "continue", "return", "true", "false",
-];
 
 impl Completer {
     /// Forgets options, which `learn` may have changed.

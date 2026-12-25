@@ -53,7 +53,7 @@ pub use diag::{Diag, Span};
 pub use entry::Entry;
 pub use exit::{End, Exit};
 pub use launch::{Launch, NOT_VALID, PROJECT, Source};
-pub use parser::Link;
+pub use parser::{KEYWORDS, Link};
 pub use pipes::{Pipe, Worker, wait};
 pub use session::{Rejected, Session};
 pub use sources::Sources;
