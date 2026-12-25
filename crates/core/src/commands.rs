@@ -249,12 +249,14 @@ const NULL: &str = if cfg!(windows) { "NUL" } else { NOWHERE };
 
 /// Opens the file of a redirect, or the text of `<<<`.
 pub fn open(kind: Redirect, path: &str) -> Result<File, Failed> {
-    let file = if path == NOWHERE { NULL } else { path };
+    let input = kind.is_input();
     let opened = match kind {
         Redirect::Text => return feed(path).map_err(|e| (format!("cannot pass text: {e}"), 1)),
-        Redirect::Read => File::open(file),
-        Redirect::Write(_) => File::create(file),
-        Redirect::Append(_) => OpenOptions::new().append(true).create(true).open(file),
+        // Windows cannot create this one, or make it empty.
+        _ if path == NOWHERE => OpenOptions::new().read(input).write(!input).open(NULL),
+        Redirect::Read => File::open(path),
+        Redirect::Write(_) => File::create(path),
+        Redirect::Append(_) => OpenOptions::new().append(true).create(true).open(path),
     };
     opened.map_err(|e| cannot_open(path, &e))
 }
