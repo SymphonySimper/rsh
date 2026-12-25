@@ -208,6 +208,10 @@ impl<'s> Parser<'s> {
                 ),
             );
         }
+        if !quoted && self.lexer.src[span.start as usize..].starts_with("!!") && text == "!!" {
+            return Err(Diag::new(span, "`!!` is from other shells")
+                .help("press Up for the last line, or quote it: `'!!'`"));
+        }
         if !text.is_empty() || (quoted && parts.is_empty()) {
             parts.push(WordPart::Text(text));
         }

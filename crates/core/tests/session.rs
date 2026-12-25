@@ -253,6 +253,11 @@ fn runs_command_lines() {
         Err("`&` only works at the end of a line".to_owned())
     );
     assert_eq!(run("a )"), Err("unmatched `)`".to_owned()));
+    for line in ["!!", "sudo !!"] {
+        let habit = "`!!` is from other shells".to_owned();
+        assert_eq!(run(line), Err(habit), "{line}");
+    }
+    assert_eq!(run("a hi!! '!!'"), words(&[&["a", "hi!!", "!!"]]));
 }
 
 #[test]

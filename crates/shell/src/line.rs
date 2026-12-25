@@ -21,7 +21,9 @@ pub fn is_code(line: &str, is_variable: impl Fn(&str) -> bool) -> bool {
             let after = text.split_once('"').map(|(_, after)| after);
             return after.is_some_and(|after| after.is_empty() || after.starts_with('.'));
         }
-        return line.starts_with(['(', '[', '{', '!'])
+        // `!!` alone is a habit from other shells, which a command explains.
+        let habit = line.split_whitespace().next() == Some("!!");
+        return !habit && line.starts_with(['(', '[', '{', '!'])
             || ["//", "/*", "#["]
                 .iter()
                 .any(|start| line.starts_with(start))
@@ -187,6 +189,7 @@ mod tests {
             "[1, 2]",
             "loop { }",
             "// note",
+            "!!x",
             "#[cfg(any())] fn f() {}",
         ] {
             assert!(is_code(line), "{line}");
@@ -205,6 +208,8 @@ mod tests {
             "false || x",
             "-x",
             "/bin/ls",
+            "!!",
+            "!! x",
         ] {
             assert!(!is_code(line), "{line}");
         }
