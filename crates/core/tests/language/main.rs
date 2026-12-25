@@ -1048,6 +1048,35 @@ fn links() {
 }
 
 #[test]
+fn measures_time() {
+    prints(
+        r#"
+        let start = Instant::now();
+        time::sleep(0.02);
+        let took: Duration = start.elapsed();
+        print(took.as_millis() >= 20 && took.as_secs_f64() < 10.0);
+        // A later look sees more, and they compare.
+        print(start.elapsed() > took && took == took);
+        let slow = cmd!("sh -c 'sleep 0.03; echo x'").output()?;
+        let fast = cmd!("true").output()?;
+        print(slow.elapsed.as_millis() >= 30);
+        print([slow, fast].sorted_by(|o| o.elapsed).map(|o| o.stdout.trim()));
+        // Tasks get copies of both.
+        print(task::spawn(|| start.elapsed() > took).wait());
+        "#,
+        "true\ntrue\ntrue\n[\"\", \"x\"]\ntrue",
+    );
+    refuses(
+        "print(\"{Instant::now()}\");",
+        &["`Instant` cannot be shown as text"],
+    );
+    refuses(
+        "struct Duration { n: int }",
+        &["type `Duration` is already defined"],
+    );
+}
+
+#[test]
 fn tasks() {
     prints(
         r#"

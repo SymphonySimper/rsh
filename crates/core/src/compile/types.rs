@@ -25,12 +25,14 @@ impl<'s> Compiler<'s> {
     }
 
     pub(super) fn name_type(&mut self, name: Name<'s>, ty: Type, public: bool) {
-        const BUILT_IN: [&str; 9] = [
+        const BUILT_IN: [&str; 11] = [
             "Command",
+            "Duration",
             "Error",
             "ExitStatus",
             "HashMap",
             "HashSet",
+            "Instant",
             "List",
             "Option",
             "Result",
@@ -116,6 +118,8 @@ impl<'s> Compiler<'s> {
             "Error" => Type::Error,
             "Command" => Type::Command,
             "ExitStatus" => Type::ExitStatus,
+            "Duration" => Type::Duration,
+            "Instant" => Type::Instant,
             _ => self
                 .find_type(
                     &[],
@@ -162,6 +166,8 @@ impl<'s> Compiler<'s> {
             Type::Task(t) => format!("Task<{}>", self.show(&t)),
             Type::Command => "Command".to_owned(),
             Type::ExitStatus => "ExitStatus".to_owned(),
+            Type::Duration => "Duration".to_owned(),
+            Type::Instant => "Instant".to_owned(),
             Type::Prompt => "Prompt".to_owned(),
             Type::Struct(i) => self.structs[i as usize].name.to_owned(),
             Type::Enum(i) => self.enums[i as usize].name.to_owned(),
@@ -247,6 +253,7 @@ impl<'s> Compiler<'s> {
             Type::Fn(_) => "call the function",
             Type::Command => "run it first, with `.status()?` or `.output()?`",
             Type::Task(_) => "use its result, which `.wait()` returns",
+            Type::Instant => "show how long ago it was, with `.elapsed()`",
             Type::Unit => "it has no value",
             _ => return,
         };

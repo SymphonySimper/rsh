@@ -373,8 +373,8 @@ pub const GROUPS: &[Group] = reference! {
         /// }
         /// ```
         status();
-        /// Runs it, and gives an `Output` with its `status`, `stdout` and
-        /// `stderr`. The text is all that the program wrote, with the line
+        /// Runs it, and gives an `Output` with its `status`, `stdout`,
+        /// `stderr` and how long it took, `elapsed`. The text is all that the program wrote, with the line
         /// break at the end. The program cannot read from the keyboard.
         ///
         /// ```rsh
@@ -416,6 +416,26 @@ pub const GROUPS: &[Group] = reference! {
         code();
         /// An error if the program failed, for `?`.
         exit_ok();
+    }
+    "Instant" "Measuring time" {
+        /// This moment, to measure from.
+        ///
+        /// ```rsh
+        /// let start = Instant::now();
+        /// cmd!("cargo build").status()?.exit_ok()?;
+        /// print("built in {start.elapsed()}");
+        /// ```
+        now();
+        /// How long ago it was.
+        elapsed();
+    }
+    "Duration" "How long something took" {
+        /// The seconds, with their fraction.
+        ///
+        /// Shown as text, a duration is written for people, as in `35ms`, `2.5s` and `20m 5s`. This is for calculating.
+        as_secs_f64();
+        /// The whole milliseconds.
+        as_millis();
     }
     "Output" "What a program wrote" {
         /// An error if the program failed, which has what it wrote to `stderr`.

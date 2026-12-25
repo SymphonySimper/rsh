@@ -358,6 +358,7 @@ impl<'s> Compiler<'s> {
                         | Type::Str
                         | Type::Path
                         | Type::Bool
+                        | Type::Duration
                         | Type::Unknown
                         | Type::Var(_)
                 ) {

@@ -26,6 +26,7 @@ Only variables with `mut` can change. The type of a variable is what it starts w
 | [`HashSet<T>`](#maps-and-sets) | Values that are there once |
 | `Option<T>` | `Some(value)` or `None` |
 | `Result<T>` | `Ok(value)` or `Err(error)` |
+| `Duration`, `Instant` | [How long something took](programs.md#how-long-it-took), and a moment to measure from |
 | `Task<T>` | [Work in the background](async.md) |
 | `fn(T) -> U` | A function |
 

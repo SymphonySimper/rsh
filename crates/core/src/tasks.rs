@@ -16,10 +16,9 @@ use std::time::Duration;
 
 use crate::bytecode::{Code, Program};
 use crate::commands::Step;
-use crate::exit::Exit;
 use crate::map::{Key, Keyed};
 use crate::prompt::Shell;
-use crate::value::{Closure, Data, Failure, Value};
+use crate::value::{Closure, Data, Failure, Other, Value};
 use crate::vm::{Halt, Shared, Statics, Vm, typed};
 
 /// Where output goes, shared by a script and its tasks. Each writes whole
@@ -50,7 +49,7 @@ pub enum Plain {
     Err(Failure),
     Task(Arc<Task>),
     Command(Vec<Step>),
-    Exit(Option<Exit>),
+    Other(Other),
 }
 
 impl From<&Value> for Plain {
@@ -79,7 +78,7 @@ impl From<&Value> for Plain {
             Value::Err(v) => Self::Err(Failure::clone(v)),
             Value::Task(v) => Self::Task(Arc::clone(v)),
             Value::Command(v) => Self::Command(v.to_vec()),
-            Value::Exit(v) => Self::Exit(Option::clone(v)),
+            Value::Other(v) => Self::Other(Other::clone(v)),
         }
     }
 }
@@ -121,7 +120,7 @@ impl From<&Plain> for Value {
             Plain::Err(v) => Self::Err(v.clone().into()),
             Plain::Task(v) => Self::Task(Arc::clone(v)),
             Plain::Command(v) => Self::Command(v.clone().into()),
-            Plain::Exit(v) => Self::Exit(v.clone().into()),
+            Plain::Other(v) => v.clone().into(),
         }
     }
 }

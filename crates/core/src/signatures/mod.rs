@@ -21,10 +21,11 @@ const ENTRY_FIELDS: [(&str, Type); 4] = [
     ("size", Type::Int),
     ("is_dir", Type::Bool),
 ];
-const OUTPUT_FIELDS: [(&str, Type); 3] = [
+const OUTPUT_FIELDS: [(&str, Type); 4] = [
     ("status", Type::ExitStatus),
     ("stdout", Type::Str),
     ("stderr", Type::Str),
+    ("elapsed", Type::Duration),
 ];
 
 /// What a command gives that has run, always the second.
@@ -101,8 +102,11 @@ pub const MODULES: &[(&str, &[&str])] = &[
 ];
 
 /// Types that have functions too. They need no `use`, as no type does.
-pub const TYPES: &[(&str, &[&str])] =
-    &[("HashMap", &["from", "new"]), ("HashSet", &["from", "new"])];
+pub const TYPES: &[(&str, &[&str])] = &[
+    ("HashMap", &["from", "new"]),
+    ("HashSet", &["from", "new"]),
+    ("Instant", &["now"]),
+];
 
 /// The commands of the shell that are short for a function. Scripts call the
 /// function.
@@ -223,6 +227,7 @@ pub fn function(module: &str, name: &str, types: &mut Unifier) -> Option<Signatu
             let item = types.fresh();
             (vec![Type::list(item.clone())], Type::set(item), B::SetFrom)
         }
+        ("Instant", "now") => (vec![], Type::Instant, B::Now),
         ("time", "sleep") => (vec![Type::Float], Unit, B::Sleep),
         _ => return None,
     };

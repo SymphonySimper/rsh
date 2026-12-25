@@ -24,6 +24,10 @@ pub enum Type {
     /// A program and its arguments, before it runs.
     Command,
     ExitStatus,
+    /// How long something took.
+    Duration,
+    /// A moment, to measure from.
+    Instant,
     /// What `shell::set_prompt` gives to its function.
     Prompt,
     /// An index into the program's structs.

@@ -13,7 +13,7 @@ use crate::facts;
 use crate::ids::Builtin as B;
 use crate::prompt::{self, Painter, Part};
 use crate::tasks;
-use crate::value::{Failure, Value};
+use crate::value::{Failure, Other, Value};
 use crate::vm::{Halt, Vm, compare, typed};
 
 /// Runs a built-in with its arguments in the registers from `base`.
@@ -111,6 +111,14 @@ pub fn run(vm: &mut Vm, id: B, base: usize) -> Result<Value, Halt> {
             }
             Value::Unit
         }
+
+        B::Now => Other::Instant(Instant::now()).into(),
+        B::Elapsed | B::AsSecs | B::AsMillis => match &*arg!(0, Other) {
+            Other::Instant(start) => Other::Duration(start.elapsed()).into(),
+            Other::Duration(time) if id == B::AsSecs => Value::Float(time.as_secs_f64()),
+            Other::Duration(time) => Value::Int(time.as_millis() as i64),
+            Other::Exit(_) => unreachable!("the checker knows the type"),
+        },
 
         B::StrLen => Value::Int(arg!(0, Str).len() as i64),
         B::StrIsEmpty => Value::Bool(arg!(0, Str).is_empty()),

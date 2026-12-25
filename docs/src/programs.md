@@ -9,7 +9,23 @@ let branch = cmd!("git branch --show-current").output()?.exit_ok()?.stdout.trim_
 ```
 
 - `status()` shows what the program writes, and gives an `ExitStatus`.
-- `output()` keeps what it writes, and gives an `Output` with `status`, `stdout` and `stderr`. The text is complete, with the line break at the end, so you often want `.trim_end()`.
+- `output()` keeps what it writes, and gives an `Output` with `status`, `stdout`, `stderr` and `elapsed`. The text is complete, with the line break at the end, so you often want `.trim_end()`.
+
+## How long it took
+
+`elapsed` is a `Duration`. As text it is written for people, such as `350ms`, `2.5s` or `20m 5s`, and `.as_secs_f64()` is for calculating. To measure anything else, keep the moment when it started:
+
+```rsh
+let start = Instant::now();
+cmd!("cargo build --release").status()?.exit_ok()?;
+let took = start.elapsed();
+print("built in {took}");
+if took.as_secs_f64() > 60.0 {
+    print("time for a coffee");
+}
+```
+
+Durations can be compared and sorted: `runs.sorted_by(|run| run.elapsed)`.
 
 ## Failure
 

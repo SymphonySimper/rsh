@@ -13,6 +13,7 @@ mod choose;
 mod commands;
 mod compile;
 mod diag;
+pub mod duration;
 mod entry;
 mod exit;
 pub mod facts;

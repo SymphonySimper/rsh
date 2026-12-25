@@ -68,6 +68,7 @@ The same things in three shells. In rsh, most of what can fail gives a `Result`,
 | Pipe | `git log \| wc -l` | `git log \| wc -l` | `cmd!("git log").pipe(cmd!("wc -l"))` |
 | Pass text to a program | `tr a-z A-Z <<< "$text"` | `echo $text \| tr a-z A-Z` | `cmd!("tr a-z A-Z").input(text)` |
 | Write output to a file | `date > "$file"` | `date > $file` | `cmd!("date").write(file)` |
+| How long it takes | `time make` | `time make` | `cmd!("make").output()?.elapsed` |
 | Is it installed | `command -v git` | `type -q git` | `program::has("git")` |
 | Run in the background | `make &` | `make &` | `let _t = task::spawn(\|\| cmd!("make").status());` |
 | Wait for it | `wait` | `wait` | `task::spawn(\|\| cmd!("make").status()).wait()?.exit_ok()?;` |

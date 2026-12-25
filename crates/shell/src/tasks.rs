@@ -13,6 +13,8 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use rsh_core::duration;
+
 /// Tells the program that it is such a shell.
 pub const FLAG: &str = "--task";
 /// How much output to keep of each: the end says how it went.
@@ -160,7 +162,12 @@ impl Task {
             Some((0, time)) => ("done in".to_owned(), time),
             Some((status, time)) => (format!("failed with status {status} after"), time),
         };
-        format!("[{}] {state} {}: {}", self.id, duration(time), self.line)
+        format!(
+            "[{}] {state} {}: {}",
+            self.id,
+            duration::show(time),
+            self.line
+        )
     }
 
     fn stop(&self) {
@@ -287,16 +294,6 @@ fn pack(source: &str, line: &str) -> String {
 pub fn unpack(text: &str) -> Option<(&str, &str)> {
     let (len, rest) = text.split_once('\n')?;
     rest.split_at_checked(len.parse().ok()?)
-}
-
-fn duration(time: Duration) -> String {
-    let seconds = time.as_secs();
-    match seconds {
-        0..10 => format!("{:.1}s", time.as_secs_f64()),
-        10..60 => format!("{seconds}s"),
-        60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
-        _ => format!("{}h {}m", seconds / 3600, seconds / 60 % 60),
-    }
 }
 
 #[cfg(test)]

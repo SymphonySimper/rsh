@@ -7,9 +7,11 @@
 use std::fmt::Write;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::bytecode::Shape;
 use crate::commands::Step;
+use crate::duration;
 use crate::exit::{self, Exit};
 use crate::map::{Key, Keyed};
 use crate::tasks::Task;
@@ -33,8 +35,23 @@ pub enum Value {
     Err(Rc<Failure>),
     Task(Arc<Task>),
     Command(Rc<Vec<Step>>),
+    Other(Rc<Other>),
+}
+
+/// What few scripts use. One kind of [`Value`] for all of it keeps the virtual
+/// machine faster than several would.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Other {
     /// How a program ended. Nothing if it did not fail.
-    Exit(Rc<Option<Exit>>),
+    Exit(Option<Exit>),
+    Duration(Duration),
+    Instant(Instant),
+}
+
+impl From<Other> for Value {
+    fn from(other: Other) -> Self {
+        Self::Other(Rc::new(other))
+    }
 }
 
 /// A struct, or an enum variant with fields.
@@ -147,7 +164,11 @@ impl Value {
             Self::Fn(_) => write!(out, "fn"),
             Self::Task(_) => write!(out, "task"),
             Self::Command(_) => write!(out, "command"),
-            Self::Exit(exit) => write!(out, "{}", exit::show(Option::as_ref(exit))),
+            Self::Other(other) => match &**other {
+                Other::Exit(exit) => write!(out, "{}", exit::show(exit.as_ref())),
+                Other::Duration(time) => write!(out, "{}", duration::show(*time)),
+                Other::Instant(_) => write!(out, "instant"),
+            },
             Self::Err(e) => write!(out, "{}", e.message),
         };
     }
@@ -168,7 +189,7 @@ impl PartialEq for Value {
             (Self::Err(a), Self::Err(b)) => a.message == b.message && a.code == b.code,
             (Self::Task(a), Self::Task(b)) => Arc::ptr_eq(a, b),
             (Self::Command(a), Self::Command(b)) => a == b,
-            (Self::Exit(a), Self::Exit(b)) => a == b,
+            (Self::Other(a), Self::Other(b)) => a == b,
             _ => false,
         }
     }

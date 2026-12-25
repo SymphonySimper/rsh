@@ -594,7 +594,7 @@ fn runs_lines_in_the_background() {
     let started = t.run("sleep 0.4 && ls && echo got {name} && false &");
     assert!(started.starts_with("[1] sleep 0.4 &&"), "{started}");
     t.run("cd");
-    assert!(t.run("tasks").starts_with("[1] running for 0."));
+    assert!(t.run("tasks").starts_with("[1] running for "));
     // Each new prompt tells what has ended.
     let start = Instant::now();
     let mut news = String::new();

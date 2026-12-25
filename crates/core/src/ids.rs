@@ -186,4 +186,8 @@ pub enum Builtin {
     TaskWait,
     TaskIsDone,
     Sleep,
+    Now,
+    Elapsed,
+    AsSecs,
+    AsMillis,
 }

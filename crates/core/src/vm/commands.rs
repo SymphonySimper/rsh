@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 use crate::ast::{Redirect, Stream};
 use crate::bytecode::CommandPlan;
@@ -11,7 +12,7 @@ use crate::entry::Asked;
 use crate::exit::Exit;
 use crate::ids::Builtin as B;
 use crate::signatures::{OUTPUT, STRUCTS};
-use crate::value::{Data, Value};
+use crate::value::{Data, Other, Value};
 use crate::words;
 
 use super::{Halt, Run, Vm, typed};
@@ -65,18 +66,20 @@ impl<'p> Vm<'p> {
     /// in the registers from `base`.
     pub fn command_method(&mut self, id: B, base: usize) -> Run<Value> {
         let recv = self.take(base);
-        Ok(match (id, recv) {
-            (B::ExitSuccess, Value::Exit(exit)) => Value::Bool(exit.is_none()),
-            (B::ExitCode, Value::Exit(exit)) => {
-                match exit.as_ref().as_ref().map_or(Some(0), Exit::code) {
+        if let Value::Other(other) = &recv
+            && let Other::Exit(exit) = &**other
+        {
+            return Ok(match (id, exit) {
+                (B::ExitSuccess, exit) => Value::Bool(exit.is_none()),
+                (B::ExitCode, exit) => match exit.as_ref().map_or(Some(0), Exit::code) {
                     Some(code) => Value::Int(code.into()),
                     None => Value::None,
-                }
-            }
-            (B::ExitOk, Value::Exit(exit)) => match exit.as_ref() {
-                Some(exit) => self.failure(exit.message(), exit.status()),
-                None => Value::Unit,
-            },
+                },
+                (_, Some(exit)) => self.failure(exit.message(), exit.status()),
+                (_, None) => Value::Unit,
+            });
+        }
+        Ok(match (id, recv) {
             (B::OutputOk, Value::Data(output)) => self.output_ok(output),
             (_, Value::Command(steps)) => self.with_command(id, steps, base)?,
             _ => unreachable!("the checker knows the type"),
@@ -85,10 +88,10 @@ impl<'p> Vm<'p> {
 
     /// Says what the program has said about it.
     fn output_ok(&self, output: Rc<Data>) -> Value {
-        let [Value::Exit(exit), _, Value::Str(errors)] = output.fields.as_slice() else {
+        let [Value::Other(status), _, Value::Str(errors), _] = output.fields.as_slice() else {
             return Value::Data(output);
         };
-        let Some(exit) = exit.as_ref() else {
+        let Other::Exit(Some(exit)) = &**status else {
             return Value::Data(output);
         };
         let mut message = exit.message();
@@ -163,14 +166,16 @@ impl<'p> Vm<'p> {
         };
         self.stop_if_interrupted()?;
         Ok(match result {
-            Ok(exit) => Value::Exit(exit.into()),
+            Ok(exit) => Other::Exit(exit).into(),
             Err((message, code)) => self.failure(message, code),
         })
     }
 
     fn read_command(&mut self, steps: &[Step]) -> Run<Value> {
         self.flush()?;
+        let start = Instant::now();
         let result = commands::output(steps, &self.env);
+        let elapsed = start.elapsed();
         self.stop_if_interrupted()?;
         let output = match result {
             Ok(output) => output,
@@ -178,9 +183,10 @@ impl<'p> Vm<'p> {
         };
         let shape = STRUCTS.iter().position(|(_, ty, _)| *ty == OUTPUT);
         let fields = vec![
-            Value::Exit(output.exit.into()),
+            Other::Exit(output.exit).into(),
             Value::str(output.stdout),
             Value::str(output.stderr),
+            Other::Duration(elapsed).into(),
         ];
         let shape = shape.unwrap_or_default() as u16;
         Ok(Value::Data(Rc::new(Data { shape, fields })))

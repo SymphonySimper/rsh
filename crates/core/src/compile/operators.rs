@@ -98,10 +98,14 @@ impl<'s> Compiler<'s> {
             (BinOp::Le, Type::Int) => Some(Op::LeInt { dst, a, b }),
             (BinOp::Gt, Type::Int) => Some(Op::LtInt { dst, a: b, b: a }),
             (BinOp::Ge, Type::Int) => Some(Op::LeInt { dst, a: b, b: a }),
-            (BinOp::Lt, Type::Float | Type::Str) => Some(Op::Lt { dst, a, b }),
-            (BinOp::Le, Type::Float | Type::Str) => Some(Op::Le { dst, a, b }),
-            (BinOp::Gt, Type::Float | Type::Str) => Some(Op::Lt { dst, a: b, b: a }),
-            (BinOp::Ge, Type::Float | Type::Str) => Some(Op::Le { dst, a: b, b: a }),
+            (BinOp::Lt, Type::Float | Type::Str | Type::Duration) => Some(Op::Lt { dst, a, b }),
+            (BinOp::Le, Type::Float | Type::Str | Type::Duration) => Some(Op::Le { dst, a, b }),
+            (BinOp::Gt, Type::Float | Type::Str | Type::Duration) => {
+                Some(Op::Lt { dst, a: b, b: a })
+            }
+            (BinOp::Ge, Type::Float | Type::Str | Type::Duration) => {
+                Some(Op::Le { dst, a: b, b: a })
+            }
             (_, Type::Var(_)) => {
                 self.unclear(left.span);
                 None

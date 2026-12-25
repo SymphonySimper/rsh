@@ -1,6 +1,6 @@
 //! Registers, and comparing what is in them.
 
-use crate::value::Value;
+use crate::value::{Other, Value};
 
 use super::Vm;
 
@@ -36,6 +36,10 @@ pub fn compare(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
         (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
         (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
         (Value::Bool(a), Value::Bool(b)) => Some(a.cmp(b)),
+        (Value::Other(a), Value::Other(b)) => match (&**a, &**b) {
+            (Other::Duration(a), Other::Duration(b)) => Some(a.cmp(b)),
+            _ => None,
+        },
         _ => None,
     }
 }

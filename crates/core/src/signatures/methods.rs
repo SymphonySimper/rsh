@@ -110,6 +110,8 @@ pub fn method_names(ty: &Type) -> &'static [&'static str] {
             "write",
         ],
         Type::ExitStatus => &["code", "exit_ok", "success"],
+        Type::Duration => &["as_millis", "as_secs_f64"],
+        Type::Instant => &["elapsed"],
         ty if *ty == OUTPUT => &["exit_ok"],
         Type::Prompt => &["add", "new_line", "slow"],
         Type::Int => &["abs", "gb", "kb", "max", "mb", "min", "to_float"],
@@ -291,6 +293,15 @@ pub fn method(recv: &Type, name: &str, types: &mut Unifier) -> Option<Signature>
             "exit_ok" => (vec![], Type::result(Type::Unit), B::ExitOk),
             _ => return None,
         },
+        Type::Duration => match name {
+            "as_secs_f64" => (vec![], Float, B::AsSecs),
+            "as_millis" => (vec![], Int, B::AsMillis),
+            _ => return None,
+        },
+        Type::Instant => match name {
+            "elapsed" => (vec![], Type::Duration, B::Elapsed),
+            _ => return None,
+        },
         ty if *ty == OUTPUT => match name {
             "exit_ok" => (vec![], Type::result(OUTPUT), B::OutputOk),
             _ => return None,
@@ -345,6 +356,8 @@ mod tests {
             Type::result(Type::Str),
             Type::task(Type::Str),
             Type::Prompt,
+            Type::Duration,
+            Type::Instant,
             Type::Int,
             Type::Float,
         ];
