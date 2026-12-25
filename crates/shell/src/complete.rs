@@ -7,9 +7,8 @@ use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::SystemTime;
 
-use rsh_core::{SCRIPT, Session, next_words, reference};
+use rsh_core::{Session, next_words, reference};
 
 use crate::commands::{COMMANDS, FILES};
 use crate::dirs::{Dirs, matching};
@@ -18,6 +17,7 @@ use crate::git::{refs, takes_branch};
 use crate::later::Later;
 use crate::line::{self, Partial};
 use crate::man::{self, Flag};
+use crate::programs::Programs;
 use crate::project;
 use crate::state::{State, page_name};
 
@@ -71,8 +71,7 @@ pub struct Completer {
 /// Remembers what is slow to find.
 #[derive(Default)]
 struct Cache {
-    /// The programs in each directory of `PATH`, and when it last changed.
-    programs: HashMap<PathBuf, (Option<SystemTime>, Vec<String>)>,
+    programs: Programs,
     pages: HashMap<String, Vec<Flag>>,
     commands: HashMap<String, Vec<Flag>>,
 }
@@ -99,7 +98,7 @@ impl Completer {
         let first = now.words.is_empty();
         if first && now.word.chars().count() == 1 && self.asked.insert(String::new()) {
             let cache = Arc::clone(&self.cache);
-            std::thread::spawn(move || lock(&cache).programs());
+            std::thread::spawn(move || lock(&cache).programs.all());
         }
         if first || !line.ends_with(' ') || now.words.len() > 3 {
             return;
@@ -319,7 +318,7 @@ impl Lookup {
     }
 
     fn programs(&self) -> impl Iterator<Item = Item> + use<> {
-        let names = lock(&self.cache).programs();
+        let names = lock(&self.cache).programs.all();
         names.into_iter().map(|name| Item::new(&name, ""))
     }
 
@@ -410,38 +409,6 @@ impl Cache {
     fn flags(&mut self, page: &str, dir: &Path) -> &[Flag] {
         let known = self.pages.entry(page.to_owned());
         known.or_insert_with(|| man::flags(page, dir))
-    }
-
-    fn programs(&mut self) -> BTreeSet<String> {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let extensions = std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".EXE".to_owned())
-            .to_lowercase();
-        let mut all = BTreeSet::new();
-        for dir in std::env::split_paths(&path) {
-            let changed = dir.metadata().and_then(|m| m.modified()).ok();
-            let known = self.programs.entry(dir.clone()).or_default();
-            if known.0 != changed || changed.is_none() {
-                let entries = fs::read_dir(&dir).into_iter().flatten().flatten();
-                let names = entries.filter_map(|entry| {
-                    let name = entry.file_name().into_string().ok()?;
-                    let parts = name.rsplit_once('.');
-                    if let Some((stem, SCRIPT)) = parts {
-                        return Some(stem.to_owned());
-                    }
-                    if !cfg!(windows) {
-                        return Some(name);
-                    }
-                    let (stem, extension) = parts?;
-                    let extension = format!(".{}", extension.to_lowercase());
-                    let runs = extensions.split(';').any(|known| known == extension);
-                    runs.then(|| stem.to_owned())
-                });
-                *known = (changed, names.collect());
-            }
-            all.extend(known.1.iter().cloned());
-        }
-        all
     }
 }
 

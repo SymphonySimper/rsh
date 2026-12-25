@@ -14,6 +14,7 @@ mod items;
 mod later;
 mod line;
 mod man;
+mod programs;
 mod project;
 mod prompt;
 mod search;
