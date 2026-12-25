@@ -169,8 +169,8 @@ fn text(bytes: Vec<u8>) -> Result<String, Failed> {
     String::from_utf8(bytes).map_err(|_| ("the output is not valid text".to_owned(), 1))
 }
 
-/// Messages are for people, so whatever can be read of them is enough.
-fn lossy(bytes: Vec<u8>) -> String {
+/// For text where whatever can be read is enough, such as messages for people.
+pub fn lossy(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 

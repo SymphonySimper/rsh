@@ -38,8 +38,7 @@ pub fn append(file: &Path, text: &str) -> io::Result<()> {
 /// The text of a file, or nothing if there is none yet.
 pub fn read(file: &Path) -> io::Result<String> {
     match fs::read(file) {
-        Ok(bytes) => Ok(String::from_utf8(bytes)
-            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())),
+        Ok(bytes) => Ok(rsh_core::lossy(bytes)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(e),
     }

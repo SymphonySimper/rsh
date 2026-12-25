@@ -46,7 +46,7 @@ pub use ast::{Redirect, Stream};
 pub use bytecode::Program;
 pub use choose::{find, next_words};
 pub use commands::{
-    Failed, Host, RUNNER, SCRIPT, Step, find_program, is_script, open, open_target, reason,
+    Failed, Host, RUNNER, SCRIPT, Step, find_program, is_script, lossy, open, open_target, reason,
 };
 pub use compile::closest;
 pub use diag::{Diag, Span};

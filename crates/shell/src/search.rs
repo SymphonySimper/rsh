@@ -145,8 +145,7 @@ fn read_text(path: &Path) -> Option<String> {
         return None;
     }
     file.read_to_end(&mut bytes).ok()?;
-    let text = String::from_utf8(bytes);
-    Some(text.unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+    Some(rsh_core::lossy(bytes))
 }
 
 /// Shows what matched in colour.
