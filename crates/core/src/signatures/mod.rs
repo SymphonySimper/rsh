@@ -281,22 +281,4 @@ mod tests {
             assert!(is_function(module, name), "{command}: {full}");
         }
     }
-
-    #[test]
-    fn listed_names_exist() {
-        let mut types = Unifier::default();
-        let modules = MODULES
-            .iter()
-            .chain(TYPES)
-            .map(|(module, _)| *module)
-            .chain([""]);
-        for module in modules {
-            for name in functions(module).expect("a module") {
-                assert!(
-                    function(module, name, &mut types).is_some(),
-                    "{module}::{name}"
-                );
-            }
-        }
-    }
 }

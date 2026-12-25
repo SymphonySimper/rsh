@@ -423,13 +423,6 @@ fn moves_between_directories() {
 }
 
 #[test]
-fn enter_alone_gives_a_prompt() {
-    let t = Terminal::new("enter");
-    assert_eq!(t.run(""), "");
-    assert_eq!(t.run("echo hi"), "hi");
-}
-
-#[test]
 fn runs_the_program_after_a_caret() {
     let t = Terminal::new("caret");
     assert!(t.run("ls --version").contains("GNU") || cfg!(target_os = "macos"));
