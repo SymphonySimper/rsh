@@ -25,6 +25,7 @@ mod select;
 mod state;
 mod store;
 mod tasks;
+mod terminal;
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -182,6 +183,7 @@ fn run() -> io::Result<i32> {
         }
         fresh_row("\x1b[90m¬\x1b[0m")?;
         shell.show_news();
+        terminal::is_waiting();
         let mut prompt = shell.prompt();
         let start = std::mem::take(&mut line);
         let read = editor::read(&mut prompt, &mut history, &mut shell, start)?;
@@ -268,6 +270,7 @@ impl Shell {
             self.status = self.start_task(line);
             return;
         }
+        terminal::is_running(line);
         let before = std::env::current_dir().ok();
         if line::is_code(line, |name| self.session.is_variable(name)) {
             self.run_code(line, "input");

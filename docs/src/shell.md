@@ -119,6 +119,10 @@ shell::set_prompt(|p| {
 
 The prompt never makes you wait, whatever the function does. If the whole function takes too long, you get a plain `>`, and the rows above are filled in later. The row you type on never changes, so what you type never moves. If the function fails, you get the usual prompt and a message.
 
+## The terminal
+
+The title of the window or tab is the current directory, and the line while one is running. The terminal also learns the directory, so a new tab or split opens in the same one. This works in Windows Terminal, and in most others.
+
 ## Completion
 
 Tab completes programs, files, options, `git` branches, variables and methods. If nothing starts with what you typed or has it inside, its letters are enough: `cat nts` finds `notes.txt`. Those of a script in rsh, on `PATH` or in `run.rsh`, come from the script itself. For other programs, options and what they do come from man pages. Where there are none, as on Windows, `learn cargo build` reads them from `cargo build --help`.
