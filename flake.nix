@@ -44,6 +44,7 @@
           meta = {
             description = "A shell with a typed, Rust-like scripting language";
             homepage = "https://github.com/SymphonySimper/rsh";
+            license = lib.licenses.mit;
             mainProgram = "rsh";
             platforms = systems;
           };

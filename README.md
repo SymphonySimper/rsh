@@ -83,3 +83,7 @@ rsh-run -c 'print(1 + 1);'
 - **Built in**, so that no program has to start: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `search`, `replace` and more. `help` lists them.
 - **Background**: end a line with `&` and go on working. The next prompt says how it went, `tasks 1` shows its output and `tasks -k 1` stops it.
 - `~/.config/rsh/config.rsh` (`%APPDATA%\rsh\config.rsh` on Windows) runs at the start: define functions there.
+
+## License
+
+[MIT](LICENSE)
