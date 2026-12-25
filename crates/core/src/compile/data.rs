@@ -7,7 +7,6 @@ use crate::signatures;
 use crate::types::Type;
 
 use super::Compiler;
-use super::names::closest;
 
 impl<'s> Compiler<'s> {
     pub(super) fn struct_lit(
@@ -111,11 +110,8 @@ impl<'s> Compiler<'s> {
             name.span,
             format!("`{}` has no field `{}`", info.name, name.text),
         );
-        let known: Vec<&str> = info.fields.iter().map(|(f, _)| *f).collect();
-        self.diags.push(match closest(name.text, known) {
-            Some(near) => diag.help(format!("did you mean `{near}`?")),
-            None => diag,
-        });
+        let known = info.fields.iter().map(|(f, _)| *f);
+        self.diags.push(diag.suggest(name.text, known));
         None
     }
 
@@ -128,11 +124,8 @@ impl<'s> Compiler<'s> {
             name.span,
             format!("`{}` has no variant `{}`", info.name, name.text),
         );
-        let known: Vec<&str> = info.variants.iter().map(|v| v.name).collect();
-        self.diags.push(match closest(name.text, known) {
-            Some(near) => diag.help(format!("did you mean `{near}`?")),
-            None => diag,
-        });
+        let known = info.variants.iter().map(|v| v.name);
+        self.diags.push(diag.suggest(name.text, known));
         None
     }
 

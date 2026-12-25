@@ -6,7 +6,6 @@ use crate::diag::{Diag, Span};
 use crate::signatures;
 use crate::types::Type;
 
-use super::names::closest;
 use super::{Compiler, DISCARD};
 
 /// The script itself.
@@ -229,10 +228,7 @@ impl<'s> Compiler<'s> {
             _ => format!("`{place}` has no `{}`", name.text),
         };
         let diag = Diag::new(name.span, message);
-        match closest(name.text, items) {
-            Some(near) => diag.help(format!("did you mean `{near}`?")),
-            None => diag,
-        }
+        diag.suggest(name.text, items)
     }
 
     /// Uses or calls a function or a `static`. `None` if there is none.

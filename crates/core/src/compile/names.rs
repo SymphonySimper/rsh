@@ -159,10 +159,7 @@ impl<'s> Compiler<'s> {
         let modules = signatures::MODULES.iter().map(|(module, _)| *module);
         let enums = self.enums.iter().map(|e| e.name);
         let own = self.children(self.module);
-        match closest(name.text, modules.chain(enums).chain(own)) {
-            Some(near) => diag.help(format!("did you mean `{near}`?")),
-            None => diag,
-        }
+        diag.suggest(name.text, modules.chain(enums).chain(own))
     }
 }
 

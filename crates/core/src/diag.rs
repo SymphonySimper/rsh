@@ -2,6 +2,8 @@
 
 use std::fmt::Write;
 
+use crate::compile::closest;
+
 /// A byte range in the script.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Span {
@@ -54,6 +56,14 @@ impl Diag {
     pub fn help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
         self
+    }
+
+    /// Adds the known name that was probably meant, if there is one.
+    pub fn suggest<'a>(self, name: &str, known: impl IntoIterator<Item = &'a str>) -> Self {
+        match closest(name, known) {
+            Some(near) => self.help(format!("did you mean `{near}`?")),
+            None => self,
+        }
     }
 
     /// Formats the message with the line it points at.
